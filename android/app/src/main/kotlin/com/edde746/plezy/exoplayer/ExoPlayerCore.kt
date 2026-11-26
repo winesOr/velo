@@ -4323,6 +4323,13 @@ class ExoPlayerCore(private val activity: Activity) :
       "videoFps" to (videoFormat?.frameRate?.takeIf { it > 0 } ?: detectedFrameRate.takeIf { it > 0 }),
       "videoBitrate" to videoFormat?.bitrate,
       "videoDecoderName" to videoDecoderName,
+      "sdrBackdropSafe" to (
+        firstFrameRendered &&
+          videoFormat != null &&
+          dvPlaybackInfo == null &&
+          videoFormat.sampleMimeType != MimeTypes.VIDEO_DOLBY_VISION &&
+          (transfer == C.COLOR_TRANSFER_SDR || (transfer == null && videoFormat.sampleMimeType == MimeTypes.VIDEO_H264))
+        ),
       "dolbyVisionActive" to (
         displayDvSupported &&
           firstFrameRendered &&

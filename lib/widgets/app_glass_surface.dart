@@ -1,14 +1,15 @@
-import 'dart:ui' show ImageFilter;
-
 import 'package:flutter/material.dart';
 
 import '../services/device_performance.dart';
+import '../theme/frosted_glass.dart';
 import '../theme/overlay_tokens.dart';
 import '../theme/velo_brand.dart';
 
-/// One clipped backdrop for each transient surface. Text and controls share a
-/// stable, sufficiently opaque tint; low-effect and accessible modes need no
-/// blur to remain readable.
+/// Multi-layer optical frosted glass surface shared by dialogs, menus, drawers,
+/// and player popovers. Combines vibrancy-boosted backdrop blur, translucent
+/// surface tint, etched micro-crystal frost grain, and a refractive bevel rim,
+/// while degrading cleanly to an accessible opaque panel when reduced effects
+/// or high-contrast mode is active.
 class AppGlassSurface extends StatelessWidget {
   const AppGlassSurface({
     super.key,
@@ -19,8 +20,11 @@ class AppGlassSurface extends StatelessWidget {
     this.blurSigma = OverlayTokens.blurSigma,
     this.frosted = true,
     this.shape,
-    this.saturation,
     this.edgeColor,
+    this.playerGlass = false,
+    this.forceEffectsPreview = false,
+    this.videoBackdrop,
+    this.useStaticPlayerFrost = false,
   });
 
   final Widget child;
@@ -31,41 +35,68 @@ class AppGlassSurface extends StatelessWidget {
   final bool frosted;
   final ShapeBorder? shape;
 
-  /// Boosts the colour of the blurred backdrop (1 = unchanged), for the
-  /// see-through player glass.
-  final double? saturation;
-
-  /// Hairline colour; defaults to the palette edge.
+  /// Hairline colour override; defaults to the refractive bevel palette.
   final Color? edgeColor;
+
+  final bool playerGlass;
+  final Widget? videoBackdrop;
+  final bool useStaticPlayerFrost;
+
+  /// Keeps live optical blur and frost active inside the settings preview even
+  /// when device/system reduced-effects flags are turned on.
+  final bool forceEffectsPreview;
 
   static bool reduceEffects(BuildContext context) =>
       DevicePerformance.isReduced || MediaQuery.highContrastOf(context) || MediaQuery.disableAnimationsOf(context);
 
   @override
   Widget build(BuildContext context) {
+    final listenable = FrostedGlassConfig.listenableOrNull();
+    if (listenable == null) return _buildSurface(context, FrostedGlassConfig.defaults);
+    return ListenableBuilder(
+      listenable: listenable,
+      builder: (context, _) => _buildSurface(context, FrostedGlassConfig.current()),
+    );
+  }
+
+  Widget _buildSurface(BuildContext context, FrostedGlassConfig config) {
     final colors = Theme.of(context).colorScheme;
-    final dark = colors.brightness == Brightness.dark;
-    final reduced = reduceEffects(context);
-    final glass = frosted && !reduced;
+    final brightness = colors.brightness;
+    final dark = brightness == Brightness.dark;
+    final reduced = !forceEffectsPreview && reduceEffects(context);
+    final highContrast = !forceEffectsPreview && MediaQuery.highContrastOf(context);
+    final glass = frosted && !reduced && !useStaticPlayerFrost;
+    final staticPlayerFrost = playerGlass && frosted && (reduced || useStaticPlayerFrost) && !highContrast;
+    final paintOptics = glass || staticPlayerFrost;
+
     // A fully transparent legacy container carries no meaningful tint. Its
     // hidden RGB is often black; making that opaque would create black halos
     // in light mode and an unreadable fallback.
     final tint = backgroundColor == null || backgroundColor!.a == 0
-        ? VeloPalette.surface(colors.brightness)
+        ? VeloPalette.surface(brightness)
         : backgroundColor!;
-    final surface = glass
-        ? tint.withValues(alpha: surfaceOpacity ?? (dark ? OverlayTokens.darkOpacity : OverlayTokens.lightOpacity))
-        : tint.withValues(alpha: 1);
-    final edge = BorderSide(
-      color: reduced ? colors.onSurface.withValues(alpha: .35) : (edgeColor ?? VeloPalette.edge(colors.brightness)),
+    final alpha = config.resolveSurfaceAlpha(brightness, explicitOpacity: surfaceOpacity, playerGlass: playerGlass);
+    final surface = glass ? tint.withValues(alpha: alpha) : tint.withValues(alpha: 1);
+
+    final fallbackEdge = BorderSide(
+      color: reduced ? colors.onSurface.withValues(alpha: .35) : (edgeColor ?? VeloPalette.edge(brightness)),
     );
-    final outline = switch (shape) {
-      final OutlinedBorder border when border.side == BorderSide.none => border.copyWith(side: edge),
+    final materialSide = paintOptics ? BorderSide.none : fallbackEdge;
+    final baseShape = shape ?? RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius));
+    final outline = switch (baseShape) {
+      final OutlinedBorder border when border.side == BorderSide.none => border.copyWith(side: materialSide),
+      final OutlinedBorder border when paintOptics => border.copyWith(side: BorderSide.none),
       final ShapeBorder border => border,
-      null => RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius), side: edge),
     };
+
+    final shadow = BoxShadow(
+      color: Colors.black.withValues(alpha: playerGlass ? (dark ? .38 : .22) : (dark ? .26 : .12)),
+      blurRadius: playerGlass ? 26 : 30,
+      offset: const Offset(0, 10),
+    );
+
     Widget body = Material(
-      color: surface,
+      color: staticPlayerFrost ? Colors.transparent : surface,
       shape: outline,
       clipBehavior: Clip.antiAlias,
       textStyle: Theme.of(context).textTheme.bodyMedium,
@@ -74,40 +105,50 @@ class AppGlassSurface extends StatelessWidget {
         child: child,
       ),
     );
-    if (glass) {
-      final blur = ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma);
-      final saturation = this.saturation;
-      body = BackdropFilter(
-        filter: saturation == null ? blur : ImageFilter.compose(outer: _saturate(saturation), inner: blur),
+    if (paintOptics) {
+      body = CustomPaint(
+        painter: FrostedGlassSurfacePainter(
+          brightness: brightness,
+          textureFactor: config.textureFactor,
+          blurFactor: config.blurFactor,
+          playerGlass: playerGlass,
+          baseColor: staticPlayerFrost ? surface : null,
+          paintGrain: staticPlayerFrost,
+        ),
+        foregroundPainter: FrostedGlassRimPainter(
+          shape: outline,
+          brightness: brightness,
+          textDirection: Directionality.of(context),
+          textureFactor: config.textureFactor,
+          blurFactor: config.blurFactor,
+          edgeColor: edgeColor,
+          paintSurfaceGrain: glass,
+          playerGlass: playerGlass,
+        ),
         child: body,
       );
     }
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        shape: outline,
-        shadows: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? 0.22 : 0.10),
-            blurRadius: 28,
-            offset: const Offset(0, 10),
-          ),
+    final video = videoBackdrop;
+    if (useStaticPlayerFrost || video != null) {
+      body = Stack(
+        fit: StackFit.passthrough,
+        children: [
+          if (glass && video != null)
+            Positioned.fill(
+              child: ImageFiltered(imageFilter: config.buildBackdropFilter(blurSigma), child: video),
+            ),
+          KeyedSubtree(key: const ValueKey('glass-surface-content'), child: body),
         ],
-      ),
+      );
+    } else if (glass) {
+      body = BackdropFilter(filter: config.buildBackdropFilter(blurSigma), child: body);
+    }
+    return DecoratedBox(
+      decoration: ShapeDecoration(shape: outline, shadows: [shadow]),
       child: ClipPath(
         clipper: ShapeBorderClipper(shape: outline),
         child: body,
       ),
     );
   }
-}
-
-ColorFilter _saturate(double s) {
-  const r = .2126, g = .7152, b = .0722;
-  final i = 1 - s;
-  return ColorFilter.matrix(<double>[
-    r * i + s, g * i, b * i, 0, 0, //
-    r * i, g * i + s, b * i, 0, 0, //
-    r * i, g * i, b * i + s, 0, 0, //
-    0, 0, 0, 1, 0,
-  ]);
 }

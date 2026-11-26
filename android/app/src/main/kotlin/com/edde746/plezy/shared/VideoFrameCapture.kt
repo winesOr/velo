@@ -9,11 +9,13 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.provider.MediaStore
 import android.view.PixelCopy
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * Copies the current video plane into the gallery. Works for both cores
@@ -24,25 +26,51 @@ import java.util.Locale
  */
 internal object VideoFrameCapture {
   fun capture(activity: Activity, onResult: (Result<String>) -> Unit) {
+    copy(activity, maxEdge = null, encode = { save(activity, it) }, onResult = onResult)
+  }
+
+  fun captureBackdrop(activity: Activity, onResult: (Result<ByteArray>) -> Unit) {
+    copy(activity, maxEdge = 384, encode = { bitmap ->
+      ByteArrayOutputStream().use { output ->
+        check(bitmap.compress(Bitmap.CompressFormat.JPEG, 85, output))
+        output.toByteArray()
+      }
+    }, onResult = onResult)
+  }
+
+  private fun <T> copy(activity: Activity, maxEdge: Int?, encode: (Bitmap) -> T, onResult: (Result<T>) -> Unit) {
     val surface = PlayerSurfaceHost.videoSurface
     if (surface == null || surface.width <= 0 || surface.height <= 0) {
       onResult(Result.failure(IllegalStateException("no_video_surface")))
       return
     }
-    val bitmap = Bitmap.createBitmap(surface.width, surface.height, Bitmap.Config.ARGB_8888)
+    val scale = maxEdge?.let { minOf(1.0, it.toDouble() / maxOf(surface.width, surface.height)) } ?: 1.0
+    val bitmap = Bitmap.createBitmap(
+      (surface.width * scale).roundToInt().coerceAtLeast(1),
+      (surface.height * scale).roundToInt().coerceAtLeast(1),
+      Bitmap.Config.ARGB_8888
+    )
     val thread = HandlerThread("PlezyFrameCapture").apply { start() }
     val handler = Handler(thread.looper)
     val main = Handler(activity.mainLooper)
-    PixelCopy.request(surface, bitmap, { copyResult ->
-      val outcome = if (copyResult == PixelCopy.SUCCESS) {
-        runCatching { save(activity, bitmap) }
-      } else {
-        Result.failure(IllegalStateException("pixel_copy_$copyResult"))
-      }
+    fun finish(outcome: Result<T>) {
       bitmap.recycle()
       thread.quitSafely()
       main.post { onResult(outcome) }
-    }, handler)
+    }
+    try {
+      PixelCopy.request(surface, bitmap, { copyResult ->
+        finish(
+          if (copyResult == PixelCopy.SUCCESS) {
+            runCatching { encode(bitmap) }
+          } else {
+            Result.failure(IllegalStateException("pixel_copy_$copyResult"))
+          }
+        )
+      }, handler)
+    } catch (error: IllegalArgumentException) {
+      finish(Result.failure(error))
+    }
   }
 
   private fun save(activity: Activity, bitmap: Bitmap): String {

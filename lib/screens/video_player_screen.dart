@@ -2984,6 +2984,23 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
     return null;
   }
 
+  Future<Uint8List?> _capturePanelVideoBackdrop() async {
+    final currentPlayer = player;
+    if (currentPlayer == null || !currentPlayer.providesNativeStats || !_firstFrame.rendered || _shuttingDown) {
+      return null;
+    }
+    final attempt = _playbackAttempt;
+    bool isCurrent() => mounted && !_shuttingDown && player == currentPlayer && identical(_playbackAttempt, attempt);
+    try {
+      final stats = await currentPlayer.getStats();
+      if (!isCurrent() || stats['sdrBackdropSafe'] != true) return null;
+      final bytes = await deviceChannel.invokeMethod<Uint8List>('captureVideoBackdrop');
+      return isCurrent() ? bytes : null;
+    } on Exception {
+      return null;
+    }
+  }
+
   Future<void> _shutdownVideo({bool pauseForRouteExit = false}) {
     final existing = _shutdownOperation;
     if (existing != null) return existing;
@@ -3165,6 +3182,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
         ),
         child: OverlaySheetHost(
           playerGlass: true,
+          captureVideoBackdrop: Platform.isAndroid ? _capturePanelVideoBackdrop : null,
           // Host owns sheet + system back: a back with a sheet open closes it;
           // with no sheet, exit the player. canPop:false keeps swipe-back disabled
           // so it doesn't fight timeline scrubbing.

@@ -8,8 +8,9 @@ import '../focus/dpad_navigator.dart';
 import '../focus/focus_theme.dart';
 import '../focus/input_mode_tracker.dart';
 import '../focus/key_event_utils.dart';
-import '../utils/platform_detector.dart';
 import '../theme/overlay_tokens.dart';
+import '../theme/velo_brand.dart';
+import '../utils/platform_detector.dart';
 import 'app_glass_surface.dart';
 
 /// Surface treatment for a hosted sheet.
@@ -360,10 +361,9 @@ class OverlaySheetHost extends StatefulWidget {
   /// so the system path dedups against the key path.
   final VoidCallback? onSystemBack;
 
-  /// Player hosts show see-through frosted glass (dark tint at
-  /// [OverlayTokens.playerGlassOpacity], stronger blur) over a light barrier,
-  /// so the picture stays visible behind drawers and menus.
+  /// Uses a theme-tinted frost and soft edge for eligible player panels.
   final bool playerGlass;
+  final Future<Uint8List?> Function()? captureVideoBackdrop;
 
   const OverlaySheetHost({
     super.key,
@@ -372,6 +372,7 @@ class OverlaySheetHost extends StatefulWidget {
     this.canPop,
     this.onSystemBack,
     this.playerGlass = false,
+    this.captureVideoBackdrop,
   });
 
   @override
@@ -411,6 +412,7 @@ class _OverlaySheetHostState extends State<OverlaySheetHost> with SingleTickerPr
   /// replaces a live sheet of the same widget type starts with fresh [State]
   /// rather than reconciling into the outgoing sheet's.
   int _sheetSession = 0;
+  MemoryImage? _videoBackdrop;
 
   @override
   void initState() {
@@ -433,6 +435,7 @@ class _OverlaySheetHostState extends State<OverlaySheetHost> with SingleTickerPr
 
   @override
   void dispose() {
+    _clearVideoBackdrop();
     for (final entry in _pageStack) {
       if (!entry.completer.isCompleted) {
         entry.completer.complete(null);
@@ -479,6 +482,7 @@ class _OverlaySheetHostState extends State<OverlaySheetHost> with SingleTickerPr
     if (!wasOpen) _returnFocus = FocusManager.instance.primaryFocus;
 
     setState(() {
+      _clearVideoBackdrop();
       _pageStack.add(entry);
       _sheetSession++;
       _isOpen = true;
@@ -493,6 +497,10 @@ class _OverlaySheetHostState extends State<OverlaySheetHost> with SingleTickerPr
       _blurSigma = blurSigma;
       _anchor = anchor;
     });
+    final capture = widget.captureVideoBackdrop;
+    if (_usesPlayerGlass && capture != null && !AppGlassSurface.reduceEffects(context)) {
+      unawaited(_loadVideoBackdrop(capture, _sheetSession));
+    }
     if (!wasOpen) {
       widget.onOpenChanged?.call(true);
       OverlaySheetController.openSheetCount.value++;
@@ -508,6 +516,24 @@ class _OverlaySheetHostState extends State<OverlaySheetHost> with SingleTickerPr
     _autoFocus();
 
     return completer.future;
+  }
+
+  Future<void> _loadVideoBackdrop(Future<Uint8List?> Function() capture, int session) async {
+    try {
+      final bytes = await capture();
+      if (!mounted || !_isOpen || _isClosing || session != _sheetSession || bytes == null) return;
+      setState(() => _videoBackdrop = MemoryImage(bytes));
+    } on PlatformException {
+      return;
+    } on MissingPluginException {
+      return;
+    }
+  }
+
+  void _clearVideoBackdrop() {
+    final previous = _videoBackdrop;
+    _videoBackdrop = null;
+    if (previous != null) unawaited(previous.evict());
   }
 
   Future<T?> _push<T>({required WidgetBuilder builder, FocusNode? initialFocusNode}) {
@@ -555,6 +581,7 @@ class _OverlaySheetHostState extends State<OverlaySheetHost> with SingleTickerPr
     _animationController.reverse().then((_) {
       if (!mounted) return;
       setState(() {
+        _clearVideoBackdrop();
         for (final entry in _pageStack) {
           if (!entry.completer.isCompleted) {
             entry.completer.complete(result);
@@ -775,30 +802,55 @@ class _OverlaySheetHostState extends State<OverlaySheetHost> with SingleTickerPr
   }
 
   Widget _buildSurface(BuildContext context, BoxConstraints constraints) {
-    final body = AnimatedSize(
-      key: ValueKey(_sheetSession),
-      duration: AppGlassSurface.reduceEffects(context) ? Duration.zero : OverlayTokens.motion,
-      curve: Curves.easeOutCubic,
-      alignment: _alignment,
-      child: ConstrainedBox(
-        constraints: constraints,
-        child: PrimaryScrollController.none(child: _pageStack.isNotEmpty ? _buildPageStack() : const SizedBox.shrink()),
+    return _buildOverlaySurface(
+      context,
+      child: AnimatedSize(
+        key: ValueKey(_sheetSession),
+        duration: AppGlassSurface.reduceEffects(context) ? Duration.zero : OverlayTokens.motion,
+        curve: Curves.easeOutCubic,
+        alignment: _alignment,
+        child: ConstrainedBox(
+          constraints: constraints,
+          child: PrimaryScrollController.none(
+            child: _pageStack.isNotEmpty ? _buildPageStack() : const SizedBox.shrink(),
+          ),
+        ),
       ),
-    );
-    final playerGlass = _usesPlayerGlass;
-    return AppGlassSurface(
-      radius: _anchor == null ? OverlayTokens.radius : OverlayTokens.compactRadius,
-      backgroundColor: playerGlass ? OverlayTokens.playerGlassTint : _explicitBackgroundColor,
-      surfaceOpacity: playerGlass ? OverlayTokens.playerGlassOpacity : null,
-      blurSigma: playerGlass ? OverlayTokens.playerGlassBlurSigma : _blurSigma,
-      saturation: playerGlass ? OverlayTokens.playerGlassSaturation : null,
-      edgeColor: playerGlass ? OverlayTokens.playerGlassEdge : null,
-      frosted: _style == OverlaySheetStyle.glass,
-      child: body,
     );
   }
 
-  /// Player glass applies to glass-styled sheets without an explicit tint.
+  Widget _buildOverlaySurface(BuildContext context, {required Widget child, ShapeBorder? drawerShape}) {
+    final colors = Theme.of(context).colorScheme;
+    final dark = colors.brightness == Brightness.dark;
+    final drawer = drawerShape != null;
+    final playerGlass = _usesPlayerGlass;
+    final videoBackdrop = _videoBackdrop;
+    return AppGlassSurface(
+      radius: _anchor == null
+          ? OverlayTokens.radius
+          : (playerGlass ? OverlayTokens.playerMenuRadius : OverlayTokens.compactRadius),
+      shape: drawerShape,
+      backgroundColor: playerGlass
+          ? colors.surface
+          : _explicitBackgroundColor ?? (drawer ? VeloPalette.surface(colors.brightness) : null),
+      surfaceOpacity: drawer && !playerGlass ? (dark ? .80 : .84) : null,
+      blurSigma: _blurSigma,
+      edgeColor: drawer && !playerGlass ? colors.onSurface.withValues(alpha: dark ? .12 : .10) : null,
+      frosted: _style == OverlaySheetStyle.glass,
+      playerGlass: playerGlass,
+      useStaticPlayerFrost: playerGlass && widget.captureVideoBackdrop != null && videoBackdrop == null,
+      videoBackdrop: playerGlass && videoBackdrop != null
+          ? Image(
+              image: videoBackdrop,
+              fit: BoxFit.cover,
+              alignment: drawer ? Alignment.centerRight : _alignment,
+              excludeFromSemantics: true,
+            )
+          : null,
+      child: child,
+    );
+  }
+
   bool get _usesPlayerGlass =>
       widget.playerGlass && _style == OverlaySheetStyle.glass && _explicitBackgroundColor == null;
 
@@ -818,20 +870,34 @@ class _OverlaySheetHostState extends State<OverlaySheetHost> with SingleTickerPr
     final hostOrigin = hostBox == null || !hostBox.hasSize ? Offset.zero : hostBox.localToGlobal(Offset.zero);
     final insets = MediaQuery.paddingOf(this.context);
     final origin = hostOrigin + Offset(insets.left + 12, insets.top + 12);
-    return CustomSingleChildLayout(delegate: _AnchorAboveLayout(anchor.shift(-origin)), child: sheet);
+    return CustomSingleChildLayout(
+      delegate: _AnchorAboveLayout(anchor.shift(-origin), gap: _usesPlayerGlass ? OverlayTokens.playerMenuGap : 8),
+      child: sheet,
+    );
   }
 
-  /// Right-edge drawer: full height, flush right, safe-area insets applied as
-  /// content padding so the glass background still reaches every screen edge.
+  /// Player drawers put the safe area outside the glass so the complete rim is visible.
   Widget _buildEdgeDrawer(BuildContext context) {
     final media = MediaQuery.of(context);
     final inset = media.padding;
+    final playerGlass = _usesPlayerGlass;
+    final safeInsets = EdgeInsets.fromLTRB(0, inset.top, inset.right, math.max(inset.bottom, media.viewInsets.bottom));
+    final outerInsets = playerGlass
+        ? safeInsets +
+              const EdgeInsets.fromLTRB(
+                0,
+                OverlayTokens.playerDrawerInset,
+                OverlayTokens.playerDrawerInset,
+                OverlayTokens.playerDrawerInset,
+              )
+        : EdgeInsets.zero;
     final maxWidth = (_constraints ?? OverlaySheetController._defaultSheetConstraints(context)).maxWidth;
     final slide = Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero).animate(_slideCurve);
     return Positioned.fill(
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final width = math.min(maxWidth.isFinite ? maxWidth : OverlayTokens.drawerWidth, constraints.maxWidth * .85);
+          final availableWidth = math.max(0.0, constraints.maxWidth - outerInsets.horizontal);
+          final width = math.min(maxWidth.isFinite ? maxWidth : OverlayTokens.drawerWidth, availableWidth * .85);
           return FocusScope(
             node: _sheetFocusScopeNode,
             onKeyEvent: _handleKeyEvent,
@@ -843,49 +909,30 @@ class _OverlaySheetHostState extends State<OverlaySheetHost> with SingleTickerPr
                 alignment: Alignment.centerRight,
                 child: SlideTransition(
                   position: slide,
-                  child: AppGlassSurface(
-                    radius: OverlayTokens.radius,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.horizontal(
-                        left: Radius.circular(
-                          PlatformDetector.isTV() ? 12 * FocusTheme.tvPlayerScale(context) : OverlayTokens.radius,
-                        ),
-                      ),
-                      side: BorderSide(
-                        color: AppGlassSurface.reduceEffects(context)
-                            ? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.35)
-                            : _usesPlayerGlass
-                            ? OverlayTokens.playerGlassEdge
-                            : Theme.of(context).colorScheme.onSurface.withValues(
-                                alpha: Theme.of(context).brightness == Brightness.dark ? 0.12 : 0.10,
+                  child: Padding(
+                    padding: outerInsets,
+                    child: _buildOverlaySurface(
+                      context,
+                      drawerShape: RoundedRectangleBorder(
+                        borderRadius: playerGlass
+                            ? BorderRadius.circular(OverlayTokens.playerDrawerRadius)
+                            : BorderRadius.horizontal(
+                                left: Radius.circular(
+                                  PlatformDetector.isTV()
+                                      ? 12 * FocusTheme.tvPlayerScale(context)
+                                      : OverlayTokens.radius,
+                                ),
                               ),
                       ),
-                    ),
-                    backgroundColor: _usesPlayerGlass
-                        ? OverlayTokens.playerGlassTint
-                        : _explicitBackgroundColor ??
-                              (Theme.of(context).brightness == Brightness.dark
-                                  ? const Color(0xff202020)
-                                  : const Color(0xfffdfcf9)),
-                    surfaceOpacity: _usesPlayerGlass
-                        ? OverlayTokens.playerGlassOpacity
-                        : (Theme.of(context).brightness == Brightness.dark ? .96 : .97),
-                    blurSigma: _usesPlayerGlass ? OverlayTokens.playerGlassBlurSigma : _blurSigma,
-                    saturation: _usesPlayerGlass ? OverlayTokens.playerGlassSaturation : null,
-                    frosted: _style == OverlaySheetStyle.glass,
-                    child: SizedBox(
-                      key: ValueKey(_sheetSession),
-                      width: width,
-                      height: double.infinity,
-                      child: Padding(
-                        padding: EdgeInsets.fromLTRB(
-                          0,
-                          inset.top,
-                          inset.right,
-                          math.max(inset.bottom, media.viewInsets.bottom),
-                        ),
-                        child: PrimaryScrollController.none(
-                          child: _pageStack.isNotEmpty ? _buildPageStack() : const SizedBox.shrink(),
+                      child: SizedBox(
+                        key: ValueKey(_sheetSession),
+                        width: width,
+                        height: double.infinity,
+                        child: Padding(
+                          padding: playerGlass ? EdgeInsets.zero : safeInsets,
+                          child: PrimaryScrollController.none(
+                            child: _pageStack.isNotEmpty ? _buildPageStack() : const SizedBox.shrink(),
+                          ),
                         ),
                       ),
                     ),
@@ -1009,17 +1056,17 @@ class _FallbackFloatingPanelState extends State<_FallbackFloatingPanel> {
 /// it horizontally and kept inside the host; it may use the full height above
 /// the anchor.
 class _AnchorAboveLayout extends SingleChildLayoutDelegate {
-  _AnchorAboveLayout(this.anchor);
+  _AnchorAboveLayout(this.anchor, {required this.gap});
 
   final Rect anchor;
-  static const _gap = 8.0;
+  final double gap;
 
   /// Leaves the player's top bar (back, title, top-right actions) uncovered.
   static const _topReserve = 64.0;
 
   @override
   BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
-      BoxConstraints(maxWidth: constraints.maxWidth, maxHeight: math.max(0.0, anchor.top - _gap - _topReserve));
+      BoxConstraints(maxWidth: constraints.maxWidth, maxHeight: math.max(0.0, anchor.top - gap - _topReserve));
 
   @override
   Offset getPositionForChild(Size size, Size childSize) {
@@ -1027,10 +1074,10 @@ class _AnchorAboveLayout extends SingleChildLayoutDelegate {
       0.0,
       math.max(0.0, size.width - childSize.width),
     );
-    final top = math.max(_topReserve, anchor.top - _gap - childSize.height);
+    final top = math.max(_topReserve, anchor.top - gap - childSize.height);
     return Offset(left, top);
   }
 
   @override
-  bool shouldRelayout(_AnchorAboveLayout oldDelegate) => oldDelegate.anchor != anchor;
+  bool shouldRelayout(_AnchorAboveLayout oldDelegate) => oldDelegate.anchor != anchor || oldDelegate.gap != gap;
 }

@@ -1,14 +1,14 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
 import '../focus/focusable_button.dart';
-import '../widgets/app_icon.dart';
-import '../widgets/app_toast.dart';
-import '../theme/mono_presentation.dart';
-import '../theme/velo_brand.dart';
+import '../theme/frosted_glass.dart';
 import '../theme/interaction_tokens.dart';
+import '../theme/mono_presentation.dart';
+import '../theme/overlay_tokens.dart';
+import '../theme/velo_brand.dart';
 import '../utils/selection_feedback.dart';
 import '../widgets/app_glass_surface.dart';
+import '../widgets/app_icon.dart';
+import '../widgets/app_toast.dart';
 import '../widgets/press_feedback.dart';
 import 'home_theme.dart';
 import 'navigation_tabs.dart';
@@ -45,11 +45,50 @@ class FusionNavigation extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final primary = tabs.any((tab) => tab.id == NavigationTabId.discover) ? primaryNavigationTabs(tabs) : tabs.toList();
+    final listenable = FrostedGlassConfig.listenableOrNull();
+    if (listenable == null) return _buildBar(context, FrostedGlassConfig.defaults);
+    return ListenableBuilder(
+      listenable: listenable,
+      builder: (context, _) => _buildBar(context, FrostedGlassConfig.current()),
+    );
+  }
+
+  Widget _buildBar(BuildContext context, FrostedGlassConfig config) {
+    final destinations = tabs.any((tab) => tab.id == NavigationTabId.discover)
+        ? primaryNavigationTabs(tabs)
+        : tabs.toList();
     final color = HomeThemeScope.colorOf(context);
     final brightness = _brightness(context);
     final dark = brightness == Brightness.dark;
     final reduced = AppGlassSurface.reduceEffects(context);
+    final tvAlpha = dark ? .91 : .94;
+    final effectiveAlpha = switch ((reduced, isTv)) {
+      (true, _) => 1.0,
+      (false, false) => config.resolveSurfaceAlpha(brightness),
+      (false, true) when FrostedGlassConfig.hasCustomOpacity => config.resolveSurfaceAlpha(
+        brightness,
+        explicitOpacity: tvAlpha,
+      ),
+      (false, true) => tvAlpha,
+    };
+    final pillRadius = BorderRadius.circular(isTv ? 24 : 30);
+    Widget rowContent = Material(
+      type: MaterialType.transparency,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [for (final tab in destinations) Expanded(child: _destination(context, tab))],
+      ),
+    );
+    if (!reduced && (!isTv || config.texturePercent > 0)) {
+      rowContent = CustomPaint(
+        painter: FrostedGlassSurfacePainter(
+          brightness: brightness,
+          textureFactor: isTv ? config.textureFactor * 0.8 : config.textureFactor,
+          blurFactor: isTv ? 0.5 : config.blurFactor,
+        ),
+        child: rowContent,
+      );
+    }
     final navigationBody = AnimatedContainer(
       key: const ValueKey('fusion-navigation-surface'),
       duration: Duration.zero,
@@ -62,22 +101,12 @@ class FusionNavigation extends StatelessWidget {
         color: MonoPresentation.navigationSurface(
           brightness,
           artwork: !isTv && selectedTab == NavigationTabId.discover ? color : null,
-          alpha: reduced
-              ? 1
-              : isTv
-              ? (dark ? .91 : .94)
-              : .88,
+          alpha: effectiveAlpha,
         ),
-        borderRadius: BorderRadius.circular(isTv ? 24 : 30),
+        borderRadius: pillRadius,
         border: Border.all(color: dark ? const Color(0x40ffffff) : const Color(0x3d242c3b)),
       ),
-      child: Material(
-        type: MaterialType.transparency,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [for (final tab in primary) Expanded(child: _destination(context, tab))],
-        ),
-      ),
+      child: rowContent,
     );
     final anchoredBody = isTv ? AppToastAnchor(child: navigationBody) : navigationBody;
     return SafeArea(
@@ -87,10 +116,13 @@ class FusionNavigation extends StatelessWidget {
       child: Center(
         heightFactor: 1,
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(isTv ? 24 : 30),
+          borderRadius: pillRadius,
           child: reduced
               ? anchoredBody
-              : BackdropFilter(filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28), child: anchoredBody),
+              : BackdropFilter(
+                  filter: config.buildBackdropFilter(isTv ? 28 : OverlayTokens.blurSigma),
+                  child: anchoredBody,
+                ),
         ),
       ),
     );

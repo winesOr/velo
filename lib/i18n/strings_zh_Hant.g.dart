@@ -361,6 +361,32 @@ class _Translations$settings$zh_Hant extends Translations$settings$zh {
 	@override String get visualEffectsFull => '完整效果';
 	@override String get visualEffectsReduced => '簡化效果';
 	@override String get visualEffectsReducedDescription => '減少動畫並使用較低解析度的封面圖片';
+	@override String get frostedGlass => '磨砂玻璃';
+	@override String get frostedGlassDescription => '調整背景模糊半徑、底色通透度與微晶磨砂質感';
+	@override String frostedGlassSummary({required Object blur, required Object opacity}) => '模糊 ${blur} · 濃度 ${opacity}%';
+	@override String get frostedGlassPresets => '風格預設';
+	@override String get frostedGlassPresetCrystal => '通透流光';
+	@override String get frostedGlassPresetBalanced => '溫潤磨砂';
+	@override String get frostedGlassPresetDense => '深邃凝脂';
+	@override String get frostedGlassPresetClean => '極簡清透';
+	@override String get frostedGlassBlur => '模糊強度';
+	@override String get frostedGlassBlurLight => '清晰微虛';
+	@override String get frostedGlassBlurDeep => '深景柔化';
+	@override String get frostedGlassOpacity => '底色濃度';
+	@override String get frostedGlassOpacityClear => '高透';
+	@override String get frostedGlassOpacitySolid => '濃厚';
+	@override String get frostedGlassTexture => '磨砂顆粒與邊緣高光';
+	@override String get frostedGlassTextureSmooth => '平滑鏡面';
+	@override String get frostedGlassTextureEtched => '細膩噴砂';
+	@override String get frostedGlassPreview => '即時預覽';
+	@override String get frostedGlassScenePoster => '流光海報';
+	@override String get frostedGlassSceneCinema => '暗場影院';
+	@override String get frostedGlassSceneVivid => '亮彩畫面';
+	@override String get frostedGlassPreviewTitle => '播放與音軌控制';
+	@override String get frostedGlassPreviewSubtitle => '杜比視界 · 4K HDR · 全景聲';
+	@override String get frostedGlassPreviewActiveItem => '1.25× 倍速 · 均衡人聲';
+	@override String get frostedGlassPreviewSecondaryItem => '中英雙語字幕 · 自動同步';
+	@override String get frostedGlassReducedNotice => '目前已開啟簡化視覺效果或系統無障礙對比度，實際介面將自動降級為純色面板。';
 	@override String get hideSpoilers => '隱藏未觀看單集的劇透內容';
 	@override String get hideSpoilersDescription => '模糊未觀看單集的縮圖與描述';
 	@override String get playerBackend => '播放器引擎';
@@ -3695,6 +3721,32 @@ extension on TranslationsZhHant {
 			'settings.visualEffectsFull' => '完整效果',
 			'settings.visualEffectsReduced' => '簡化效果',
 			'settings.visualEffectsReducedDescription' => '減少動畫並使用較低解析度的封面圖片',
+			'settings.frostedGlass' => '磨砂玻璃',
+			'settings.frostedGlassDescription' => '調整背景模糊半徑、底色通透度與微晶磨砂質感',
+			'settings.frostedGlassSummary' => ({required Object blur, required Object opacity}) => '模糊 ${blur} · 濃度 ${opacity}%',
+			'settings.frostedGlassPresets' => '風格預設',
+			'settings.frostedGlassPresetCrystal' => '通透流光',
+			'settings.frostedGlassPresetBalanced' => '溫潤磨砂',
+			'settings.frostedGlassPresetDense' => '深邃凝脂',
+			'settings.frostedGlassPresetClean' => '極簡清透',
+			'settings.frostedGlassBlur' => '模糊強度',
+			'settings.frostedGlassBlurLight' => '清晰微虛',
+			'settings.frostedGlassBlurDeep' => '深景柔化',
+			'settings.frostedGlassOpacity' => '底色濃度',
+			'settings.frostedGlassOpacityClear' => '高透',
+			'settings.frostedGlassOpacitySolid' => '濃厚',
+			'settings.frostedGlassTexture' => '磨砂顆粒與邊緣高光',
+			'settings.frostedGlassTextureSmooth' => '平滑鏡面',
+			'settings.frostedGlassTextureEtched' => '細膩噴砂',
+			'settings.frostedGlassPreview' => '即時預覽',
+			'settings.frostedGlassScenePoster' => '流光海報',
+			'settings.frostedGlassSceneCinema' => '暗場影院',
+			'settings.frostedGlassSceneVivid' => '亮彩畫面',
+			'settings.frostedGlassPreviewTitle' => '播放與音軌控制',
+			'settings.frostedGlassPreviewSubtitle' => '杜比視界 · 4K HDR · 全景聲',
+			'settings.frostedGlassPreviewActiveItem' => '1.25× 倍速 · 均衡人聲',
+			'settings.frostedGlassPreviewSecondaryItem' => '中英雙語字幕 · 自動同步',
+			'settings.frostedGlassReducedNotice' => '目前已開啟簡化視覺效果或系統無障礙對比度，實際介面將自動降級為純色面板。',
 			'settings.hideSpoilers' => '隱藏未觀看單集的劇透內容',
 			'settings.hideSpoilersDescription' => '模糊未觀看單集的縮圖與描述',
 			'settings.playerBackend' => '播放器引擎',
@@ -3958,6 +4010,8 @@ extension on TranslationsZhHant {
 			'settings.exportDialogTitle' => '匯出 Velo 設定',
 			'settings.viewingExperience' => '觀看體驗',
 			'settings.personalization' => '個人化',
+			_ => null,
+		} ?? switch (path) {
 			'settings.resourcesServices' => '資源與服務',
 			'settings.serverSummary' => ({required Object count}) => '${count} 台伺服器',
 			'settings.gestureHorizontalSeek' => '滑動調整進度',
@@ -3984,8 +4038,6 @@ extension on TranslationsZhHant {
 			'hotkeys.actions.volumeUp' => '調大音量',
 			'hotkeys.actions.volumeDown' => '調小音量',
 			'hotkeys.actions.seekForward' => ({required Object seconds}) => '快進（${seconds} 秒）',
-			_ => null,
-		} ?? switch (path) {
 			'hotkeys.actions.seekBackward' => ({required Object seconds}) => '快退（${seconds} 秒）',
 			'hotkeys.actions.fullscreenToggle' => '切換全螢幕',
 			'hotkeys.actions.muteToggle' => '切換靜音',
@@ -4472,6 +4524,8 @@ extension on TranslationsZhHant {
 			'profiles.plexAccountChip' => ({required Object account}) => 'Plex 帳戶：${account}',
 			'profiles.plexAccountUserChip' => ({required Object account, required Object user}) => '${account} 帳戶下的 ${user}',
 			'profiles.connectionDefault' => '預設',
+			_ => null,
+		} ?? switch (path) {
 			'profiles.connectionAs' => ({required Object displayName}) => '以 ${displayName} 身分',
 			'profiles.makeDefault' => '設為預設值',
 			'profiles.removeConnection' => '移除',
@@ -4498,8 +4552,6 @@ extension on TranslationsZhHant {
 			'profiles.tokenIdentityMismatch' => 'Plex 使用者設定檔權杖解析到非預期的伺服器',
 			'connections.sectionTitle' => '連線',
 			'connections.addConnection' => '新增連線',
-			_ => null,
-		} ?? switch (path) {
 			'connections.addConnectionSubtitleNoProfile' => '使用 Plex 登入或連線至 Jellyfin 或 Emby 伺服器',
 			'connections.addConnectionSubtitleScoped' => ({required Object displayName}) => '新增至 ${displayName}：Plex、Jellyfin、Emby 或其他設定檔連線',
 			'connections.sessionExpiredOne' => ({required Object name}) => '${name} 的工作階段已過期',
@@ -4986,6 +5038,8 @@ extension on TranslationsZhHant {
 			'liveTv.unknownChannel' => '未知頻道',
 			'liveTv.live' => '直播',
 			'liveTv.reloadGuide' => '重新載入節目表指南',
+			_ => null,
+		} ?? switch (path) {
 			'liveTv.searchGuide' => '搜尋節目表',
 			'liveTv.searchHint' => '搜尋頻道和節目',
 			'liveTv.searchNoResults' => ({required Object query}) => '沒有符合「${query}」的結果',
@@ -5012,8 +5066,6 @@ extension on TranslationsZhHant {
 			'liveTv.joinSession' => '加入進行中的「一起看」',
 			'liveTv.watchFromStart' => ({required Object minutes}) => '從頭觀看（自 ${minutes} 分鐘前開始）',
 			'liveTv.watchLive' => '觀看直播',
-			_ => null,
-		} ?? switch (path) {
 			'liveTv.goToLive' => '跳至直播點',
 			'liveTv.record' => '錄製',
 			'liveTv.recordEpisode' => '錄製單集',
@@ -5500,6 +5552,8 @@ extension on TranslationsZhHant {
 			'performanceOverlay.dvRouteBaseLayerSdr' => 'SDR 基礎層',
 			'performanceOverlay.dvRouteReshaped' => 'RPU 重塑（gpu-next）',
 			'performanceOverlay.p7Conversion' => 'P7 轉換',
+			_ => null,
+		} ?? switch (path) {
 			'performanceOverlay.sampleRate' => '取樣率',
 			'performanceOverlay.pixelFormat' => '像素格式',
 			'performanceOverlay.hwFormat' => '硬體格式',
@@ -5526,8 +5580,6 @@ extension on TranslationsZhHant {
 			'performanceOverlay.fps' => 'FPS',
 			'performanceOverlay.decoderAndroidHw' => 'Android 硬體',
 			'performanceOverlay.decoderNvidiaHw' => 'NVIDIA 硬體',
-			_ => null,
-		} ?? switch (path) {
 			'performanceOverlay.decoderQualcommHw' => 'Qualcomm 硬體',
 			'performanceOverlay.decoderMediatekHw' => 'MediaTek 硬體',
 			'performanceOverlay.decoderExynosHw' => 'Exynos 硬體',

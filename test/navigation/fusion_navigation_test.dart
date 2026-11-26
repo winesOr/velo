@@ -15,6 +15,7 @@ import 'package:plezy/widgets/app_icon.dart';
 import 'package:plezy/widgets/fusion_home_hero.dart';
 import 'package:plezy/widgets/hero_metadata_badges.dart';
 import 'package:plezy/media/media_version.dart';
+import 'package:plezy/theme/frosted_glass.dart';
 import 'package:plezy/theme/mono_presentation.dart';
 import 'package:plezy/theme/mono_theme.dart';
 import 'package:plezy/theme/velo_brand.dart';
@@ -63,6 +64,55 @@ void main() {
     expect((surface.decoration! as BoxDecoration).color!.computeLuminance(), greaterThan(.7));
   });
 
+  testWidgets('bottom tabs update all three glass parameters on the mounted bar', (tester) async {
+    NavigationTabId? selected;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: monoTheme(dark: true),
+        home: Scaffold(
+          extendBody: true,
+          bottomNavigationBar: FusionNavigation(
+            tabs: NavigationTab.getVisibleTabs(isOffline: false),
+            selectedTab: NavigationTabId.discover,
+            onSelected: (tab) => selected = tab,
+          ),
+        ),
+      ),
+    );
+    double surfaceAlpha() {
+      final surface = tester.widget<AnimatedContainer>(find.byKey(const ValueKey('fusion-navigation-surface')));
+      return (surface.decoration! as BoxDecoration).color!.a;
+    }
+
+    FrostedGlassSurfacePainter surfacePainter() {
+      final paint = tester.widget<CustomPaint>(
+        find.byWidgetPredicate((widget) => widget is CustomPaint && widget.painter is FrostedGlassSurfacePainter),
+      );
+      return paint.painter! as FrostedGlassSurfacePainter;
+    }
+
+    final initialFilter = tester.widget<BackdropFilter>(find.byType(BackdropFilter)).filter;
+    expect(surfaceAlpha(), closeTo(.72, .001));
+
+    final settings = SettingsService.instance;
+    await settings.write(SettingsService.glassOpacity, 40);
+    await settings.write(SettingsService.glassBlurSigma, 48);
+    await tester.pump();
+    expect(surfaceAlpha(), closeTo(.40, .001));
+    expect(surfacePainter().blurFactor, 1.0);
+    expect(tester.widget<BackdropFilter>(find.byType(BackdropFilter)).filter, isNot(initialFilter));
+
+    await settings.write(SettingsService.glassFrostIntensity, 0);
+    await tester.pump();
+    expect(surfacePainter().textureFactor, 0.0);
+    await settings.write(SettingsService.glassFrostIntensity, 100);
+    await tester.pump();
+    expect(surfacePainter().textureFactor, 1.0);
+
+    await tester.tap(find.text(t.common.settings));
+    expect(selected, NavigationTabId.settings);
+  });
+
   for (final fixture in [
     (dark: false, selected: NavigationTabId.favorites),
     (dark: true, selected: NavigationTabId.favorites),
@@ -91,7 +141,7 @@ void main() {
         final decoration = tester.widget<AnimatedContainer>(surface).decoration! as BoxDecoration;
         expect(
           decoration.color,
-          MonoPresentation.navigationSurface(dark ? Brightness.dark : Brightness.light, alpha: .88),
+          MonoPresentation.navigationSurface(dark ? Brightness.dark : Brightness.light, alpha: dark ? .72 : .76),
         );
         expect(decoration.boxShadow, isNull);
         final labels = tester.widgetList<Text>(

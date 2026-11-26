@@ -947,6 +947,9 @@ class SettingsService extends BaseSharedPreferencesService {
     values: GridSpacing.values,
     defaultValue: GridSpacing.tight,
   );
+  static const glassBlurSigma = IntPref('glass_blur_sigma', defaultValue: 24);
+  static const glassOpacity = IntPref('glass_opacity', defaultValue: 72);
+  static const glassFrostIntensity = IntPref('glass_frost_intensity', defaultValue: 55);
   static const automotiveUiScale = _AutomotiveUiScalePref();
   static const tvCornerSpotlightBackdrop = BoolPref('tv_corner_spotlight_backdrop');
   static const episodePosterMode = _EpisodePosterModePref();
@@ -1495,6 +1498,9 @@ class SettingsService extends BaseSharedPreferencesService {
     playbackBufferTier,
     libraryDensity,
     gridSpacing,
+    glassBlurSigma,
+    glassOpacity,
+    glassFrostIntensity,
     automotiveUiScale,
     tvCornerSpotlightBackdrop,
     episodePosterMode,
@@ -1604,6 +1610,9 @@ class SettingsService extends BaseSharedPreferencesService {
     'default_playback_speed' => (minimumPlaybackRate, maximumPlaybackRate),
     'default_box_fit_mode' => (0, 2),
     'library_density' => (LibraryDensity.min, LibraryDensity.max),
+    'glass_blur_sigma' => (4, 48),
+    'glass_opacity' => (40, 95),
+    'glass_frost_intensity' => (0, 100),
     'automotive_ui_scale' => (AutomotiveUiScale.min, AutomotiveUiScale.max),
     'remembered_brightness_level' => (-1, 1),
     _ => null,

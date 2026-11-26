@@ -374,6 +374,33 @@ class Translations$settings$zh extends Translations$settings$en {
 	@override String get visualEffectsFull => '完整效果';
 	@override String get visualEffectsReduced => '简化';
 	@override String get visualEffectsReducedDescription => '减少动画并使用较低分辨率的封面图片';
+	@override String get frostedGlass => '磨砂玻璃';
+	@override String get frostedGlassDescription => '调整背景模糊半径、底色通透度与微晶磨砂质感';
+	@override String frostedGlassSummary({required Object blur, required Object opacity}) => '模糊 ${blur} · 浓度 ${opacity}%';
+	@override String get frostedGlassPresets => '风格预设';
+	@override String get frostedGlassPresetCrystal => '通透流光';
+	@override String get frostedGlassPresetBalanced => '温润磨砂';
+	@override String get frostedGlassPresetDense => '深邃凝脂';
+	@override String get frostedGlassPresetClean => '极简清透';
+	@override String get frostedGlassBlur => '模糊强度';
+	@override String get frostedGlassBlurLight => '清析微虚';
+	@override String get frostedGlassBlurDeep => '深景柔化';
+	@override String get frostedGlassOpacity => '底色浓度';
+	@override String get frostedGlassOpacityClear => '高透';
+	@override String get frostedGlassOpacitySolid => '浓厚';
+	@override String get frostedGlassTexture => '磨砂颗粒与边缘高光';
+	@override String get frostedGlassTextureSmooth => '平滑镜面';
+	@override String get frostedGlassTextureEtched => '细腻喷砂';
+	@override String get frostedGlassPreview => '实时预览';
+	@override String get frostedGlassScenePoster => '流光海报';
+	@override String get frostedGlassSceneCinema => '暗场影院';
+	@override String get frostedGlassSceneVivid => '亮彩画面';
+	@override String get frostedGlassPreviewTitle => '播放与音轨控制';
+	@override String get frostedGlassPreviewSubtitle => '杜比视界 · 4K HDR · 全景声';
+	@override String get frostedGlassPreviewActiveItem => '1.25× 倍速 · 均衡人声';
+	@override String get frostedGlassPreviewSecondaryItem => '中英双语字幕 · 自动同步';
+	@override String get frostedGlassReducedNotice => '当前已开启简化视觉效果或系统无障碍对比度，实际界面将自动降级为纯色面板。';
+	@override String get frostedGlassAndroidVideoNotice => '播放界面的设置抽屉与弹窗均会实时联动此处参数。注：Android 硬件视频图层（SurfaceView）不支持直接实时高斯模糊，播放页主要通过底色浓度、柔雾漫射与磨砂质感呈现效果。';
 	@override String get hideSpoilers => '隐藏未看剧集的剧透内容';
 	@override String get hideSpoilersDescription => '模糊未观看剧集的缩略图和描述';
 	@override String get playerBackend => '播放器引擎';
@@ -3815,6 +3842,33 @@ extension on TranslationsZh {
 			'settings.visualEffectsFull' => '完整效果',
 			'settings.visualEffectsReduced' => '简化',
 			'settings.visualEffectsReducedDescription' => '减少动画并使用较低分辨率的封面图片',
+			'settings.frostedGlass' => '磨砂玻璃',
+			'settings.frostedGlassDescription' => '调整背景模糊半径、底色通透度与微晶磨砂质感',
+			'settings.frostedGlassSummary' => ({required Object blur, required Object opacity}) => '模糊 ${blur} · 浓度 ${opacity}%',
+			'settings.frostedGlassPresets' => '风格预设',
+			'settings.frostedGlassPresetCrystal' => '通透流光',
+			'settings.frostedGlassPresetBalanced' => '温润磨砂',
+			'settings.frostedGlassPresetDense' => '深邃凝脂',
+			'settings.frostedGlassPresetClean' => '极简清透',
+			'settings.frostedGlassBlur' => '模糊强度',
+			'settings.frostedGlassBlurLight' => '清析微虚',
+			'settings.frostedGlassBlurDeep' => '深景柔化',
+			'settings.frostedGlassOpacity' => '底色浓度',
+			'settings.frostedGlassOpacityClear' => '高透',
+			'settings.frostedGlassOpacitySolid' => '浓厚',
+			'settings.frostedGlassTexture' => '磨砂颗粒与边缘高光',
+			'settings.frostedGlassTextureSmooth' => '平滑镜面',
+			'settings.frostedGlassTextureEtched' => '细腻喷砂',
+			'settings.frostedGlassPreview' => '实时预览',
+			'settings.frostedGlassScenePoster' => '流光海报',
+			'settings.frostedGlassSceneCinema' => '暗场影院',
+			'settings.frostedGlassSceneVivid' => '亮彩画面',
+			'settings.frostedGlassPreviewTitle' => '播放与音轨控制',
+			'settings.frostedGlassPreviewSubtitle' => '杜比视界 · 4K HDR · 全景声',
+			'settings.frostedGlassPreviewActiveItem' => '1.25× 倍速 · 均衡人声',
+			'settings.frostedGlassPreviewSecondaryItem' => '中英双语字幕 · 自动同步',
+			'settings.frostedGlassReducedNotice' => '当前已开启简化视觉效果或系统无障碍对比度，实际界面将自动降级为纯色面板。',
+			'settings.frostedGlassAndroidVideoNotice' => '播放界面的设置抽屉与弹窗均会实时联动此处参数。注：Android 硬件视频图层（SurfaceView）不支持直接实时高斯模糊，播放页主要通过底色浓度、柔雾漫射与磨砂质感呈现效果。',
 			'settings.hideSpoilers' => '隐藏未看剧集的剧透内容',
 			'settings.hideSpoilersDescription' => '模糊未观看剧集的缩略图和描述',
 			'settings.playerBackend' => '播放器引擎',
@@ -4064,6 +4118,8 @@ extension on TranslationsZh {
 			'settings.behavior' => '行为',
 			'settings.gestures' => '手势',
 			'settings.gestureBrightnessSwipe' => '亮度滑动',
+			_ => null,
+		} ?? switch (path) {
 			'settings.gestureBrightnessSwipeDescription' => '在屏幕左边缘上下滑动以调节亮度',
 			'settings.gestureVolumeSwipe' => '音量滑动',
 			'settings.gestureVolumeSwipeDescription' => '在屏幕右边缘上下滑动以调节音量',
@@ -4091,8 +4147,6 @@ extension on TranslationsZh {
 			'settings.gestureHorizontalSeekDescription' => '在视频上左右滑动以快进或快退',
 			'settings.longPressSpeed' => '长按倍速',
 			'settings.serverAccounts' => '服务器与账户',
-			_ => null,
-		} ?? switch (path) {
 			'settings.downloadsOffline' => '下载与离线',
 			'settings.connectionsIntegrations' => '连接与集成',
 			'settings.appearanceAndHome' => '外观与首页',
@@ -4578,6 +4632,8 @@ extension on TranslationsZh {
 			'profiles.switchingProfile' => '正在切换用户资料…',
 			'profiles.deleteThisProfileTitle' => '删除此用户资料？',
 			'profiles.deleteThisProfileMessage' => ({required Object displayName}) => '移除 ${displayName}。连接不会受影响。',
+			_ => null,
+		} ?? switch (path) {
 			'profiles.active' => '当前使用',
 			'profiles.manage' => '管理',
 			'profiles.delete' => '删除',
@@ -4605,8 +4661,6 @@ extension on TranslationsZh {
 			'profiles.confirmPinTitle' => '确认 PIN',
 			'profiles.pinSet' => '已设置 PIN',
 			'profiles.changePin' => '更改',
-			_ => null,
-		} ?? switch (path) {
 			'profiles.removePin' => '移除',
 			'profiles.connectionsLabel' => '连接',
 			'profiles.add' => '添加',
@@ -5092,6 +5146,8 @@ extension on TranslationsZh {
 			'explore.detail.originalTitle' => '原名',
 			'explore.detail.alsoKnownAs' => '又名',
 			'explore.detail.studios' => '制作公司',
+			_ => null,
+		} ?? switch (path) {
 			'explore.detail.country' => '国家/地区',
 			'explore.detail.language' => '语言',
 			'explore.detail.released' => '上映日期',
@@ -5119,8 +5175,6 @@ extension on TranslationsZh {
 			'explore.detail.relatedTitles' => '相关作品',
 			'explore.detail.background' => '背景',
 			'explore.totalResults' => ({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('zh'))(n, other: '${n} 条结果', ), 
-			_ => null,
-		} ?? switch (path) {
 			'liveTv.removeFavorite' => '从收藏移除',
 			'liveTv.previousPrograms' => '更早的节目',
 			'liveTv.nextPrograms' => '更晚的节目',
@@ -5606,6 +5660,8 @@ extension on TranslationsZh {
 			'companionRemote.remote.volumeDown' => '降低音量',
 			'companionRemote.remote.volumeUp' => '提高音量',
 			'companionRemote.remote.fullscreen' => '全屏',
+			_ => null,
+		} ?? switch (path) {
 			'companionRemote.remote.subtitles' => '字幕',
 			'companionRemote.remote.audio' => '音频',
 			'companionRemote.remote.searchHint' => '在桌面端搜索…',
@@ -5633,8 +5689,6 @@ extension on TranslationsZh {
 			'videoSettings.hdrToneMappingPlayer' => '播放器',
 			'videoSettings.hdrToneMappingPlayerDescription' => '在播放器中映射到显示器的峰值亮度，然后将结果告知合成器。',
 			'videoSettings.hdrToneMappingFailed' => '无法更改 HDR 色调映射——仍在使用之前的模式。',
-			_ => null,
-		} ?? switch (path) {
 			'videoSettings.audioOutput' => '音频输出',
 			'videoSettings.performanceOverlay' => '性能监控',
 			'videoSettings.audioOutputDolbyAtmos' => 'Dolby Atmos',

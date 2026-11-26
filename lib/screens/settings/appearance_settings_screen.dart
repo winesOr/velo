@@ -11,12 +11,14 @@ import '../../services/settings_service.dart' hide ThemeMode;
 import '../../services/settings_service.dart' as settings show ThemeMode;
 import '../../focus/focusable_slider.dart';
 import '../../services/device_performance.dart';
+import '../../theme/frosted_glass.dart';
 import '../../utils/platform_detector.dart';
 import '../../widgets/app_icon.dart';
 import '../../widgets/setting_tile.dart';
 import '../../widgets/settings_page.dart';
 import '../../widgets/settings_builder.dart';
 import '../../widgets/settings_section.dart';
+import 'frosted_glass_settings_screen.dart';
 import 'settings_utils.dart';
 import 'rating_settings_screen.dart';
 
@@ -35,6 +37,7 @@ class AppearanceSettingsScreen extends StatelessWidget {
           title: t.settings.display,
           children: [
             _themeSelector(),
+            _frostedGlassTile(),
             if (PlatformDetector.isAutomotive()) _displayScaleSelector(),
             if (Platform.isAndroid) _visualEffectsSelector(context),
           ],
@@ -196,6 +199,23 @@ class AppearanceSettingsScreen extends StatelessWidget {
           title: t.settings.theme,
           subtitleBuilder: themeModeLabel,
           options: settings.ThemeMode.values.map((m) => DialogOption(value: m, title: themeModeLabel(m))).toList(),
+        );
+      },
+    );
+  }
+
+  Widget _frostedGlassTile() {
+    return SettingsBuilder(
+      prefs: FrostedGlassConfig.prefs,
+      builder: (context) {
+        final config = FrostedGlassConfig.current();
+        return SettingNavigationTile(
+          key: const ValueKey('appearance-frosted-glass-tile'),
+          icon: Symbols.opacity_rounded,
+          title: t.settings.frostedGlass,
+          subtitle: t.settings.frostedGlassDescription,
+          value: t.settings.frostedGlassSummary(blur: config.blurSigma, opacity: config.opacityPercent),
+          destinationBuilder: (_) => const FrostedGlassSettingsScreen(),
         );
       },
     );

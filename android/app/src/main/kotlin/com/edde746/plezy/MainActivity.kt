@@ -879,6 +879,9 @@ class MainActivity : FlutterActivity() {
           result.success(target != null && BackgroundWorkDiagnostics.openSettings(this, target))
         }
         "getPreviousExit" -> handlePreviousExit(result)
+        "captureVideoBackdrop" -> VideoFrameCapture.captureBackdrop(this) { outcome ->
+          result.success(outcome.getOrNull())
+        }
         "captureVideoFrame" -> VideoFrameCapture.capture(this) { outcome ->
           outcome.fold(
             onSuccess = { result.success(it) },

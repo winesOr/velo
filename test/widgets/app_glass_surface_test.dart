@@ -6,15 +6,47 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/services/device_performance.dart';
+import 'package:plezy/services/settings_service.dart';
+import 'package:plezy/theme/frosted_glass.dart';
 import 'package:plezy/theme/mono_theme.dart';
 import 'package:plezy/utils/dialogs.dart';
 import 'package:plezy/utils/snackbar_helper.dart';
 import 'package:plezy/widgets/app_glass_surface.dart';
 
+import '../test_helpers/prefs.dart';
 import '../test_helpers/tablet_screenshots.dart';
 
 void main() {
   tearDown(DevicePerformance.debugReset);
+
+  testWidgets('a captured backdrop blurs behind the same mounted panel content', (tester) async {
+    final backdrop = ValueNotifier<Widget?>(null);
+    addTearDown(backdrop.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Center(
+          child: ValueListenableBuilder(
+            valueListenable: backdrop,
+            builder: (context, video, child) => AppGlassSurface(
+              playerGlass: true,
+              useStaticPlayerFrost: video == null,
+              videoBackdrop: video,
+              child: child!,
+            ),
+            child: const SizedBox(width: 160, height: 96, child: Text('Panel body')),
+          ),
+        ),
+      ),
+    );
+    final content = tester.element(find.text('Panel body'));
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.byType(ImageFiltered), findsNothing);
+
+    backdrop.value = const ColoredBox(color: Color(0xff1476be));
+    await tester.pump();
+    expect(find.byType(ImageFiltered), findsOneWidget);
+    expect(tester.element(find.text('Panel body')), same(content));
+  });
 
   for (final mode in ['full', 'contrast', 'motion', 'reduced']) {
     testWidgets('glass uses one clipped blur or an opaque $mode fallback', (tester) async {
@@ -40,6 +72,22 @@ void main() {
     });
   }
 
+  testWidgets('reducing system motion keeps the static player frost', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: const MediaQuery(
+          data: MediaQueryData(disableAnimations: true),
+          child: Center(child: AppGlassSurface(playerGlass: true, child: SizedBox(width: 200, height: 100))),
+        ),
+      ),
+    );
+    final surface = find.byType(AppGlassSurface);
+    final paint = tester.widget<CustomPaint>(find.descendant(of: surface, matching: find.byType(CustomPaint)).first);
+    expect(paint.painter, isNotNull);
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('transparent legacy surfaces use the light theme tint instead of black', (tester) async {
     final theme = monoTheme(dark: false);
     await tester.pumpWidget(
@@ -54,6 +102,79 @@ void main() {
       find.descendant(of: find.byType(AppGlassSurface), matching: find.byType(Material)),
     );
     expect(material.color!.withValues(alpha: 1), theme.colorScheme.surface.withValues(alpha: 1));
+  });
+
+  testWidgets('glass surface reacts live to blur, opacity, and frost texture settings', (tester) async {
+    resetSharedPreferencesForTest();
+    SettingsService.resetForTesting();
+    final settings = await SettingsService.getInstance();
+    addTearDown(SettingsService.resetForTesting);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: monoTheme(dark: true),
+        home: const Center(child: AppGlassSurface(child: SizedBox(width: 220, height: 120))),
+      ),
+    );
+
+    Material readMaterial() =>
+        tester.widget<Material>(find.descendant(of: find.byType(AppGlassSurface), matching: find.byType(Material)));
+    FrostedGlassSurfacePainter readSurfacePainter() {
+      final paint = tester.widget<CustomPaint>(
+        find.descendant(
+          of: find.byType(AppGlassSurface),
+          matching: find.byWidgetPredicate((w) => w is CustomPaint && w.painter is FrostedGlassSurfacePainter),
+        ),
+      );
+      return paint.painter! as FrostedGlassSurfacePainter;
+    }
+
+    expect(readMaterial().color!.a, closeTo(0.72, 0.01));
+    expect(readSurfacePainter().textureFactor, closeTo(0.55, 0.001));
+
+    await settings.write(SettingsService.glassOpacity, 52);
+    await settings.write(SettingsService.glassFrostIntensity, 85);
+    await settings.write(SettingsService.glassBlurSigma, 38);
+    await tester.pump();
+
+    expect(readMaterial().color!.a, closeTo(0.52, 0.01));
+    expect(readSurfacePainter().textureFactor, closeTo(0.85, 0.001));
+    expect(FrostedGlassConfig.current().blurSigma, 38);
+  });
+
+  testWidgets('playerGlass surface follows low opacity down to 0.40 and propagates blurFactor', (tester) async {
+    resetSharedPreferencesForTest();
+    SettingsService.resetForTesting();
+    final settings = await SettingsService.getInstance();
+    addTearDown(SettingsService.resetForTesting);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: monoTheme(dark: true),
+        home: const Center(child: AppGlassSurface(playerGlass: true, child: SizedBox(width: 220, height: 120))),
+      ),
+    );
+
+    Material readMaterial() =>
+        tester.widget<Material>(find.descendant(of: find.byType(AppGlassSurface), matching: find.byType(Material)));
+    FrostedGlassSurfacePainter readSurfacePainter() {
+      final paint = tester.widget<CustomPaint>(
+        find.descendant(
+          of: find.byType(AppGlassSurface),
+          matching: find.byWidgetPredicate((w) => w is CustomPaint && w.painter is FrostedGlassSurfacePainter),
+        ),
+      );
+      return paint.painter! as FrostedGlassSurfacePainter;
+    }
+
+    expect(readMaterial().color!.a, closeTo(0.75, 0.01));
+
+    await settings.write(SettingsService.glassOpacity, 40);
+    await settings.write(SettingsService.glassBlurSigma, 48);
+    await tester.pump();
+
+    expect(readMaterial().color!.a, closeTo(0.40, 0.01));
+    expect(readSurfacePainter().blurFactor, closeTo(1.0, 0.001));
   });
 
   for (final dark in [true, false]) {

@@ -2950,6 +2950,8 @@ class MpvPlayerCore private constructor(
       // bitstream's DOVI record, so a file without one reports nothing.
       val dvProfile = readProperty("current-tracks/video/dolby-vision-profile")?.toLongOrNull()
       val hdrGamma = gamma == "pq" || gamma == "hlg"
+      stats["sdrBackdropSafe"] = dvProfile == null &&
+        gamma in listOf("bt.1886", "srgb", "gamma1.8", "gamma2.2", "gamma2.8")
       val videoOutput = if (dvProfile != null || hdrGamma) readProperty("current-vo") else null
       val hardwareDecoder = stats["hwdec-current"] as String?
       val dvRoute = if (dvProfile != null) {

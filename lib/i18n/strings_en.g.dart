@@ -805,6 +805,87 @@ class Translations$settings$en {
 	/// en: 'Fewer animations and lower-resolution artwork'
 	String get visualEffectsReducedDescription => 'Fewer animations and lower-resolution artwork';
 
+	/// en: 'Frosted Glass'
+	String get frostedGlass => 'Frosted Glass';
+
+	/// en: 'Adjust backdrop blur, surface translucency, and etched frost texture'
+	String get frostedGlassDescription => 'Adjust backdrop blur, surface translucency, and etched frost texture';
+
+	/// en: 'Blur ${blur} · Density ${opacity}%'
+	String frostedGlassSummary({required Object blur, required Object opacity}) => 'Blur ${blur} · Density ${opacity}%';
+
+	/// en: 'Presets'
+	String get frostedGlassPresets => 'Presets';
+
+	/// en: 'Crystal'
+	String get frostedGlassPresetCrystal => 'Crystal';
+
+	/// en: 'Balanced'
+	String get frostedGlassPresetBalanced => 'Balanced';
+
+	/// en: 'Matte'
+	String get frostedGlassPresetDense => 'Matte';
+
+	/// en: 'Clean'
+	String get frostedGlassPresetClean => 'Clean';
+
+	/// en: 'Backdrop Blur'
+	String get frostedGlassBlur => 'Backdrop Blur';
+
+	/// en: 'Crisp'
+	String get frostedGlassBlurLight => 'Crisp';
+
+	/// en: 'Diffused'
+	String get frostedGlassBlurDeep => 'Diffused';
+
+	/// en: 'Tint Density'
+	String get frostedGlassOpacity => 'Tint Density';
+
+	/// en: 'Translucent'
+	String get frostedGlassOpacityClear => 'Translucent';
+
+	/// en: 'Dense'
+	String get frostedGlassOpacitySolid => 'Dense';
+
+	/// en: 'Frost Grain & Rim Light'
+	String get frostedGlassTexture => 'Frost Grain & Rim Light';
+
+	/// en: 'Smooth'
+	String get frostedGlassTextureSmooth => 'Smooth';
+
+	/// en: 'Sandblasted'
+	String get frostedGlassTextureEtched => 'Sandblasted';
+
+	/// en: 'Live Preview'
+	String get frostedGlassPreview => 'Live Preview';
+
+	/// en: 'Poster Glow'
+	String get frostedGlassScenePoster => 'Poster Glow';
+
+	/// en: 'Dark Cinema'
+	String get frostedGlassSceneCinema => 'Dark Cinema';
+
+	/// en: 'Vivid Scene'
+	String get frostedGlassSceneVivid => 'Vivid Scene';
+
+	/// en: 'Playback & Tracks'
+	String get frostedGlassPreviewTitle => 'Playback & Tracks';
+
+	/// en: 'Dolby Vision · 4K HDR · Atmos'
+	String get frostedGlassPreviewSubtitle => 'Dolby Vision · 4K HDR · Atmos';
+
+	/// en: '1.25× Speed · Balanced Audio'
+	String get frostedGlassPreviewActiveItem => '1.25× Speed · Balanced Audio';
+
+	/// en: 'Bilingual Subtitles · Auto Sync'
+	String get frostedGlassPreviewSecondaryItem => 'Bilingual Subtitles · Auto Sync';
+
+	/// en: 'Reduced visual effects or system accessibility is active; live UI surfaces fall back to solid panels.'
+	String get frostedGlassReducedNotice => 'Reduced visual effects or system accessibility is active; live UI surfaces fall back to solid panels.';
+
+	/// en: 'Player settings drawers and popovers follow these settings live. On Android, hardware video surfaces cannot be directly Gaussian-blurred, so panels over video render frosted diffusion via tint density, haze, and grain.'
+	String get frostedGlassAndroidVideoNotice => 'Player settings drawers and popovers follow these settings live. On Android, hardware video surfaces cannot be directly Gaussian-blurred, so panels over video render frosted diffusion via tint density, haze, and grain.';
+
 	/// en: 'Hide Spoilers for Unwatched Episodes'
 	String get hideSpoilers => 'Hide Spoilers for Unwatched Episodes';
 
@@ -8886,6 +8967,33 @@ extension on Translations {
 			'settings.visualEffectsFull' => 'Full',
 			'settings.visualEffectsReduced' => 'Reduced',
 			'settings.visualEffectsReducedDescription' => 'Fewer animations and lower-resolution artwork',
+			'settings.frostedGlass' => 'Frosted Glass',
+			'settings.frostedGlassDescription' => 'Adjust backdrop blur, surface translucency, and etched frost texture',
+			'settings.frostedGlassSummary' => ({required Object blur, required Object opacity}) => 'Blur ${blur} · Density ${opacity}%',
+			'settings.frostedGlassPresets' => 'Presets',
+			'settings.frostedGlassPresetCrystal' => 'Crystal',
+			'settings.frostedGlassPresetBalanced' => 'Balanced',
+			'settings.frostedGlassPresetDense' => 'Matte',
+			'settings.frostedGlassPresetClean' => 'Clean',
+			'settings.frostedGlassBlur' => 'Backdrop Blur',
+			'settings.frostedGlassBlurLight' => 'Crisp',
+			'settings.frostedGlassBlurDeep' => 'Diffused',
+			'settings.frostedGlassOpacity' => 'Tint Density',
+			'settings.frostedGlassOpacityClear' => 'Translucent',
+			'settings.frostedGlassOpacitySolid' => 'Dense',
+			'settings.frostedGlassTexture' => 'Frost Grain & Rim Light',
+			'settings.frostedGlassTextureSmooth' => 'Smooth',
+			'settings.frostedGlassTextureEtched' => 'Sandblasted',
+			'settings.frostedGlassPreview' => 'Live Preview',
+			'settings.frostedGlassScenePoster' => 'Poster Glow',
+			'settings.frostedGlassSceneCinema' => 'Dark Cinema',
+			'settings.frostedGlassSceneVivid' => 'Vivid Scene',
+			'settings.frostedGlassPreviewTitle' => 'Playback & Tracks',
+			'settings.frostedGlassPreviewSubtitle' => 'Dolby Vision · 4K HDR · Atmos',
+			'settings.frostedGlassPreviewActiveItem' => '1.25× Speed · Balanced Audio',
+			'settings.frostedGlassPreviewSecondaryItem' => 'Bilingual Subtitles · Auto Sync',
+			'settings.frostedGlassReducedNotice' => 'Reduced visual effects or system accessibility is active; live UI surfaces fall back to solid panels.',
+			'settings.frostedGlassAndroidVideoNotice' => 'Player settings drawers and popovers follow these settings live. On Android, hardware video surfaces cannot be directly Gaussian-blurred, so panels over video render frosted diffusion via tint density, haze, and grain.',
 			'settings.hideSpoilers' => 'Hide Spoilers for Unwatched Episodes',
 			'settings.hideSpoilersDescription' => 'Blur thumbnails and descriptions for unwatched episodes',
 			'settings.playerBackend' => 'Player Backend',
@@ -9135,6 +9243,8 @@ extension on Translations {
 			'settings.behavior' => 'Behavior',
 			'settings.gestures' => 'Gestures',
 			'settings.gestureBrightnessSwipe' => 'Brightness Swipe',
+			_ => null,
+		} ?? switch (path) {
 			'settings.gestureBrightnessSwipeDescription' => 'Swipe up or down on the left edge to adjust brightness',
 			'settings.gestureVolumeSwipe' => 'Volume Swipe',
 			'settings.gestureVolumeSwipeDescription' => 'Swipe up or down on the right edge to adjust volume',
@@ -9162,8 +9272,6 @@ extension on Translations {
 			'settings.gestureHorizontalSeekDescription' => 'Swipe left or right on the video to move through it',
 			'settings.longPressSpeed' => 'Hold-to-Speed Rate',
 			'settings.serverAccounts' => 'Servers & Accounts',
-			_ => null,
-		} ?? switch (path) {
 			'settings.downloadsOffline' => 'Downloads & Offline',
 			'settings.connectionsIntegrations' => 'Connections & Integrations',
 			'settings.appearanceAndHome' => 'Appearance & Home',
@@ -9649,6 +9757,8 @@ extension on Translations {
 			'profiles.switchingProfile' => 'Switching profile…',
 			'profiles.deleteThisProfileTitle' => 'Delete this profile?',
 			'profiles.deleteThisProfileMessage' => ({required Object displayName}) => 'Remove ${displayName}. Connections aren\'t affected.',
+			_ => null,
+		} ?? switch (path) {
 			'profiles.active' => 'Active',
 			'profiles.manage' => 'Manage',
 			'profiles.delete' => 'Delete',
@@ -9676,8 +9786,6 @@ extension on Translations {
 			'profiles.confirmPinTitle' => 'Confirm PIN',
 			'profiles.pinSet' => 'PIN set',
 			'profiles.changePin' => 'Change',
-			_ => null,
-		} ?? switch (path) {
 			'profiles.removePin' => 'Remove',
 			'profiles.connectionsLabel' => 'Connections',
 			'profiles.add' => 'Add',
@@ -10163,6 +10271,8 @@ extension on Translations {
 			'explore.detail.originalTitle' => 'Original title',
 			'explore.detail.alsoKnownAs' => 'Also known as',
 			'explore.detail.studios' => 'Studios',
+			_ => null,
+		} ?? switch (path) {
 			'explore.detail.country' => 'Country',
 			'explore.detail.language' => 'Language',
 			'explore.detail.released' => 'Released',
@@ -10190,8 +10300,6 @@ extension on Translations {
 			'explore.detail.relatedTitles' => 'Related titles',
 			'explore.detail.background' => 'Background',
 			'explore.totalResults' => ({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('en'))(n, one: '${n} result', other: '${n} results', ), 
-			_ => null,
-		} ?? switch (path) {
 			'liveTv.removeFavorite' => 'Remove from favorites',
 			'liveTv.previousPrograms' => 'Earlier programs',
 			'liveTv.nextPrograms' => 'Later programs',
@@ -10677,6 +10785,8 @@ extension on Translations {
 			'companionRemote.remote.volumeDown' => 'Down',
 			'companionRemote.remote.volumeUp' => 'Up',
 			'companionRemote.remote.fullscreen' => 'Fullscreen',
+			_ => null,
+		} ?? switch (path) {
 			'companionRemote.remote.subtitles' => 'Subtitles',
 			'companionRemote.remote.audio' => 'Audio',
 			'companionRemote.remote.searchHint' => 'Search on desktop...',
@@ -10704,8 +10814,6 @@ extension on Translations {
 			'videoSettings.hdrToneMappingPlayer' => 'Player',
 			'videoSettings.hdrToneMappingPlayerDescription' => 'Map to the display\'s peak brightness in the player, then tell the compositor the result.',
 			'videoSettings.hdrToneMappingFailed' => 'Couldn\'t change HDR tone mapping — the previous mode is still active.',
-			_ => null,
-		} ?? switch (path) {
 			'videoSettings.audioOutput' => 'Audio Output',
 			'videoSettings.performanceOverlay' => 'Performance Overlay',
 			'videoSettings.audioOutputDolbyAtmos' => 'Dolby Atmos',
