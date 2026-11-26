@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:plezy/widgets/app_icon.dart';
 
@@ -196,6 +197,12 @@ class OptimizedMediaImage extends StatelessWidget {
   bool get _hasKnownDimensions =>
       width != null && width!.isFinite && width! > 0 && height != null && height!.isFinite && height! > 0;
 
+  String? get _brandedPlaceholderAsset => switch (imageType) {
+    ImageType.poster => 'assets/velo_placeholder_poster.svg',
+    ImageType.thumb || ImageType.art => 'assets/velo_placeholder_wide.svg',
+    _ => null,
+  };
+
   /// Not a constructor parameter: the filter has to follow the fetch density,
   /// not the call site.
   FilterQuality _filterQuality(BuildContext context) => MediaImageHelper.artworkFilterQuality(context, imageType);
@@ -212,7 +219,7 @@ class OptimizedMediaImage extends StatelessWidget {
   Widget _buildResolved(BuildContext context, LocalFileResolution resolution, File? localFile) {
     if (resolution == LocalFileResolution.pending) {
       return placeholder == null
-          ? _surfacePlaceholder(context)
+          ? _buildBrandedPlaceholder() ?? _surfacePlaceholder(context)
           : _buildPlaceholder(context, imagePath ?? localFilePath ?? '');
     }
     final hasLocal = resolution == LocalFileResolution.present;
@@ -278,8 +285,12 @@ class OptimizedMediaImage extends StatelessWidget {
           if (errorWidget != null) {
             return errorWidget!(context, file.path, error);
           }
-          return _buildErrorWidget(context, error);
+          return _buildErrorWidget(context);
         },
+        frameBuilder: _brandedPlaceholderAsset == null
+            ? null
+            : (context, child, frame, wasSynchronouslyLoaded) =>
+                  wasSynchronouslyLoaded || frame != null ? child : _buildPlaceholder(context, file.path),
       ),
     );
   }
@@ -385,7 +396,7 @@ class OptimizedMediaImage extends StatelessWidget {
       if (errorWidget != null) {
         return errorWidget!(context, imageUrl, error);
       }
-      return _buildErrorWidget(context, error);
+      return _buildErrorWidget(context);
     };
   }
 
@@ -413,10 +424,34 @@ class OptimizedMediaImage extends StatelessWidget {
     );
   }
 
+  Widget? _buildBrandedPlaceholder() {
+    final asset = _brandedPlaceholderAsset;
+    if (asset == null) return null;
+    final (defaultWidth, defaultHeight) = imageType == ImageType.poster ? (300.0, 450.0) : (320.0, 180.0);
+    const background = Color(0xFF14151E);
+    return LayoutBuilder(
+      builder: (context, constraints) => _withArtworkDim(
+        artworkDim,
+        (tint) => SizedBox(
+          width: _resolvedDimension(width, constraints.maxWidth, defaultWidth),
+          height: _resolvedDimension(height, constraints.maxHeight, defaultHeight),
+          child: SvgPicture.asset(
+            asset,
+            fit: BoxFit.cover,
+            excludeFromSemantics: true,
+            colorFilter: tint == null ? null : ColorFilter.mode(tint, BlendMode.srcATop),
+            placeholderBuilder: (_) =>
+                ColoredBox(color: tint == null ? background : Color.alphaBlend(tint, background)),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildPlaceholder(BuildContext context, String imageUrl) {
     final customPlaceholder = placeholder?.call(context, imageUrl);
     if (customPlaceholder == null) {
-      return _surfacePlaceholder(context, icon: fallbackIcon, iconColor: Colors.white54);
+      return _buildBrandedPlaceholder() ?? _surfacePlaceholder(context, icon: fallbackIcon, iconColor: Colors.white54);
     }
     if (artworkDim == null) return customPlaceholder;
     return _withArtworkDim(
@@ -434,13 +469,16 @@ class OptimizedMediaImage extends StatelessWidget {
     );
   }
 
-  Widget _buildErrorWidget(BuildContext context, dynamic _) => _surfacePlaceholder(
-    context,
-    icon: fallbackIcon ?? Symbols.broken_image_rounded,
-    fillParent: !_hasKnownDimensions,
-  );
+  Widget _buildErrorWidget(BuildContext context) =>
+      _buildBrandedPlaceholder() ??
+      _surfacePlaceholder(
+        context,
+        icon: fallbackIcon ?? Symbols.broken_image_rounded,
+        fillParent: !_hasKnownDimensions,
+      );
 
   Widget _buildFallback(BuildContext context) =>
+      _buildBrandedPlaceholder() ??
       _surfacePlaceholder(context, icon: fallbackIcon ?? Symbols.image_not_supported_rounded);
 }
 

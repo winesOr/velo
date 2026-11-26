@@ -24,7 +24,6 @@ import '../utils/episode_titles.dart';
 import '../utils/formatters.dart';
 import '../utils/media_quality_labels.dart';
 import '../widgets/media_context_menu.dart';
-import '../widgets/placeholder_container.dart';
 import '../media/media_server_client.dart';
 import 'press_feedback.dart';
 
@@ -305,27 +304,12 @@ class _EpisodeCardState extends State<EpisodeCard> with ContextMenuTapMixin<Epis
   }
 
   Widget _buildEpisodeThumbnail(MediaItem episode) {
-    if (widget.isOffline && widget.localPosterPath != null) {
-      return OptimizedMediaImage.thumb(
-        client: null,
-        imagePath: null,
-        localFilePath: widget.localPosterPath,
-        fit: BoxFit.cover,
-        errorWidget: (context, url, error) =>
-            const PlaceholderContainer(child: AppIcon(Symbols.movie_rounded, fill: 1, size: 32)),
-      );
-    }
-    if (episode.thumbPath != null) {
-      return OptimizedMediaImage.thumb(
-        client: widget.client,
-        imagePath: episode.thumbPath,
-        fit: BoxFit.cover,
-        placeholder: (context, url) => const PlaceholderContainer(),
-        errorWidget: (context, url, error) =>
-            const PlaceholderContainer(child: AppIcon(Symbols.movie_rounded, fill: 1, size: 32)),
-      );
-    }
-    return const PlaceholderContainer(child: AppIcon(Symbols.movie_rounded, fill: 1, size: 32));
+    final localPosterPath = widget.isOffline ? widget.localPosterPath : null;
+    return OptimizedMediaImage.thumb(
+      client: localPosterPath == null ? widget.client : null,
+      imagePath: localPosterPath == null ? episode.thumbPath : null,
+      localFilePath: localPosterPath,
+    );
   }
 }
 

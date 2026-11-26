@@ -1142,7 +1142,7 @@ class _MediaCardList extends StatelessWidget {
   }
 }
 
-Widget _buildPosterLoadingPlaceholder(BuildContext context, String _) {
+Widget _buildSquareLoadingPlaceholder(BuildContext context, String _) {
   return ColoredBox(color: Theme.of(context).colorScheme.surfaceContainerHighest, child: const SizedBox.expand());
 }
 
@@ -1192,6 +1192,12 @@ Widget _buildPosterImage(
   Animation<double>? artworkDim,
   bool useResumeArtwork = false,
 }) {
+  final overrideImageType = switch (cardShapeOverride) {
+    CardShape.square => ImageType.square,
+    CardShape.wide => ImageType.thumb,
+    CardShape.poster => ImageType.poster,
+    null => null,
+  };
   if (item is MediaPlaylist) {
     return OptimizedMediaImage(
       client: isOffline ? null : context.tryGetMediaClientWithFallback(serverIdOrNull(item.serverId)),
@@ -1199,9 +1205,9 @@ Widget _buildPosterImage(
       width: knownWidth ?? double.infinity,
       height: knownHeight ?? double.infinity,
       fit: BoxFit.cover,
-      placeholder: _buildPosterLoadingPlaceholder,
+      placeholder: overrideImageType == ImageType.square ? _buildSquareLoadingPlaceholder : null,
       fallbackIcon: Symbols.playlist_play_rounded,
-      imageType: cardShapeOverride == CardShape.square ? ImageType.square : ImageType.poster,
+      imageType: overrideImageType ?? ImageType.poster,
       localFilePath: localPosterPath,
       artworkDim: artworkDim,
     );
@@ -1213,12 +1219,8 @@ Widget _buildPosterImage(
         hideSpoilers && item.shouldHideSpoiler && episodePosterMode == EpisodePosterMode.episodeThumbnail;
     final mediaClient = isOffline ? null : context.tryGetMediaClientWithFallback(serverIdOrNull(item.serverId));
     final fallbackIcon = _mediaPosterFallbackIcon(item);
-    final imageType = switch (cardShapeOverride) {
-      CardShape.square => ImageType.square,
-      CardShape.wide => ImageType.thumb,
-      CardShape.poster => ImageType.poster,
-      null => MediaImageHelper.cardImageType(item, episodePosterMode, mixedHubContext: mixedHubContext),
-    };
+    final imageType =
+        overrideImageType ?? MediaImageHelper.cardImageType(item, episodePosterMode, mixedHubContext: mixedHubContext);
     final defaultPosterUrl = item.posterThumb(mode: episodePosterMode, mixedHubContext: mixedHubContext);
     final targetPx = knownWidth != null && knownWidth.isFinite && knownWidth > 0
         ? MediaImageHelper.artworkTargetPx(context, knownWidth, imageType: imageType)
@@ -1254,7 +1256,7 @@ Widget _buildPosterImage(
         width: knownWidth ?? double.infinity,
         height: knownHeight ?? double.infinity,
         fit: BoxFit.cover,
-        placeholder: _buildPosterLoadingPlaceholder,
+        placeholder: imageType == ImageType.square ? _buildSquareLoadingPlaceholder : null,
         fallbackIcon: fallbackIcon,
         errorWidget: index + 1 < candidates.length
             ? (_, _, error) {

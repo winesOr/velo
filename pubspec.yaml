@@ -150,6 +150,8 @@ flutter:
     - assets/velo.png
     - assets/velo_glyph.svg
     - assets/velo_icon.svg
+    - assets/velo_placeholder_poster.svg
+    - assets/velo_placeholder_wide.svg
     - assets/plex_chevron.svg
     - assets/jellyfin_icon.svg
     - assets/emby_icon.svg

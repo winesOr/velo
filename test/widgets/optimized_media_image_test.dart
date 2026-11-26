@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:cached_network_image_ce/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:plezy/utils/media_image_helper.dart';
@@ -53,6 +54,23 @@ void main() {
     expect(widgetCached.maxWidth, isNull);
     expect(widgetCached.maxHeight, sharedCached.maxHeight);
     expect(widgetCached.maxHeight, isNull);
+
+    final placeholder = tester.widget<SvgPicture>(find.byType(SvgPicture));
+    expect((placeholder.bytesLoader as SvgAssetLoader).assetName, 'assets/velo_placeholder_wide.svg');
+  });
+
+  testWidgets('missing poster uses the vertical Velo placeholder within its slot', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Center(child: SizedBox(width: 80, height: 120, child: OptimizedMediaImage.poster(imagePath: null))),
+      ),
+    );
+
+    final picture = find.byType(SvgPicture);
+    final placeholder = tester.widget<SvgPicture>(picture);
+    expect((placeholder.bytesLoader as SvgAssetLoader).assetName, 'assets/velo_placeholder_poster.svg');
+    expect(placeholder.excludeFromSemantics, isTrue);
+    expect(tester.getSize(picture), const Size(80, 120));
   });
 
   testWidgets('supersampled artwork paints through the bicubic kernel (#1697)', (tester) async {
@@ -136,15 +154,15 @@ void main() {
         ),
       ),
     );
-    final placeholderFinder = find.descendant(of: find.byType(OptimizedMediaImage), matching: find.byType(Container));
-    final baseColor = tester.widget<Container>(placeholderFinder).color!;
+    final placeholderFinder = find.byType(SvgPicture);
+    expect(tester.widget<SvgPicture>(placeholderFinder).colorFilter, isNull);
 
     artworkDim.value = 0.3;
     await tester.pump();
 
     expect(
-      tester.widget<Container>(placeholderFinder).color,
-      Color.alphaBlend(Colors.black.withValues(alpha: 0.3), baseColor),
+      tester.widget<SvgPicture>(placeholderFinder).colorFilter,
+      ColorFilter.mode(Colors.black.withValues(alpha: 0.3), BlendMode.srcATop),
     );
   });
 
@@ -299,7 +317,7 @@ void main() {
               localFilePath: file.path,
               width: 80,
               height: 120,
-              fallbackIcon: Symbols.image_not_supported_rounded,
+              errorWidget: (context, url, error) => const Icon(Symbols.image_not_supported_rounded),
             );
           },
         ),

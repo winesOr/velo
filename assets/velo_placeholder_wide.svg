@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+  <title>Velo landscape placeholder</title>
+  <defs>
+    <radialGradient id="background" cx="50%" cy="50%" r="64%">
+      <stop stop-color="#262939"/>
+      <stop offset=".52" stop-color="#1C1E2B"/>
+      <stop offset="1" stop-color="#14151E"/>
+    </radialGradient>
+    <linearGradient id="silhouette" x1="345" y1="275" x2="586" y2="752" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#70748F"/>
+      <stop offset=".58" stop-color="#5A607B"/>
+      <stop offset="1" stop-color="#4A506A"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="345" y1="275" x2="586" y2="752" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#A2A7C7" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#8189AC" stop-opacity=".03"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="720" fill="url(#background)"/>
+  <path d="M363 275 C339 261 310 278 310 306 L310 370 C310 394 323 416 344 428 L450 512 L344 596 C323 608 310 630 310 654 L310 718 C310 746 339 763 363 749 L710 548 C738 532 738 492 710 476 Z"
+        transform="translate(640 360) scale(.42) translate(-521 -512)"
+        fill="url(#silhouette)" stroke="url(#edge)" stroke-width="3"/>
+</svg>
