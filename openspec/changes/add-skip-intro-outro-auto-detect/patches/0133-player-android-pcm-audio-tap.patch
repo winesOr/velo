@@ -1,0 +1,191 @@
+diff --git a/include/mpv/client.h b/include/mpv/client.h
+index 85cff63..db183a2 100644
+--- a/include/mpv/client.h
++++ b/include/mpv/client.h
+@@ -271,6 +271,21 @@ MPV_EXPORT unsigned long mpv_client_api_version(void);
+  */
+ typedef struct mpv_handle mpv_handle;
+
++/**
++ * Android downstream extension. Installs one passive, synchronous PCM callback
++ * per player core. Samples are native-endian interleaved s16 or float32 and the
++ * data is valid only during the callback. media_pts_us names the first sample.
++ * A discontinuity starts a new span. The callback must return promptly and
++ * must not call mpv. An unset callback drains any in-flight invocation.
++ */
++typedef void (*mpv_android_audio_tap_cb)(void *userdata, const void *data,
++                                        int frames, int rate, int channels,
++                                        int is_float, int64_t media_pts_us,
++                                        int discontinuity);
++MPV_EXPORT int mpv_android_set_audio_tap_callback(mpv_handle *ctx,
++                                                 mpv_android_audio_tap_cb cb,
++                                                 void *userdata);
++
+ /**
+  * List of error codes than can be returned by API functions. 0 and positive
+  * return values always mean success, negative values are always errors.
+diff --git a/player/audio.c b/player/audio.c
+index c7e5650..756afc5 100644
+--- a/player/audio.c
++++ b/player/audio.c
+@@ -229,6 +229,9 @@ static void ao_chain_reset_state(struct ao_chain *ao_c)
+
+ void reset_audio_state(struct MPContext *mpctx)
+ {
++    mp_mutex_lock(&mpctx->audio_tap_lock);
++    mpctx->audio_tap_discontinuity = true;
++    mp_mutex_unlock(&mpctx->audio_tap_lock);
+     if (mpctx->ao_chain) {
+         ao_chain_reset_state(mpctx->ao_chain);
+         struct track *t = mpctx->ao_chain->track;
+@@ -645,6 +648,72 @@ static void update_throttle(struct MPContext *mpctx)
+     }
+ }
+
++static void emit_audio_tap(struct MPContext *mpctx, struct mp_aframe *af)
++{
++    // This lock belongs only to the tap. The callback does not call mpv, and
++    // unregistering drains it without having to dispatch to the core thread.
++    mp_mutex_lock(&mpctx->audio_tap_lock);
++    mpv_android_audio_tap_cb cb = mpctx->audio_tap_cb;
++    if (!cb)
++        goto done;
++
++    int format = mp_aframe_get_format(af);
++    int frames = mp_aframe_get_size(af);
++    int rate = mp_aframe_get_rate(af);
++    int channels = mp_aframe_get_channels(af);
++    double pts = mp_aframe_get_pts(af);
++    bool planar = format == AF_FORMAT_S16P || format == AF_FORMAT_FLOATP;
++    bool is_float = format == AF_FORMAT_FLOAT || format == AF_FORMAT_FLOATP;
++    // The final filter chain can rescale time. Only use frames on which sample
++    // time and media time can be mapped one-to-one.
++    if (mpctx->play_dir != 1 || fabs(mpctx->audio_speed - 1.0) >= 0.01 ||
++        fabs(mp_aframe_get_speed(af) - 1.0) >= 0.01 ||
++        (!planar && !is_float && format != AF_FORMAT_S16) ||
++        !isfinite(pts) || pts == MP_NOPTS_VALUE || pts < 0 || pts > 1e10 ||
++        frames <= 0 || frames > 65536 || rate <= 0 || rate > 192000 ||
++        channels <= 0 || channels > 32) {
++        mpctx->audio_tap_discontinuity = true;
++        goto done;
++    }
++
++    uint8_t **planes = mp_aframe_get_data_ro(af);
++    if (!planes || !planes[0]) {
++        mpctx->audio_tap_discontinuity = true;
++        goto done;
++    }
++    int64_t start = llround(pts * 1000000.0);
++    bool discontinuity = mpctx->audio_tap_discontinuity;
++    mpctx->audio_tap_discontinuity = false;
++    if (!planar || channels == 1) {
++        cb(mpctx->audio_tap_userdata, planes[0], frames, rate, channels,
++           is_float, start, discontinuity);
++        goto done;
++    }
++
++    // The Android consumer already accepts mono float. Use bounded scratch
++    // space and retain the input sample timing for planar decoder output.
++    float mono[512];
++    for (int offset = 0; offset < frames; offset += MP_ARRAY_SIZE(mono)) {
++        int count = MPMIN(frames - offset, (int)MP_ARRAY_SIZE(mono));
++        for (int i = 0; i < count; i++) {
++            double sum = 0;
++            for (int ch = 0; ch < channels; ch++) {
++                if (is_float)
++                    sum += ((const float *)planes[ch])[offset + i];
++                else
++                    sum += ((const int16_t *)planes[ch])[offset + i] / 32768.0;
++            }
++            mono[i] = sum / channels;
++        }
++        cb(mpctx->audio_tap_userdata, mono, count, rate, 1, true,
++           start + offset * INT64_C(1000000) / rate,
++           discontinuity && offset == 0);
++    }
++
++done:
++    mp_mutex_unlock(&mpctx->audio_tap_lock);
++}
++
+ static void ao_process(struct mp_filter *f)
+ {
+     struct ao_chain *ao_c = f->priv;
+@@ -748,6 +817,7 @@ static void ao_process(struct mp_filter *f)
+             MP_VERBOSE(mpctx, "previous audio still playing; continuing\n");
+         }
+
++        emit_audio_tap(mpctx, af);
+         mp_pin_in_write(ao_c->queue_filter->pins[0], frame);
+     } else if (frame.type == MP_FRAME_EOF) {
+         MP_VERBOSE(mpctx, "audio filter EOF\n");
+diff --git a/player/client.c b/player/client.c
+index e23b98b..12a091c 100644
+--- a/player/client.c
++++ b/player/client.c
+@@ -606,6 +606,21 @@ static MP_THREAD_VOID core_thread(void *p)
+     MP_THREAD_RETURN();
+ }
+
++MPV_EXPORT int mpv_android_set_audio_tap_callback(mpv_handle *ctx,
++                                                 mpv_android_audio_tap_cb cb,
++                                                 void *userdata)
++{
++    if (!ctx || !ctx->mpctx)
++        return MPV_ERROR_INVALID_PARAMETER;
++    struct MPContext *mpctx = ctx->mpctx;
++    mp_mutex_lock(&mpctx->audio_tap_lock);
++    mpctx->audio_tap_cb = cb;
++    mpctx->audio_tap_userdata = userdata;
++    mpctx->audio_tap_discontinuity = true;
++    mp_mutex_unlock(&mpctx->audio_tap_lock);
++    return 0;
++}
++
+ mpv_handle *mpv_create(void)
+ {
+     struct MPContext *mpctx = mp_create();
+diff --git a/player/core.h b/player/core.h
+index eb7f508..df25513 100644
+--- a/player/core.h
++++ b/player/core.h
+@@ -26,6 +26,7 @@
+ #include "common/common.h"
+ #include "filters/f_output_chain.h"
+ #include "filters/filter.h"
++#include "mpv/client.h"
+ #include "options/options.h"
+ #include "osdep/threads.h"
+ #include "sub/osd.h"
+@@ -324,6 +325,10 @@ typedef struct MPContext {
+     struct ao *ao;
+     struct mp_aframe *ao_filter_fmt; // for weak gapless audio check
+     struct ao_chain *ao_chain;
++    mp_mutex audio_tap_lock;
++    mpv_android_audio_tap_cb audio_tap_cb;
++    void *audio_tap_userdata;
++    bool audio_tap_discontinuity;
+
+     struct vo_chain *vo_chain;
+
+diff --git a/player/main.c b/player/main.c
+index 37eb6b1..b3073bc 100644
+--- a/player/main.c
++++ b/player/main.c
+@@ -210,6 +210,7 @@ void mp_destroy(struct MPContext *mpctx)
+     mp_assert(!mpctx->num_abort_list);
+     talloc_free(mpctx->abort_list);
+     mp_mutex_destroy(&mpctx->abort_lock);
++    mp_mutex_destroy(&mpctx->audio_tap_lock);
+     talloc_free(mpctx->mconfig); // destroy before dispatch
+     talloc_free(mpctx);
+ }
+@@ -283,6 +284,7 @@ struct MPContext *mp_create(void)
+     };
+
+     mp_mutex_init(&mpctx->abort_lock);
++    mp_mutex_init(&mpctx->audio_tap_lock);
+
+     mpctx->global = talloc_zero(mpctx, struct mpv_global);
+
+--

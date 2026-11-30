@@ -20,8 +20,9 @@
 
 ## 4. 接入默认 Android mpv
 
-- [ ] 4.1 在 `mpv-build` 原型验证 `ao_audiotrack.c` 能否稳定提供 PCM 及准确媒体时间。覆盖 seek、变速、切轨、续播和多实例释放。若该点缺少时序信息，设计评审后确定采集位置。
-- [ ] 4.2 发布校验过的 Android 产物，更新原生锁定链和 `android/libmpv/` JNI，连接共用识别引擎。覆盖老库、直通、OpenSL ES 回退及旁路积压时的正常播放。
+- [x] 4.1 对照 mpv `v0.41.0` 源码确认 AudioTrack 写入端使用单调时钟。选用 `player/audio.c` 的 `ao_process()` 中带媒体 PTS 的裁剪后音频帧，补丁已在包含 `0034` 音频修复的源码上通过 `git apply --check`。
+- [x] 4.2 接通可选 JNI 符号、共用有界采集队列及 ExoPlayer 回退路径。使用当前锁定库通过 `:libmpv:assembleDebug`、Android PCM JVM 测试及混淆规则检查。
+- [ ] 4.3 构建带补丁的 Android 产物，确认导出符号和各 ABI 校验值。在手机验证实际采集、seek、变速、切轨、续播、直通、OpenSL ES 回退及多实例释放。发布产物通过验证后更新原生锁定链。
 
 ## 5. 集成验证与真机验收
 

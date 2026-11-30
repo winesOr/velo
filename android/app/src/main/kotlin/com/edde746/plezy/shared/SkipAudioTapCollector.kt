@@ -1,4 +1,4 @@
-package com.edde746.plezy.exoplayer
+package com.edde746.plezy.shared
 
 import java.nio.ByteBuffer
 import java.util.ArrayDeque
@@ -78,6 +78,17 @@ internal class SkipAudioTapCollector(private val wakeConsumer: () -> Unit) {
     channels = channelCount
     floatPcm = isFloat
     discontinuity()
+  }
+
+  /** MPV supplies complete native frames whose storage expires with the callback. */
+  fun consumeDecoded(buffer: ByteBuffer, rate: Int, channels: Int, isFloat: Boolean, ptsUs: Long, gap: Boolean) {
+    if (!enabled) return
+    if (inputRate != rate || this.channels != channels || floatPcm != isFloat) {
+      configure(rate, channels, isFloat)
+    } else if (gap) {
+      discontinuity()
+    }
+    consume(buffer, buffer.position(), buffer.limit(), ptsUs, finished = true)
   }
 
   fun discontinuity() {

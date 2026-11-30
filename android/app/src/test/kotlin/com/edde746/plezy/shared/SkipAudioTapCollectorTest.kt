@@ -1,4 +1,4 @@
-package com.edde746.plezy.exoplayer
+package com.edde746.plezy.shared
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder

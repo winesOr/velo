@@ -42,4 +42,4 @@ set_target_properties(
 # over the vendored copies this module keeps for its host test (include/README.md).
 include_directories( ${MPV_PREBUILT_ROOT}/include ${CMAKE_CURRENT_SOURCE_DIR}/include )
 
-target_link_libraries( player mpv avcodec log )
+target_link_libraries( player mpv avcodec log dl )

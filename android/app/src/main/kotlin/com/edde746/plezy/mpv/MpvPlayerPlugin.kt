@@ -239,6 +239,14 @@ open class MpvPlayerPlugin(
       "getStats" -> handleGetStats(result)
       "observeProperty" -> handleObserveProperty(call, result)
       "command" -> handleCommand(call, result)
+      "setAudioTapEnabled" -> {
+        val instance = call.argument<Number>("instanceId")?.toLong()
+        val serial = call.argument<Number>("serial")?.toLong()
+        if (instance != null && instance == coreInstanceId && serial != null) {
+          playerCore?.setAudioTapEnabled(call.argument<Boolean>("enabled") == true, serial)
+        }
+        result.success(null)
+      }
       "setVisible" -> handleSetVisible(call, result)
       "updateFrame" -> handleUpdateFrame(result)
       "setVideoFrameRate" -> handleSetVideoFrameRate(call, result)

@@ -15,6 +15,7 @@
     public static void onEndFile(...);
     public static void onLogMessage(...);
     public static void onHook(...);
+    public static void onAudioPcm(...);
 }
 
 # main.cpp resolves MediaCodecCallbackBridge with FindClass and hands it to libavcodec

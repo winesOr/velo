@@ -3,6 +3,7 @@ package com.edde746.plezy.libmpv
 import android.content.Context
 import android.os.Looper
 import android.view.Surface
+import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -162,6 +163,19 @@ class MpvPlayer private constructor(
       }
     }
 
+    @JvmStatic
+    fun onAudioPcm(
+      session: Long,
+      data: ByteBuffer,
+      sampleRate: Int,
+      channels: Int,
+      isFloat: Boolean,
+      mediaPtsUs: Long,
+      discontinuity: Boolean
+    ) {
+      target(session)?.audioTap?.invoke(data, sampleRate, channels, isFloat, mediaPtsUs, discontinuity)
+    }
+
     private fun checkNotMainThread(operation: String) {
       check(Looper.myLooper() != Looper.getMainLooper()) {
         "$operation must not run on the Android main thread"
@@ -179,6 +193,8 @@ class MpvPlayer private constructor(
     @JvmStatic private external fun nativeInit(session: Long): Int
 
     @JvmStatic private external fun nativeDestroy(session: Long)
+
+    @JvmStatic private external fun nativeSetAudioTapEnabled(session: Long, enabled: Boolean): Boolean
 
     /** Negative mpv error, the playlist entry id a `loadfile` created, or 0 when the command returned none. */
     @JvmStatic private external fun nativeCommand(session: Long, cmd: Array<out String>): Long
@@ -282,6 +298,18 @@ class MpvPlayer private constructor(
 
   val eventFlow: SharedFlow<MpvEvent> = events.asSharedFlow()
   val propertyFlow: SharedFlow<PropertyChange> = propertyChanges.asSharedFlow()
+
+  @Volatile
+  private var audioTap: ((ByteBuffer, Int, Int, Boolean, Long, Boolean) -> Unit)? = null
+
+  /** Called on the ordered writer. The input buffer is valid only during the callback. */
+  fun setAudioTap(callback: ((ByteBuffer, Int, Int, Boolean, Long, Boolean) -> Unit)?): Boolean {
+    checkNotClosed()
+    audioTap = callback
+    val supported = nativeSetAudioTapEnabled(session, callback != null)
+    if (!supported) audioTap = null
+    return supported
+  }
 
   // Commands
 
@@ -404,6 +432,7 @@ class MpvPlayer private constructor(
       checkNotMainThread("MPV destruction")
       closed = true
       hookHandler = null
+      audioTap = null
       sessions.remove(session, this)
     }
     // Closed before the native call, not after: nativeDestroy blocks through

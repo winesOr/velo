@@ -253,8 +253,12 @@ class ExoPlayerPlugin :
         val instance = call.argument<Number>("instanceId")?.toLong()
         val serial = call.argument<Number>("serial")?.toLong()
         val enabled = call.argument<Boolean>("enabled") == true
-        if (instance != null && instance == coreInstanceId && serial != null && !usingMpvFallback) {
-          playerCore?.setAudioTapEnabled(enabled, serial)
+        if (instance != null && instance == coreInstanceId && serial != null) {
+          if (usingMpvFallback) {
+            mpvCore?.setAudioTapEnabled(enabled, serial)
+          } else {
+            playerCore?.setAudioTapEnabled(enabled, serial)
+          }
         }
         result.success(null)
       }

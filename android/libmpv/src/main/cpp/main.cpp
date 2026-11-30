@@ -1,3 +1,4 @@
+#include <dlfcn.h>
 #include <jni.h>
 #include <mpv/client.h>
 #include <pthread.h>
@@ -27,6 +28,7 @@ extern "C" {
 jni_func(jlong, nativeCreate, jobject appctx);
 jni_func(jint, nativeInit, jlong session);
 jni_func(void, nativeDestroy, jlong session);
+jni_func(jboolean, nativeSetAudioTapEnabled, jlong session, jboolean enabled);
 
 jni_func(jint, nativeSetLogLevel, jlong session, jstring level);
 
@@ -37,6 +39,62 @@ jni_func(void, nativeHookContinue, jlong session, jlong id);
 JavaVM* g_vm;
 
 static std::once_flag environment_once;
+
+using AudioTapCallback = void (*)(void*, const void*, int, int, int, int, int64_t, int);
+using SetAudioTap = int (*)(mpv_handle*, AudioTapCallback, void*);
+
+static SetAudioTap optional_audio_tap() {
+  static const auto fn = reinterpret_cast<SetAudioTap>(
+      dlsym(RTLD_DEFAULT, "mpv_android_set_audio_tap_callback"));
+  return fn;
+}
+
+static void detach_audio_tap_thread(void* vm) {
+  static_cast<JavaVM*>(vm)->DetachCurrentThread();
+}
+
+static JNIEnv* audio_tap_env() {
+  JNIEnv* env = nullptr;
+  const int result = g_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+  if (result == JNI_OK) return env;
+  if (result != JNI_EDETACHED) return nullptr;
+
+  static pthread_key_t key;
+  static const bool key_ready = pthread_key_create(&key, detach_audio_tap_thread) == 0;
+  if (!key_ready || g_vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return nullptr;
+  if (pthread_setspecific(key, g_vm) == 0) return env;
+  g_vm->DetachCurrentThread();
+  return nullptr;
+}
+
+static void on_audio_tap(void* userdata, const void* pcm, int frames, int rate,
+                         int channels, int is_float, int64_t pts_us, int discontinuity) {
+  if (!g_vm || !pcm || frames < 1 || frames > 65536 || rate < 1 || rate > 192000 ||
+      channels < 1 || channels > 32 || pts_us < 0)
+    return;
+  auto* session = static_cast<Session*>(userdata);
+  JNIEnv* env = audio_tap_env();
+  if (!env) return;
+  const jlong bytes = static_cast<jlong>(frames) * channels * (is_float ? 4 : 2);
+  jobject buffer = env->NewDirectByteBuffer(const_cast<void*>(pcm), bytes);
+  if (buffer) {
+    env->CallStaticVoidMethod(mpv_MpvPlayer, mpv_MpvPlayer_onAudioPcm,
+                             static_cast<jlong>(session->id), buffer, static_cast<jint>(rate),
+                             static_cast<jint>(channels), static_cast<jboolean>(is_float != 0),
+                             static_cast<jlong>(pts_us), static_cast<jboolean>(discontinuity != 0));
+    env->DeleteLocalRef(buffer);
+  }
+  if (env->ExceptionCheck()) env->ExceptionClear();
+}
+
+jni_func(jboolean, nativeSetAudioTapEnabled, jlong session, jboolean enabled) {
+  const auto set_tap = optional_audio_tap();
+  if (!set_tap) return JNI_FALSE;
+  SessionGuard guard(session);
+  if (!guard.mpv) return JNI_FALSE;
+  return set_tap(guard.mpv, enabled ? on_audio_tap : nullptr,
+                 enabled ? guard.session.get() : nullptr) >= 0;
+}
 
 // Process-wide JNI and FFmpeg wiring, done exactly once. Sessions coexist - a
 // wedged one outlives its successor - so this must never be rewritten
@@ -155,6 +213,7 @@ jni_func(void, nativeDestroy, jlong session) {
   // longer lists it, so the next nativeCreate is unaffected.
   // The MediaCodec VO can retain the Surface until final decoder teardown, so
   // its JNI refs stay alive for the entire blocking termination.
+  if (const auto set_tap = optional_audio_tap()) set_tap(s->handle, nullptr, nullptr);
   mpv_terminate_destroy(s->handle);
   render_cleanup(env, *s);
   // A 4K session grows the native arena by ~115 MB and hands almost all of it

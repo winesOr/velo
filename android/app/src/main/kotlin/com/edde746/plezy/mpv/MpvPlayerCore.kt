@@ -26,6 +26,7 @@ import com.edde746.plezy.shared.MediaCodecQuery
 import com.edde746.plezy.shared.PlayerDebugLog
 import com.edde746.plezy.shared.PlayerDelegate
 import com.edde746.plezy.shared.PlayerSurfaceHost
+import com.edde746.plezy.shared.SkipAudioTapCollector
 import com.edde746.plezy.shared.SurfacePlayerCore
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
@@ -673,6 +674,26 @@ class MpvPlayerCore private constructor(
   // messages dispose() clears — pending method-channel results must still
   // complete after dispose.
   private val mainHandler = Handler(Looper.getMainLooper())
+  private val skipAudioTap = SkipAudioTapCollector { handler.post(::emitSkipAudio) }
+
+  private fun emitSkipAudio() {
+    if (disposing) return
+    for (batch in skipAudioTap.drain()) delegate?.onEvent("audioPcm", batch.eventData())
+  }
+
+  internal fun setAudioTapEnabled(enabled: Boolean, serial: Long) {
+    val p = player ?: return
+    if (audioOnly || disposing || !isInitialized) return
+    skipAudioTap.setEnabled(enabled, serial)
+    launchMpvWrite("optional audio tap") {
+      if (disposing) return@launchMpvWrite
+      if (skipAudioTap.enabled) {
+        if (!p.setAudioTap(skipAudioTap::consumeDecoded)) skipAudioTap.disable()
+      } else {
+        p.setAudioTap(null)
+      }
+    }
+  }
 
   /** Same semantics as Activity.runOnUiThread, without needing an Activity. */
   private fun runOnMain(block: () -> Unit) {
@@ -3013,6 +3034,7 @@ class MpvPlayerCore private constructor(
       onComplete(Result.failure(IllegalStateException("MPV player unavailable")))
       return
     }
+    if (args[0] in listOf("loadfile", "seek", "stop", "playlist-next", "playlist-prev")) skipAudioTap.invalidate()
     submitMpvOperation(writeOperations, "command", onComplete) {
       val runner = commandRunnerOverride
       if (runner != null) {
@@ -3157,6 +3179,7 @@ class MpvPlayerCore private constructor(
       return
     }
     disposing = true
+    skipAudioTap.disable()
     check(Looper.myLooper() == Looper.getMainLooper())
     PlayerDebugLog.d(TAG) { "Disposing" }
     synchronized(pendingDisposalCallbacks) { disposalSettled = false }
