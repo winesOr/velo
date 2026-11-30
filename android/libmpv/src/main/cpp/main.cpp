@@ -44,14 +44,11 @@ using AudioTapCallback = void (*)(void*, const void*, int, int, int, int, int64_
 using SetAudioTap = int (*)(mpv_handle*, AudioTapCallback, void*);
 
 static SetAudioTap optional_audio_tap() {
-  static const auto fn = reinterpret_cast<SetAudioTap>(
-      dlsym(RTLD_DEFAULT, "mpv_android_set_audio_tap_callback"));
+  static const auto fn = reinterpret_cast<SetAudioTap>(dlsym(RTLD_DEFAULT, "mpv_android_set_audio_tap_callback"));
   return fn;
 }
 
-static void detach_audio_tap_thread(void* vm) {
-  static_cast<JavaVM*>(vm)->DetachCurrentThread();
-}
+static void detach_audio_tap_thread(void* vm) { static_cast<JavaVM*>(vm)->DetachCurrentThread(); }
 
 static JNIEnv* audio_tap_env() {
   JNIEnv* env = nullptr;
@@ -67,10 +64,11 @@ static JNIEnv* audio_tap_env() {
   return nullptr;
 }
 
-static void on_audio_tap(void* userdata, const void* pcm, int frames, int rate,
-                         int channels, int is_float, int64_t pts_us, int discontinuity) {
-  if (!g_vm || !pcm || frames < 1 || frames > 65536 || rate < 1 || rate > 192000 ||
-      channels < 1 || channels > 32 || pts_us < 0)
+static void on_audio_tap(
+    void* userdata, const void* pcm, int frames, int rate, int channels, int is_float, int64_t pts_us,
+    int discontinuity) {
+  if (!g_vm || !pcm || frames < 1 || frames > 65536 || rate < 1 || rate > 192000 || channels < 1 || channels > 32 ||
+      pts_us < 0)
     return;
   auto* session = static_cast<Session*>(userdata);
   JNIEnv* env = audio_tap_env();
@@ -78,10 +76,10 @@ static void on_audio_tap(void* userdata, const void* pcm, int frames, int rate,
   const jlong bytes = static_cast<jlong>(frames) * channels * (is_float ? 4 : 2);
   jobject buffer = env->NewDirectByteBuffer(const_cast<void*>(pcm), bytes);
   if (buffer) {
-    env->CallStaticVoidMethod(mpv_MpvPlayer, mpv_MpvPlayer_onAudioPcm,
-                             static_cast<jlong>(session->id), buffer, static_cast<jint>(rate),
-                             static_cast<jint>(channels), static_cast<jboolean>(is_float != 0),
-                             static_cast<jlong>(pts_us), static_cast<jboolean>(discontinuity != 0));
+    env->CallStaticVoidMethod(
+        mpv_MpvPlayer, mpv_MpvPlayer_onAudioPcm, static_cast<jlong>(session->id), buffer, static_cast<jint>(rate),
+        static_cast<jint>(channels), static_cast<jboolean>(is_float != 0), static_cast<jlong>(pts_us),
+        static_cast<jboolean>(discontinuity != 0));
     env->DeleteLocalRef(buffer);
   }
   if (env->ExceptionCheck()) env->ExceptionClear();
@@ -92,8 +90,7 @@ jni_func(jboolean, nativeSetAudioTapEnabled, jlong session, jboolean enabled) {
   if (!set_tap) return JNI_FALSE;
   SessionGuard guard(session);
   if (!guard.mpv) return JNI_FALSE;
-  return set_tap(guard.mpv, enabled ? on_audio_tap : nullptr,
-                 enabled ? guard.session.get() : nullptr) >= 0;
+  return set_tap(guard.mpv, enabled ? on_audio_tap : nullptr, enabled ? guard.session.get() : nullptr) >= 0;
 }
 
 // Process-wide JNI and FFmpeg wiring, done exactly once. Sessions coexist - a

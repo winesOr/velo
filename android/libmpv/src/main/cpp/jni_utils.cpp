@@ -67,8 +67,7 @@ void init_methods_cache(JNIEnv* env) {
       env->GetStaticMethodID(mpv_MpvPlayer, "onLogMessage", "(JLjava/lang/String;ILjava/lang/String;)V");
   mpv_MpvPlayer_onHook = env->GetStaticMethodID(mpv_MpvPlayer, "onHook", "(JLjava/lang/String;J)V");
 
-  mpv_MpvPlayer_onAudioPcm =
-      env->GetStaticMethodID(mpv_MpvPlayer, "onAudioPcm", "(JLjava/nio/ByteBuffer;IIZJZ)V");
+  mpv_MpvPlayer_onAudioPcm = env->GetStaticMethodID(mpv_MpvPlayer, "onAudioPcm", "(JLjava/nio/ByteBuffer;IIZJZ)V");
 
   methods_initialized = true;
 }

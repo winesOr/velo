@@ -33,6 +33,7 @@ internal class SkipAudioTapCollector(private val wakeConsumer: () -> Unit) {
   // Only session changes and the bounded handoff queue are shared. The sink
   // thread owns all format, timestamp and resampling state.
   private val lock = Any()
+
   @Volatile private var session = Session(null)
   private val batches = ArrayDeque<PcmTapBatch>()
   private var wakePending = false

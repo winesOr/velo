@@ -78,13 +78,3 @@ List<MediaMarker> resolveSkipMarkers({
   resolved.sort((a, b) => a.startTimeOffset.compareTo(b.startTimeOffset));
   return resolved;
 }
-
-/// Synthetic markers from the user's skip-seconds fallback. Intro spans
-/// `[0, N)`; credits spans `[duration - M, duration)`. Zero seconds — or an
-/// unknown [durationMs], for credits — produces no marker on that side.
-/// [MediaMarker.id] uses negative ids so synthetic markers can never collide
-/// with server-assigned index ids.
-List<MediaMarker> customSkipMarkers({int introSeconds = 0, int endSeconds = 0, int? durationMs}) => [
-  ?SkipSegmentOverride.seconds(introSeconds).toMarker(id: -1, type: 'intro', source: 'custom', durationMs: durationMs),
-  ?SkipSegmentOverride.seconds(endSeconds).toMarker(id: -2, type: 'credits', source: 'custom', durationMs: durationMs),
-];

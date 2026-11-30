@@ -102,9 +102,9 @@ void main() {
     );
   });
 
-  group('customSkipMarkers synthesis', () {
+  group('global fallback synthesis', () {
     test('intro spans [0, N) and credits spans [duration - M, duration)', () {
-      final markers = customSkipMarkers(introSeconds: 90, endSeconds: 30, durationMs: 1420000);
+      final markers = resolveSkipMarkers(customIntroSeconds: 90, customEndSeconds: 30, durationMs: 1420000);
       expect(markers, hasLength(2));
       expect(markers[0].type, 'intro');
       expect(markers[0].source, 'custom');
@@ -116,24 +116,24 @@ void main() {
     });
 
     test('zero seconds produce no marker on that side', () {
-      expect(customSkipMarkers(introSeconds: 0, endSeconds: 0, durationMs: 1000), isEmpty);
-      expect(customSkipMarkers(introSeconds: 90, endSeconds: 0, durationMs: 1000), hasLength(1));
-      expect(customSkipMarkers(introSeconds: 0, endSeconds: 30, durationMs: 1000), hasLength(1));
+      expect(resolveSkipMarkers(customIntroSeconds: 0, customEndSeconds: 0, durationMs: 1000), isEmpty);
+      expect(resolveSkipMarkers(customIntroSeconds: 90, customEndSeconds: 0, durationMs: 1000), hasLength(1));
+      expect(resolveSkipMarkers(customIntroSeconds: 0, customEndSeconds: 30, durationMs: 1000), hasLength(1));
     });
 
     test('credits needs a known duration', () {
-      expect(customSkipMarkers(introSeconds: 0, endSeconds: 30), isEmpty);
+      expect(resolveSkipMarkers(customIntroSeconds: 0, customEndSeconds: 30), isEmpty);
     });
 
     test('clamps when seconds exceed the duration', () {
-      final markers = customSkipMarkers(introSeconds: 500, endSeconds: 500, durationMs: 60000);
+      final markers = resolveSkipMarkers(customIntroSeconds: 500, customEndSeconds: 500, durationMs: 60000);
       expect(markers[0].endTimeOffset, 60000);
       expect(markers[1].startTimeOffset, 0);
       expect(markers[1].endTimeOffset, 60000);
     });
 
     test('synthetic ids never collide with server index ids', () {
-      final markers = customSkipMarkers(introSeconds: 10, endSeconds: 10, durationMs: 60000);
+      final markers = resolveSkipMarkers(customIntroSeconds: 10, customEndSeconds: 10, durationMs: 60000);
       expect(markers.every((m) => m.id < 0), isTrue);
     });
   });
