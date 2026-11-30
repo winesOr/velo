@@ -97,7 +97,7 @@ class FrostedGlassConfig {
     }
     if (playerGlass) {
       const pivot = defaultOpacity / 100.0;
-      final pivotAlpha = dark ? 0.75 : 0.76;
+      final pivotAlpha = dark ? 0.64 : 0.68;
       if (base <= pivot) {
         final t = ((base - minOpacity / 100.0) / (pivot - minOpacity / 100.0)).clamp(0.0, 1.0);
         return ui.lerpDouble(dark ? 0.40 : 0.44, pivotAlpha, t)!;
@@ -115,7 +115,7 @@ class FrostedGlassConfig {
     final saturation = 1.0 + (0.18 + 0.34 * textureFactor) * (sigma / OverlayTokens.blurSigma).clamp(0.5, 1.35);
     return ui.ImageFilter.compose(
       outer: _saturationColorFilter(saturation),
-      inner: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+      inner: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: ui.TileMode.clamp),
     );
   }
 

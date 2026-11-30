@@ -27,24 +27,24 @@ void main() {
         home: Center(
           child: ValueListenableBuilder(
             valueListenable: backdrop,
-            builder: (context, video, child) => AppGlassSurface(
-              playerGlass: true,
-              useStaticPlayerFrost: video == null,
-              videoBackdrop: video,
-              child: child!,
-            ),
+            builder: (context, video, child) => AppGlassSurface(playerGlass: true, videoBackdrop: video, child: child!),
             child: const SizedBox(width: 160, height: 96, child: Text('Panel body')),
           ),
         ),
       ),
     );
     final content = tester.element(find.text('Panel body'));
-    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.byType(BackdropFilter), findsOneWidget);
     expect(find.byType(ImageFiltered), findsNothing);
+    final material = tester.widget<Material>(
+      find.descendant(of: find.byType(AppGlassSurface), matching: find.byType(Material)),
+    );
+    expect(material.color!.a, lessThan(1));
 
     backdrop.value = const ColoredBox(color: Color(0xff1476be));
     await tester.pump();
     expect(find.byType(ImageFiltered), findsOneWidget);
+    expect(find.byType(BackdropFilter), findsNothing);
     expect(tester.element(find.text('Panel body')), same(content));
   });
 
@@ -167,7 +167,7 @@ void main() {
       return paint.painter! as FrostedGlassSurfacePainter;
     }
 
-    expect(readMaterial().color!.a, closeTo(0.75, 0.01));
+    expect(readMaterial().color!.a, closeTo(0.64, 0.01));
 
     await settings.write(SettingsService.glassOpacity, 40);
     await settings.write(SettingsService.glassBlurSigma, 48);

@@ -1132,6 +1132,9 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
   /// The attempt whose open the screen currently owns; [_abortCurrentOpen]
   /// collapses its waiters. Superseded by every [_beginPlaybackAttempt].
   _PlaybackAttempt? _playbackAttempt;
+  _PlaybackAttempt? _backdropSafeAttempt;
+  DateTime? _backdropSafeCheckedAt;
+  bool _backdropSafeCached = false;
 
   /// How long a started load may go without progress — no `file-loaded`, no
   /// demuxer progress, no failure, no death — before the attempt gives up on
@@ -2984,7 +2987,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
     return null;
   }
 
-  Future<Uint8List?> _capturePanelVideoBackdrop() async {
+  Future<CapturedVideoBackdrop?> _capturePanelVideoBackdrop() async {
     final currentPlayer = player;
     if (currentPlayer == null || !currentPlayer.providesNativeStats || !_firstFrame.rendered || _shuttingDown) {
       return null;
@@ -2992,10 +2995,34 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
     final attempt = _playbackAttempt;
     bool isCurrent() => mounted && !_shuttingDown && player == currentPlayer && identical(_playbackAttempt, attempt);
     try {
-      final stats = await currentPlayer.getStats();
-      if (!isCurrent() || stats['sdrBackdropSafe'] != true) return null;
-      final bytes = await deviceChannel.invokeMethod<Uint8List>('captureVideoBackdrop');
-      return isCurrent() ? bytes : null;
+      final checkedAt = _backdropSafeCheckedAt;
+      if (!identical(_backdropSafeAttempt, attempt) ||
+          checkedAt == null ||
+          DateTime.now().difference(checkedAt) >= const Duration(seconds: 3)) {
+        final stats = await currentPlayer.getStats();
+        if (!isCurrent()) return null;
+        final tvHdrOrDv = PlatformDetector.isTV() && (stats['hdrActive'] == true || stats['dolbyVisionActive'] == true);
+        final nativeSafe = (stats['backdropCaptureSafe'] ?? stats['sdrBackdropSafe']) == true;
+        _backdropSafeAttempt = attempt;
+        _backdropSafeCheckedAt = DateTime.now();
+        _backdropSafeCached = !tvHdrOrDv && nativeSafe;
+      }
+      if (!_backdropSafeCached) return null;
+
+      final raw = await deviceChannel.invokeMethod<Object?>('captureVideoBackdrop');
+      if (!isCurrent()) return null;
+      if (raw is Uint8List && raw.isNotEmpty) return CapturedVideoBackdrop(bytes: raw);
+      if (raw case {
+        'bytes': final Uint8List bytes,
+        'left': final num left,
+        'top': final num top,
+        'width': final num width,
+        'height': final num height,
+      } when bytes.isNotEmpty && width > 0 && height > 0) {
+        final rect = Rect.fromLTWH(left.toDouble(), top.toDouble(), width.toDouble(), height.toDouble());
+        if (rect.isFinite) return CapturedVideoBackdrop(bytes: bytes, normalizedRect: rect);
+      }
+      return null;
     } on Exception {
       return null;
     }

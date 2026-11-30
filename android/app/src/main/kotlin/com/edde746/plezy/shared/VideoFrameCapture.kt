@@ -3,12 +3,15 @@ package com.edde746.plezy.shared
 import android.app.Activity
 import android.content.ContentValues
 import android.graphics.Bitmap
+import android.graphics.RectF
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.HandlerThread
 import android.provider.MediaStore
 import android.view.PixelCopy
+import android.view.SurfaceView
+import android.view.View
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -16,6 +19,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
+
+internal data class BackdropCapture(
+  val bytes: ByteArray,
+  val left: Double,
+  val top: Double,
+  val width: Double,
+  val height: Double
+)
 
 /**
  * Copies the current video plane into the gallery. Works for both cores
@@ -25,21 +36,54 @@ import kotlin.math.roundToInt
  * copy error.
  */
 internal object VideoFrameCapture {
+  private val captureThread by lazy { HandlerThread("PlezyFrameCapture").apply { start() } }
+  private val captureHandler by lazy { Handler(captureThread.looper) }
+
   fun capture(activity: Activity, onResult: (Result<String>) -> Unit) {
-    copy(activity, maxEdge = null, encode = { save(activity, it) }, onResult = onResult)
+    copy(activity, PlayerSurfaceHost.videoSurface, maxEdge = null, encode = { save(activity, it) }, onResult = onResult)
   }
 
-  fun captureBackdrop(activity: Activity, onResult: (Result<ByteArray>) -> Unit) {
-    copy(activity, maxEdge = 384, encode = { bitmap ->
-      ByteArrayOutputStream().use { output ->
-        check(bitmap.compress(Bitmap.CompressFormat.JPEG, 85, output))
+  fun captureBackdrop(activity: Activity, onResult: (Result<BackdropCapture>) -> Unit) {
+    val surface = PlayerSurfaceHost.videoSurface
+    val content = activity.findViewById<View>(android.R.id.content)
+    val bounds = if (surface != null &&
+      surface.width > 0 &&
+      surface.height > 0 &&
+      content != null &&
+      content.width > 0 &&
+      content.height > 0
+    ) {
+      val surfaceLocation = IntArray(2)
+      val contentLocation = IntArray(2)
+      surface.getLocationInWindow(surfaceLocation)
+      content.getLocationInWindow(contentLocation)
+      val width = content.width.toDouble()
+      val height = content.height.toDouble()
+      RectF(
+        ((surfaceLocation[0] - contentLocation[0]) / width).toFloat(),
+        ((surfaceLocation[1] - contentLocation[1]) / height).toFloat(),
+        ((surfaceLocation[0] - contentLocation[0] + surface.width) / width).toFloat(),
+        ((surfaceLocation[1] - contentLocation[1] + surface.height) / height).toFloat()
+      )
+    } else {
+      RectF(0f, 0f, 1f, 1f)
+    }
+    copy(activity, surface, maxEdge = 320, encode = { bitmap ->
+      val bytes = ByteArrayOutputStream().use { output ->
+        check(bitmap.compress(Bitmap.CompressFormat.JPEG, 80, output))
         output.toByteArray()
       }
+      BackdropCapture(bytes, bounds.left.toDouble(), bounds.top.toDouble(), bounds.width().toDouble(), bounds.height().toDouble())
     }, onResult = onResult)
   }
 
-  private fun <T> copy(activity: Activity, maxEdge: Int?, encode: (Bitmap) -> T, onResult: (Result<T>) -> Unit) {
-    val surface = PlayerSurfaceHost.videoSurface
+  private fun <T> copy(
+    activity: Activity,
+    surface: SurfaceView?,
+    maxEdge: Int?,
+    encode: (Bitmap) -> T,
+    onResult: (Result<T>) -> Unit
+  ) {
     if (surface == null || surface.width <= 0 || surface.height <= 0) {
       onResult(Result.failure(IllegalStateException("no_video_surface")))
       return
@@ -50,12 +94,9 @@ internal object VideoFrameCapture {
       (surface.height * scale).roundToInt().coerceAtLeast(1),
       Bitmap.Config.ARGB_8888
     )
-    val thread = HandlerThread("PlezyFrameCapture").apply { start() }
-    val handler = Handler(thread.looper)
     val main = Handler(activity.mainLooper)
     fun finish(outcome: Result<T>) {
       bitmap.recycle()
-      thread.quitSafely()
       main.post { onResult(outcome) }
     }
     try {
@@ -67,7 +108,7 @@ internal object VideoFrameCapture {
             Result.failure(IllegalStateException("pixel_copy_$copyResult"))
           }
         )
-      }, handler)
+      }, captureHandler)
     } catch (error: IllegalArgumentException) {
       finish(Result.failure(error))
     }

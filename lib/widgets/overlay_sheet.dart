@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../focus/dpad_navigator.dart';
@@ -12,6 +15,15 @@ import '../theme/overlay_tokens.dart';
 import '../theme/velo_brand.dart';
 import '../utils/platform_detector.dart';
 import 'app_glass_surface.dart';
+
+/// A video frame and its bounds relative to the playback host.
+@immutable
+class CapturedVideoBackdrop {
+  const CapturedVideoBackdrop({required this.bytes, this.normalizedRect = const Rect.fromLTWH(0, 0, 1, 1)});
+
+  final Uint8List bytes;
+  final Rect normalizedRect;
+}
 
 /// Surface treatment for a hosted sheet.
 enum OverlaySheetStyle {
@@ -363,7 +375,7 @@ class OverlaySheetHost extends StatefulWidget {
 
   /// Uses a theme-tinted frost and soft edge for eligible player panels.
   final bool playerGlass;
-  final Future<Uint8List?> Function()? captureVideoBackdrop;
+  final Future<CapturedVideoBackdrop?> Function()? captureVideoBackdrop;
 
   const OverlaySheetHost({
     super.key,
@@ -412,7 +424,10 @@ class _OverlaySheetHostState extends State<OverlaySheetHost> with SingleTickerPr
   /// replaces a live sheet of the same widget type starts with fresh [State]
   /// rather than reconciling into the outgoing sheet's.
   int _sheetSession = 0;
-  MemoryImage? _videoBackdrop;
+  final _videoBackdrop = ValueNotifier<({ui.Image image, Rect normalizedRect})?>(null);
+  bool _hasVideoBackdrop = false;
+  Timer? _backdropRefreshTimer;
+  int? _capturingBackdropSession;
 
   @override
   void initState() {
@@ -435,7 +450,8 @@ class _OverlaySheetHostState extends State<OverlaySheetHost> with SingleTickerPr
 
   @override
   void dispose() {
-    _clearVideoBackdrop();
+    _clearVideoBackdrop(disposing: true);
+    _videoBackdrop.dispose();
     for (final entry in _pageStack) {
       if (!entry.completer.isCompleted) {
         entry.completer.complete(null);
@@ -518,22 +534,61 @@ class _OverlaySheetHostState extends State<OverlaySheetHost> with SingleTickerPr
     return completer.future;
   }
 
-  Future<void> _loadVideoBackdrop(Future<Uint8List?> Function() capture, int session) async {
+  bool _canCaptureBackdrop(int session) => mounted && _isOpen && !_isClosing && session == _sheetSession;
+
+  Future<void> _loadVideoBackdrop(Future<CapturedVideoBackdrop?> Function() capture, int session) async {
+    if (_capturingBackdropSession == session) return;
+    _capturingBackdropSession = session;
     try {
-      final bytes = await capture();
-      if (!mounted || !_isOpen || _isClosing || session != _sheetSession || bytes == null) return;
-      setState(() => _videoBackdrop = MemoryImage(bytes));
-    } on PlatformException {
-      return;
-    } on MissingPluginException {
-      return;
+      final captured = await capture();
+      if (!_canCaptureBackdrop(session) || captured == null) return;
+
+      final codec = await ui.instantiateImageCodec(captured.bytes);
+      final ui.Image image;
+      try {
+        image = (await codec.getNextFrame()).image;
+      } finally {
+        codec.dispose();
+      }
+      if (!_canCaptureBackdrop(session)) {
+        image.dispose();
+        return;
+      }
+
+      final previous = _videoBackdrop.value?.image;
+      _videoBackdrop.value = (image: image, normalizedRect: captured.normalizedRect);
+      if (previous != null) WidgetsBinding.instance.addPostFrameCallback((_) => previous.dispose());
+      if (!_hasVideoBackdrop) {
+        setState(() => _hasVideoBackdrop = true);
+        _backdropRefreshTimer = Timer.periodic(const Duration(milliseconds: 250), (timer) {
+          if (!_canCaptureBackdrop(session)) {
+            timer.cancel();
+            if (_backdropRefreshTimer == timer) _backdropRefreshTimer = null;
+            return;
+          }
+          if (AppGlassSurface.reduceEffects(context)) return;
+          unawaited(_loadVideoBackdrop(capture, session));
+        });
+      }
+    } on Exception {
+      // A failed capture or decode leaves the most recent backdrop in place.
+    } finally {
+      if (_capturingBackdropSession == session) _capturingBackdropSession = null;
     }
   }
 
-  void _clearVideoBackdrop() {
-    final previous = _videoBackdrop;
-    _videoBackdrop = null;
-    if (previous != null) unawaited(previous.evict());
+  void _clearVideoBackdrop({bool disposing = false}) {
+    _backdropRefreshTimer?.cancel();
+    _backdropRefreshTimer = null;
+    final previous = _videoBackdrop.value?.image;
+    _videoBackdrop.value = null;
+    _hasVideoBackdrop = false;
+    if (previous == null) return;
+    if (disposing) {
+      previous.dispose();
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) => previous.dispose());
+    }
   }
 
   Future<T?> _push<T>({required WidgetBuilder builder, FocusNode? initialFocusNode}) {
@@ -577,6 +632,8 @@ class _OverlaySheetHostState extends State<OverlaySheetHost> with SingleTickerPr
   void _close([dynamic result]) {
     if (!_isOpen || _isClosing) return;
     _isClosing = true;
+    _backdropRefreshTimer?.cancel();
+    _backdropRefreshTimer = null;
 
     _animationController.reverse().then((_) {
       if (!mounted) return;
@@ -824,7 +881,6 @@ class _OverlaySheetHostState extends State<OverlaySheetHost> with SingleTickerPr
     final dark = colors.brightness == Brightness.dark;
     final drawer = drawerShape != null;
     final playerGlass = _usesPlayerGlass;
-    final videoBackdrop = _videoBackdrop;
     return AppGlassSurface(
       radius: _anchor == null
           ? OverlayTokens.radius
@@ -838,13 +894,11 @@ class _OverlaySheetHostState extends State<OverlaySheetHost> with SingleTickerPr
       edgeColor: drawer && !playerGlass ? colors.onSurface.withValues(alpha: dark ? .12 : .10) : null,
       frosted: _style == OverlaySheetStyle.glass,
       playerGlass: playerGlass,
-      useStaticPlayerFrost: playerGlass && widget.captureVideoBackdrop != null && videoBackdrop == null,
-      videoBackdrop: playerGlass && videoBackdrop != null
-          ? Image(
-              image: videoBackdrop,
-              fit: BoxFit.cover,
-              alignment: drawer ? Alignment.centerRight : _alignment,
-              excludeFromSemantics: true,
+      videoBackdrop: playerGlass && _hasVideoBackdrop
+          ? _AlignedVideoBackdrop(
+              frameListenable: _videoBackdrop,
+              repaint: _slideCurve,
+              hostBoxGetter: () => mounted ? this.context.findRenderObject() as RenderBox? : null,
             )
           : null,
       child: child,
@@ -1080,4 +1134,104 @@ class _AnchorAboveLayout extends SingleChildLayoutDelegate {
 
   @override
   bool shouldRelayout(_AnchorAboveLayout oldDelegate) => oldDelegate.anchor != anchor || oldDelegate.gap != gap;
+}
+
+typedef _VideoBackdropFrame = ({ui.Image image, Rect normalizedRect});
+
+class _AlignedVideoBackdrop extends LeafRenderObjectWidget {
+  const _AlignedVideoBackdrop({required this.frameListenable, required this.repaint, required this.hostBoxGetter});
+
+  final ValueListenable<_VideoBackdropFrame?> frameListenable;
+  final Listenable repaint;
+  final RenderBox? Function() hostBoxGetter;
+
+  @override
+  _RenderAlignedVideoBackdrop createRenderObject(BuildContext context) =>
+      _RenderAlignedVideoBackdrop(frameListenable, repaint, hostBoxGetter);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderAlignedVideoBackdrop renderObject) {
+    renderObject.updateSources(frameListenable, repaint, hostBoxGetter);
+  }
+}
+
+class _RenderAlignedVideoBackdrop extends RenderBox {
+  _RenderAlignedVideoBackdrop(this._frameListenable, this._repaint, this._hostBoxGetter);
+
+  ValueListenable<_VideoBackdropFrame?> _frameListenable;
+  Listenable _repaint;
+  RenderBox? Function() _hostBoxGetter;
+
+  void updateSources(
+    ValueListenable<_VideoBackdropFrame?> frameListenable,
+    Listenable repaint,
+    RenderBox? Function() hostBoxGetter,
+  ) {
+    if (attached) {
+      _frameListenable.removeListener(markNeedsPaint);
+      _repaint.removeListener(markNeedsPaint);
+    }
+    _frameListenable = frameListenable;
+    _repaint = repaint;
+    _hostBoxGetter = hostBoxGetter;
+    if (attached) {
+      _frameListenable.addListener(markNeedsPaint);
+      _repaint.addListener(markNeedsPaint);
+    }
+    markNeedsPaint();
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _frameListenable.addListener(markNeedsPaint);
+    _repaint.addListener(markNeedsPaint);
+  }
+
+  @override
+  void detach() {
+    _frameListenable.removeListener(markNeedsPaint);
+    _repaint.removeListener(markNeedsPaint);
+    super.detach();
+  }
+
+  @override
+  void performLayout() => size = constraints.biggest;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final frame = _frameListenable.value;
+    if (frame == null || size.isEmpty) return;
+
+    final canvas = context.canvas;
+    final bounds = offset & size;
+    final imageSize = Size(frame.image.width.toDouble(), frame.image.height.toDouble());
+    final imagePaint = Paint()..filterQuality = FilterQuality.low;
+    canvas.save();
+    canvas.clipRect(bounds);
+    canvas.drawRect(bounds, Paint()..color = Colors.black);
+
+    final host = _hostBoxGetter();
+    final hostToPanel = host != null && host.hasSize && !host.size.isEmpty
+        ? Matrix4.tryInvert(getTransformTo(host))
+        : null;
+    if (hostToPanel != null && host != null) {
+      final rect = frame.normalizedRect;
+      final destination = Rect.fromLTWH(
+        rect.left * host.size.width,
+        rect.top * host.size.height,
+        rect.width * host.size.width,
+        rect.height * host.size.height,
+      );
+      canvas.translate(offset.dx, offset.dy);
+      canvas.transform(hostToPanel.storage);
+      canvas.drawImageRect(frame.image, Offset.zero & imageSize, destination, imagePaint);
+    } else {
+      final fitted = applyBoxFit(BoxFit.cover, imageSize, size);
+      final source = Alignment.center.inscribe(fitted.source, Offset.zero & imageSize);
+      final destination = Alignment.center.inscribe(fitted.destination, bounds);
+      canvas.drawImageRect(frame.image, source, destination, imagePaint);
+    }
+    canvas.restore();
+  }
 }

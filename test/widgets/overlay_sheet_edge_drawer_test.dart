@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -53,6 +56,86 @@ void main() {
     await tester.pump(const Duration(milliseconds: 120));
     expect(tester.getRect(drawer).right, 300);
     expect(tester.getSize(drawer).width, 255);
+  });
+
+  testWidgets('player glass falls back to translucent tint and refreshes captured video', (tester) async {
+    final bytes = (await tester.runAsync(() async {
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      canvas.drawColor(Colors.green, BlendMode.src);
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(2, 2);
+      picture.dispose();
+      try {
+        return (await image.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List();
+      } finally {
+        image.dispose();
+      }
+    }))!;
+    final captured = CapturedVideoBackdrop(bytes: bytes, normalizedRect: const Rect.fromLTWH(.1, .1, .8, .8));
+    final pending = Completer<CapturedVideoBackdrop?>();
+    var calls = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OverlaySheetHost(
+          playerGlass: true,
+          captureVideoBackdrop: () async {
+            calls++;
+            return switch (calls) {
+              1 => null,
+              2 => pending.future,
+              _ => captured,
+            };
+          },
+          child: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => OverlaySheetController.of(context).show<void>(
+                  presentation: OverlaySheetPresentation.edgeDrawer,
+                  builder: (_) => const Text('Panel body'),
+                ),
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final surface = find.byType(AppGlassSurface);
+    final filter = find.descendant(of: surface, matching: find.byType(ImageFiltered));
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: surface, matching: find.byType(BackdropFilter)), findsOneWidget);
+    final material = tester.widget<Material>(find.descendant(of: surface, matching: find.byType(Material)).first);
+    expect(material.color!.a, lessThan(1));
+    await tester.pump(const Duration(milliseconds: 260));
+    expect(calls, 1);
+    await tester.tapAt(const Offset(10, 300));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    final content = tester.element(find.text('Panel body'));
+    expect(filter, findsNothing);
+    pending.complete(captured);
+    await tester.pump();
+    for (var i = 0; i < 20 && filter.evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+      await tester.pump();
+    }
+    expect(filter, findsOneWidget);
+    expect(tester.element(find.text('Panel body')), same(content));
+
+    await tester.pump(const Duration(milliseconds: 260));
+    expect(calls, 3);
+    expect(tester.element(find.text('Panel body')), same(content));
+    await tester.tapAt(const Offset(10, 300));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 260));
+    expect(calls, 3);
+    expect(surface, findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('player drawers and menus render translucent optical frost with accessible contrast', (tester) async {

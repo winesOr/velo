@@ -880,7 +880,23 @@ class MainActivity : FlutterActivity() {
         }
         "getPreviousExit" -> handlePreviousExit(result)
         "captureVideoBackdrop" -> VideoFrameCapture.captureBackdrop(this) { outcome ->
-          result.success(outcome.getOrNull())
+          outcome.fold(
+            onSuccess = { capture ->
+              result.success(
+                mapOf(
+                  "bytes" to capture.bytes,
+                  "left" to capture.left,
+                  "top" to capture.top,
+                  "width" to capture.width,
+                  "height" to capture.height
+                )
+              )
+            },
+            onFailure = { error ->
+              Log.d(TAG, "captureVideoBackdrop failed: ${error.message}")
+              result.success(null)
+            }
+          )
         }
         "captureVideoFrame" -> VideoFrameCapture.capture(this) { outcome ->
           outcome.fold(

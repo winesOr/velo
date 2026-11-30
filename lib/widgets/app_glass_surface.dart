@@ -24,7 +24,6 @@ class AppGlassSurface extends StatelessWidget {
     this.playerGlass = false,
     this.forceEffectsPreview = false,
     this.videoBackdrop,
-    this.useStaticPlayerFrost = false,
   });
 
   final Widget child;
@@ -40,7 +39,6 @@ class AppGlassSurface extends StatelessWidget {
 
   final bool playerGlass;
   final Widget? videoBackdrop;
-  final bool useStaticPlayerFrost;
 
   /// Keeps live optical blur and frost active inside the settings preview even
   /// when device/system reduced-effects flags are turned on.
@@ -65,8 +63,8 @@ class AppGlassSurface extends StatelessWidget {
     final dark = brightness == Brightness.dark;
     final reduced = !forceEffectsPreview && reduceEffects(context);
     final highContrast = !forceEffectsPreview && MediaQuery.highContrastOf(context);
-    final glass = frosted && !reduced && !useStaticPlayerFrost;
-    final staticPlayerFrost = playerGlass && frosted && (reduced || useStaticPlayerFrost) && !highContrast;
+    final glass = frosted && !reduced;
+    final staticPlayerFrost = playerGlass && frosted && reduced && !highContrast;
     final paintOptics = glass || staticPlayerFrost;
 
     // A fully transparent legacy container carries no meaningful tint. Its
@@ -129,14 +127,19 @@ class AppGlassSurface extends StatelessWidget {
       );
     }
     final video = videoBackdrop;
-    if (useStaticPlayerFrost || video != null) {
+    if (playerGlass && glass) {
+      final filter = config.buildBackdropFilter(blurSigma);
       body = Stack(
         fit: StackFit.passthrough,
         children: [
-          if (glass && video != null)
-            Positioned.fill(
-              child: ImageFiltered(imageFilter: config.buildBackdropFilter(blurSigma), child: video),
-            ),
+          Positioned.fill(
+            child: video != null
+                ? ImageFiltered(imageFilter: filter, child: video)
+                : BackdropFilter(
+                    filter: filter,
+                    child: const ColoredBox(color: Colors.transparent),
+                  ),
+          ),
           KeyedSubtree(key: const ValueKey('glass-surface-content'), child: body),
         ],
       );

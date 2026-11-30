@@ -4313,6 +4313,17 @@ class ExoPlayerCore(private val activity: Activity) :
     val videoDecoderInfo = getVideoDecoderInfo(videoFormat)
     val videoDecoderName = decoderInitName ?: videoDecoderInfo
     val dvPlaybackInfo = buildDvPlaybackInfo(videoFormat, videoDecoderName) ?: lastDvPlaybackInfo
+    val dvProfile = dolbyVisionProfile(videoFormat)
+    val dolbyVisionActive = displayDvSupported &&
+      firstFrameRendered &&
+      videoFormat?.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION &&
+      DoviBridge.isDolbyVisionDecoder(decoderInitName)
+    val isHdrTransfer = transfer == C.COLOR_TRANSFER_ST2084 || transfer == C.COLOR_TRANSFER_HLG
+    val hdrActive = firstFrameRendered &&
+      displayHdrSupported &&
+      videoFormat?.sampleMimeType != MimeTypes.VIDEO_DOLBY_VISION &&
+      isHdrTransfer
+    val isDolbyVisionStream = dvPlaybackInfo != null || videoFormat?.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION
 
     return mapOf(
       // Video metrics
@@ -4323,25 +4334,10 @@ class ExoPlayerCore(private val activity: Activity) :
       "videoFps" to (videoFormat?.frameRate?.takeIf { it > 0 } ?: detectedFrameRate.takeIf { it > 0 }),
       "videoBitrate" to videoFormat?.bitrate,
       "videoDecoderName" to videoDecoderName,
-      "sdrBackdropSafe" to (
-        firstFrameRendered &&
-          videoFormat != null &&
-          dvPlaybackInfo == null &&
-          videoFormat.sampleMimeType != MimeTypes.VIDEO_DOLBY_VISION &&
-          (transfer == C.COLOR_TRANSFER_SDR || (transfer == null && videoFormat.sampleMimeType == MimeTypes.VIDEO_H264))
-        ),
-      "dolbyVisionActive" to (
-        displayDvSupported &&
-          firstFrameRendered &&
-          videoFormat?.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION &&
-          DoviBridge.isDolbyVisionDecoder(decoderInitName)
-        ),
-      "hdrActive" to (
-        firstFrameRendered &&
-          displayHdrSupported &&
-          videoFormat?.sampleMimeType != MimeTypes.VIDEO_DOLBY_VISION &&
-          (transfer == C.COLOR_TRANSFER_ST2084 || transfer == C.COLOR_TRANSFER_HLG)
-        ),
+      "sdrBackdropSafe" to (firstFrameRendered && videoFormat != null && !isDolbyVisionStream && !isHdrTransfer),
+      "backdropCaptureSafe" to (firstFrameRendered && videoFormat != null && !(dolbyVisionActive && dvProfile == 5)),
+      "dolbyVisionActive" to dolbyVisionActive,
+      "hdrActive" to hdrActive,
       "videoDroppedFrames" to player.videoDecoderCounters?.droppedBufferCount,
       "videoRenderedFrames" to player.videoDecoderCounters?.renderedOutputBufferCount,
       "videoResumeStallRecoveries" to resumeStallRecoveryCount,
