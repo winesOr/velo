@@ -249,6 +249,15 @@ class ExoPlayerPlugin :
       "pause" -> handlePause(result)
       "stop" -> handleStop(result)
       "seek" -> handleSeek(call, result)
+      "setAudioTapEnabled" -> {
+        val instance = call.argument<Number>("instanceId")?.toLong()
+        val serial = call.argument<Number>("serial")?.toLong()
+        val enabled = call.argument<Boolean>("enabled") == true
+        if (instance != null && instance == coreInstanceId && serial != null && !usingMpvFallback) {
+          playerCore?.setAudioTapEnabled(enabled, serial)
+        }
+        result.success(null)
+      }
       "setVolume" -> handleSetVolume(call, result)
       "setRate" -> handleSetRate(call, result)
       "selectAudioTrack" -> handleSelectAudioTrack(call, result)

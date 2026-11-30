@@ -15,7 +15,7 @@
 
 ## 3. 验证 ExoPlayer PCM 旁路
 
-- [ ] 3.1 利用 `PlezyRenderersFactory.kt` 的透传处理器验证 PCM、媒体时间、批次丢弃及跳转后的不连续性。仅启用 PCM 兼容路径。
+- [x] 3.1 从 `PlezyRenderersFactory.kt` 的 PCM sink 读取已消耗的样本，以 Media3 流偏移及窗口位置换算媒体时间。5 项 Android JVM 测试覆盖采样、重试、队列溢出、跳转与会话隔离。Dart 通道和控件测试覆盖旧会话拒收、切换播放器和当前集确认。
 - [ ] 3.2 用 Android 手机验证采集不会改写正常音频，记录变速、切轨、暂停及退出表现。此阶段验证共用指纹管线。
 
 ## 4. 接入默认 Android mpv

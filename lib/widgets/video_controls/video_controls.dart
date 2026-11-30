@@ -3,6 +3,7 @@ import 'dart:async' show StreamSubscription, Timer, unawaited;
 import 'dart:io' show Platform;
 
 import '../../media/ids.dart';
+import '../../media/skip_audio_fingerprint.dart';
 import '../../media/skip_behavior_learner.dart';
 import '../../media/skip_detection_controller.dart';
 import '../../profiles/active_profile_provider.dart';
@@ -798,6 +799,12 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
   List<MediaMarker> _rawDetectedMarkers = const [];
   SkipDetectionController? _skipDetectionController;
   StreamSubscription<TrackSelection>? _skipTrackSubscription;
+  StreamSubscription<AudioPcmChunk>? _skipPcmSubscription;
+  StreamSubscription<void>? _skipBackendSubscription;
+  StreamSubscription<Duration>? _skipDurationSubscription;
+  AudioTapControl? _skipTapControl;
+  static int _nextSkipTapSerial = 0;
+  int _skipTapSerial = 0;
   ActiveProfileProvider? _skipDetectionProfile;
   int _skipDetectionGeneration = 0;
   String? _skipDetectionAudioId;
@@ -1173,6 +1180,10 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
   void dispose() {
     _skipDetectionProfile?.removeListener(_startSkipDetection);
     unawaited(_skipTrackSubscription?.cancel());
+    unawaited(_skipBackendSubscription?.cancel());
+    unawaited(_skipDurationSubscription?.cancel());
+    unawaited(_skipPcmSubscription?.cancel());
+    _skipPcmSubscription = null;
     _stopSkipDetection();
     widget.chromeController.release(PlayerChromeHold.sheet, notify: false, restartAutoHide: false);
     _introUndoTimer?.cancel();

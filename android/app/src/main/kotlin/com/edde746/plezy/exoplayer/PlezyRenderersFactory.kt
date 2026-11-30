@@ -5,9 +5,11 @@ import android.media.AudioDeviceInfo
 import android.os.Build
 import android.os.Handler
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Timeline
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.ChannelMixingAudioProcessor
 import androidx.media3.common.audio.ChannelMixingMatrix
@@ -46,6 +48,7 @@ class PlezyRenderersFactory(context: Context) : DefaultRenderersFactory(context)
 
   /** Audio delay in microseconds. Shared with PositionFixAudioSink for live updates. */
   val audioDelayUs = AtomicLong(0L)
+  internal var skipAudioTap: SkipAudioTapCollector? = null
 
   /**
    * Stereo-downmix processor; inactive while every registered matrix is identity.
@@ -201,7 +204,8 @@ class PlezyRenderersFactory(context: Context) : DefaultRenderersFactory(context)
       audioDelayUs,
       shouldBlockDirectAudioOutput,
       onAudioCapabilitiesChanged,
-      audioDiagnosticsLogger
+      audioDiagnosticsLogger,
+      skipAudioTap
     )
 
     return IecCarrierSink(
@@ -319,7 +323,8 @@ private class PositionFixAudioSink(
   private val audioDelayUs: AtomicLong,
   private val shouldBlockDirectAudioOutput: ((Format) -> Boolean)?,
   private val onAudioCapabilitiesChanged: (() -> Unit)?,
-  private val log: ((String, String, String) -> Unit)?
+  private val log: ((String, String, String) -> Unit)?,
+  private val skipAudioTap: SkipAudioTapCollector?
 ) : ForwardingAudioSink(sink) {
 
   private var startMediaTimeUs = Long.MIN_VALUE
@@ -335,6 +340,32 @@ private class PositionFixAudioSink(
   private var recoveryDurationUs = 0L
   private val loggedDirectBlockMimeTypes = mutableSetOf<String>()
   private var loggedFirstBuffer = false
+  private var pcmInput = false
+  private var outputStreamOffsetUs = C.TIME_UNSET
+  private var periodPositionUs = 0L
+
+  override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
+    super.configure(audioSinkConfig)
+    val format = audioSinkConfig.format
+    pcmInput = format.sampleMimeType == MimeTypes.AUDIO_RAW &&
+      (format.pcmEncoding == C.ENCODING_PCM_16BIT || format.pcmEncoding == C.ENCODING_PCM_FLOAT)
+    val timeline = audioSinkConfig.timeline
+    val periodUid = audioSinkConfig.mediaPeriodId?.periodUid
+    val index = if (!timeline.isEmpty && periodUid != null) timeline.getIndexOfPeriod(periodUid) else C.INDEX_UNSET
+    periodPositionUs = if (index == C.INDEX_UNSET) 0L else timeline.getPeriod(index, Timeline.Period()).positionInWindowUs
+    skipAudioTap?.configure(if (pcmInput) format.sampleRate else 0, format.channelCount, format.pcmEncoding == C.ENCODING_PCM_FLOAT)
+  }
+
+  override fun setOutputStreamOffsetUs(outputStreamOffsetUs: Long) {
+    if (this.outputStreamOffsetUs != outputStreamOffsetUs) skipAudioTap?.discontinuity()
+    this.outputStreamOffsetUs = outputStreamOffsetUs
+    super.setOutputStreamOffsetUs(outputStreamOffsetUs)
+  }
+
+  override fun handleDiscontinuity() {
+    skipAudioTap?.discontinuity()
+    super.handleDiscontinuity()
+  }
 
   override fun supportsFormat(format: Format): Boolean {
     if (blocksDirectAudioOutput(format)) return false
@@ -379,7 +410,13 @@ private class PositionFixAudioSink(
       val delayUs = audioDelayUs.get()
       recoveryDurationUs = if (delayUs == 0L) 0L else maxOf(200_000L, 2L * abs(delayUs))
     }
-    return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+    val tap = skipAudioTap?.takeIf { it.enabled && pcmInput && outputStreamOffsetUs != C.TIME_UNSET }
+    val before = buffer.position()
+    val finished = super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+    if (tap != null && presentationTimeUs != C.TIME_UNSET) {
+      tap.consume(buffer, before, buffer.position(), presentationTimeUs - outputStreamOffsetUs + periodPositionUs, finished)
+    }
+    return finished
   }
 
   override fun setPlaybackParameters(playbackParameters: PlaybackParameters) {
@@ -453,6 +490,7 @@ private class PositionFixAudioSink(
   }
 
   override fun flush() {
+    skipAudioTap?.invalidate()
     startMediaTimeUs = Long.MIN_VALUE
     refMediaTimeUs = Long.MIN_VALUE
     refRawPositionUs = 0
@@ -462,6 +500,10 @@ private class PositionFixAudioSink(
   }
 
   override fun reset() {
+    skipAudioTap?.invalidate()
+    pcmInput = false
+    outputStreamOffsetUs = C.TIME_UNSET
+    periodPositionUs = 0L
     startMediaTimeUs = Long.MIN_VALUE
     refMediaTimeUs = Long.MIN_VALUE
     refRawPositionUs = 0

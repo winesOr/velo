@@ -13,6 +13,13 @@ import 'platform/player_windows.dart';
 
 export 'player_base.dart';
 
+/// Optional passive access to decoded PCM. The serial identifies one capture session.
+abstract interface class AudioTapControl {
+  bool get supportsAudioTap;
+
+  Future<void> setAudioTapEnabled(bool enabled, {int serial = 0});
+}
+
 /// Abstract interface for the video player.
 ///
 /// This interface defines all playback control methods, state access,

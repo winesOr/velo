@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:math' as math;
+import 'dart:typed_data' show Endian, Int16List;
 
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart' show listEquals, protected, visibleForTesting;
 import 'package:flutter/services.dart';
 
+import '../../media/skip_audio_fingerprint.dart';
 import '../../models/audio_channel_limit.dart';
 import '../../utils/app_logger.dart';
 import '../../utils/track_label_builder.dart';
@@ -68,6 +70,7 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
   int _lastEmitMs = 0;
   int _lastCacheStateMs = 0;
   int _positionMs = 0;
+  int? _audioTapSerial;
 
   /// Overlapping-seek bookkeeping. Each [runSeek] optimistically writes its own
   /// target, so only the last of a group to settle can tell where the backend
@@ -430,6 +433,60 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
     }
   }
 
+  @protected
+  Future<void> updateAudioTap(bool enabled, int serial) {
+    if (_disposed || (!enabled && _audioTapSerial != serial)) return Future.value();
+    _audioTapSerial = enabled ? serial : null;
+    return initialized ? applyAudioTap(enabled: enabled, serial: serial) : Future.value();
+  }
+
+  @protected
+  Future<void> applyPendingAudioTap() async {
+    if (_audioTapSerial case final serial?) await applyAudioTap(enabled: true, serial: serial);
+  }
+
+  Future<void> applyAudioTap({required bool enabled, required int serial}) async {
+    try {
+      await invoke('setAudioTapEnabled', {'enabled': enabled, 'serial': serial, 'instanceId': nativeInstanceId});
+    } on MissingPluginException {
+      // Capture is optional on older native backends.
+    } on PlatformException catch (error) {
+      appLogger.d('Audio capture unavailable', error: error);
+    }
+  }
+
+  void _handleAudioPcm(Map? data) {
+    final serial = _audioTapSerial;
+    if (serial == null || !audioPcmTapController.hasListener || data?['serial'] != serial) return;
+    final startMs = data?['mediaStartMs'];
+    final rate = data?['sampleRateHz'];
+    final bytes = data?['pcm'];
+    if (startMs is! int ||
+        startMs < 0 ||
+        rate is! int ||
+        rate < 8000 ||
+        rate > 192000 ||
+        bytes is! Uint8List ||
+        bytes.isEmpty ||
+        bytes.length.isOdd ||
+        bytes.length > 32768) {
+      return;
+    }
+    final view = ByteData.sublistView(bytes);
+    final samples = Int16List(bytes.length ~/ 2);
+    for (var i = 0; i < samples.length; i++) {
+      samples[i] = view.getInt16(i * 2, Endian.little);
+    }
+    audioPcmTapController.add(
+      AudioPcmChunk(
+        mediaStartMs: startMs + _timelineOffsetMs,
+        samples: samples,
+        sampleRateHz: rate,
+        discontinuity: data?['discontinuity'] == true,
+      ),
+    );
+  }
+
   void handlePropertyChange(String name, dynamic value, {int? sourceId}) {
     if (_disposed) return;
     if (sourceId != null && sourceId != _activeSourceId) return;
@@ -674,6 +731,8 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
     if (_disposed) return;
     final sourceId = _finiteInt(data?['sourceId']);
     switch (name) {
+      case 'audioPcm':
+        _handleAudioPcm(data);
       case 'playback-activity':
         // Unlike legacy events, this optional contract always names its source.
         if (data?['sourceId'] is! int || sourceId == null || sourceId != _playbackActivitySourceId) break;

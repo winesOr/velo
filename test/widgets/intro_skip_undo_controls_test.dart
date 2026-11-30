@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data' show Int16List;
 
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -12,6 +13,8 @@ import 'package:plezy/media/ids.dart';
 import 'package:plezy/media/media_backend.dart';
 import 'package:plezy/media/media_kind.dart';
 import 'package:plezy/media/skip_overrides.dart';
+import 'package:plezy/media/skip_audio_fingerprint.dart';
+import 'package:plezy/media/skip_detection_controller.dart';
 import 'package:plezy/media/media_server_client.dart';
 import 'package:plezy/media/media_source_info.dart';
 import 'package:plezy/mpv/mpv.dart';
@@ -27,6 +30,7 @@ import 'package:plezy/widgets/video_controls/desktop_video_controls.dart';
 import 'package:plezy/widgets/video_controls/widgets/player_toast_indicator.dart';
 import 'package:provider/provider.dart';
 
+import '../media/skip_audio_matcher_test.dart' show testMelody;
 import '../test_helpers/media_items.dart';
 import '../test_helpers/multi_server_fixtures.dart';
 import '../test_helpers/player_streams.dart';
@@ -60,11 +64,17 @@ class _MarkerClient implements MediaServerClient {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _MarkerPlayer extends FakeSyncPlayer {
-  _MarkerPlayer() : super(position: const Duration(seconds: 13), hasRenderedFrame: true);
+class _MarkerPlayer extends FakeSyncPlayer implements AudioTapControl {
+  _MarkerPlayer({this.supportsAudioTap = false}) : super(position: const Duration(seconds: 13), hasRenderedFrame: true);
   final _positions = StreamController<Duration>.broadcast();
+  final pcm = StreamController<AudioPcmChunk>.broadcast();
+  final tapRequests = <(bool, int)>[];
   @override
-  PlayerStreams get streams => emptyPlayerStreams(position: _positions.stream);
+  final bool supportsAudioTap;
+  @override
+  Future<void> setAudioTapEnabled(bool enabled, {int serial = 0}) async => tapRequests.add((enabled, serial));
+  @override
+  PlayerStreams get streams => emptyPlayerStreams(position: _positions.stream, audioPcmTap: pcm.stream);
   Future<void> emitPosition(Duration value) async {
     await super.seek(value);
     commandLog.clear();
@@ -79,6 +89,7 @@ class _MarkerPlayer extends FakeSyncPlayer {
 
   @override
   Future<void> dispose({bool preserveDisplayMode = false}) async {
+    await pcm.close();
     await _positions.close();
     await super.dispose(preserveDisplayMode: preserveDisplayMode);
   }
@@ -94,6 +105,8 @@ class _Harness {
   final WatchTogetherProvider together;
   final AppDatabase db;
   final MultiServerProvider servers;
+  _MarkerPlayer? replacementPlayer;
+  String? seasonId;
   String itemId = 'episode-1';
   MediaKind kind = MediaKind.episode;
   bool canControl = true;
@@ -110,9 +123,9 @@ class _Harness {
         theme: ThemeData(platform: TargetPlatform.macOS, extensions: const [testMonoTokens]),
         home: Scaffold(
           body: PlexVideoControls(
-            player: player,
+            player: replacementPlayer ?? player,
             volumeController: volume,
-            metadata: testMediaItem(id: itemId, kind: kind, serverId: 'undo-server'),
+            metadata: testMediaItem(id: itemId, kind: kind, serverId: 'undo-server', parentId: seasonId),
             toastController: toast,
             canNavigateMediaItems: false,
             chromeController: chrome,
@@ -136,6 +149,7 @@ void main() {
     bool tv = false,
     MediaKind kind = MediaKind.episode,
     List<MediaMarker>? markers,
+    String? seasonId,
   }) async {
     tester.view.physicalSize = const Size(1200, 800);
     tester.view.devicePixelRatio = 1;
@@ -153,18 +167,21 @@ void main() {
         _MarkerClient(markers ?? [_intro]),
       ],
     ).provider;
-    final player = _MarkerPlayer();
+    final player = _MarkerPlayer(supportsAudioTap: seasonId != null);
     final volume = VideoVolumeController(player: player, settings: settings, initialVolume: 100);
-    final harness = _Harness(
-      player,
-      volume,
-      PlayerChromeController(),
-      PlayerToastController(),
-      PlaybackStateProvider(),
-      WatchTogetherProvider(),
-      db,
-      servers,
-    )..kind = kind;
+    final harness =
+        _Harness(
+            player,
+            volume,
+            PlayerChromeController(),
+            PlayerToastController(),
+            PlaybackStateProvider(),
+            WatchTogetherProvider(),
+            db,
+            servers,
+          )
+          ..kind = kind
+          ..seasonId = seasonId;
     addTearDown(() async {
       volume.dispose();
       harness.chrome.dispose();
@@ -187,6 +204,77 @@ void main() {
     expect(harness.player.commandLog, contains('seek:80000'));
     expect(find.text(t.videoControls.undoIntroSkip), findsOneWidget);
   }
+
+  testWidgets('playback PCM confirms a moved intro and capture follows the active player', (tester) async {
+    const rate = skipAudioTargetSampleRateHz;
+    final harness = await mount(tester, seasonId: 'season', markers: []);
+    await SettingsService.instance.write(SettingsService.skipIntroMode, SkipMarkerMode.button);
+    final sampled = testMelody();
+    final metadata = testMediaItem(
+      id: 'episode-2',
+      kind: MediaKind.episode,
+      serverId: 'undo-server',
+      parentId: 'season',
+    );
+    final scopeKey = buildSkipDetectionScopeKey(profileId: '', metadata: metadata);
+    for (final (item, start) in [('reference-1', 3000), ('reference-2', 7000)]) {
+      final controller = SkipDetectionController(
+        database: harness.db,
+        scope: SkipDetectionSessionScope(
+          itemKey: item,
+          seasonKey: 'undo-server:season',
+          scopeKey: scopeKey,
+          durationMs: 2700000,
+        ),
+        onMarkersUpdated: (_) {},
+      );
+      await controller.start();
+      await controller.ingestPcm(AudioPcmChunk(mediaStartMs: start, samples: sampled, sampleRateHz: rate));
+      await controller.dispose();
+    }
+
+    final firstSerial = harness.player.tapRequests.single.$2;
+    expect(harness.player.tapRequests.single.$1, isTrue);
+    harness.itemId = 'episode-2';
+    await tester.pumpWidget(harness.build());
+    await tester.pump();
+    expect(harness.player.tapRequests[1], (false, firstSerial));
+    expect(harness.player.tapRequests[2].$1, isTrue);
+    expect(find.text(t.videoControls.skipIntro), findsNothing);
+
+    AudioPcmChunk chunk(int second, {int anchorMs = 11500}) => AudioPcmChunk(
+      mediaStartMs: anchorMs + 1000 * second,
+      samples: Int16List.sublistView(sampled, second * rate, (second + 1) * rate),
+      sampleRateHz: rate,
+    );
+    // The second chunk arrives while the first is in flight. Dropping it can
+    // break a match, but cannot join the audio on either side into one prefix.
+    harness.player.pcm
+      ..add(chunk(0, anchorMs: 500))
+      ..add(chunk(1, anchorMs: 500));
+    await tester.pump();
+    for (var second = 0; second < 7; second++) {
+      harness.player.pcm.add(chunk(second));
+      await tester.pump();
+    }
+    final ranges = tester.widget<DesktopVideoControls>(find.byType(DesktopVideoControls)).skipRanges;
+    expect(ranges.single.start.inMilliseconds, closeTo(11500, 350));
+    expect(ranges.single.end.inMilliseconds, closeTo(35500, 350));
+    expect(find.text(t.videoControls.skipIntro), findsOneWidget);
+
+    final replacement = _MarkerPlayer(supportsAudioTap: true);
+    addTearDown(replacement.dispose);
+    final secondSerial = harness.player.tapRequests.last.$2;
+    harness.replacementPlayer = replacement;
+    await tester.pumpWidget(harness.build());
+    await tester.pump();
+    expect(harness.player.tapRequests.last, (false, secondSerial));
+    final replacementSerial = replacement.tapRequests.single.$2;
+    expect(replacement.tapRequests.single.$1, isTrue);
+    harness.chrome.cancelAutoHide();
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(replacement.tapRequests.last, (false, replacementSerial));
+  });
 
   testWidgets('editing custom skip seconds updates the current timeline and preserves server markers', (tester) async {
     final harness = await mount(tester);

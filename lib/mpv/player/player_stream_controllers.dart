@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../../media/skip_audio_fingerprint.dart';
 import '../models.dart';
 import 'player_streams.dart';
 import 'player_playback_activity.dart';
@@ -36,6 +37,8 @@ mixin PlayerStreamControllersMixin {
   final backendSwitchedController = StreamController<void>.broadcast();
   final trackTransitionController = StreamController<String>.broadcast();
 
+  final audioPcmTapController = StreamController<AudioPcmChunk>.broadcast();
+
   PlayerStreams createStreams() {
     return PlayerStreams(
       playing: playingController.stream,
@@ -68,6 +71,7 @@ mixin PlayerStreamControllersMixin {
       backendSwitched: backendSwitchedController.stream,
       hdrOutputChanged: hdrOutputChangedController.stream,
       trackTransition: trackTransitionController.stream,
+      audioPcmTap: audioPcmTapController.stream,
     );
   }
 
@@ -102,5 +106,6 @@ mixin PlayerStreamControllersMixin {
     await backendSwitchedController.close();
     await hdrOutputChangedController.close();
     await trackTransitionController.close();
+    await audioPcmTapController.close();
   }
 }

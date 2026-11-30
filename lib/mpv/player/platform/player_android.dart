@@ -5,10 +5,11 @@ import '../../../models/audio_channel_limit.dart';
 import '../../../services/device_performance.dart';
 import '../../../services/settings_service.dart';
 import '../../models.dart';
+import '../player.dart' show AudioTapControl;
 import '../player_base.dart';
 
 /// Android implementation using ExoPlayer with ASS subtitle support via libass-android.
-class PlayerAndroid extends PlayerBase {
+class PlayerAndroid extends PlayerBase implements AudioTapControl {
   static const _methodChannel = MethodChannel('com.plezy/exo_player');
   static const _eventChannel = EventChannel('com.plezy/exo_player/events');
 
@@ -48,6 +49,12 @@ class PlayerAndroid extends PlayerBase {
 
   @override
   EventChannel get eventChannel => _eventChannel;
+
+  @override
+  bool get supportsAudioTap => true;
+
+  @override
+  Future<void> setAudioTapEnabled(bool enabled, {int serial = 0}) => updateAudioTap(enabled, serial);
 
   @override
   String get logPrefix => 'ExoPlayer';
@@ -153,6 +160,7 @@ class PlayerAndroid extends PlayerBase {
       if (disposed) throw StateError('Player was disposed during initialization');
 
       initialized = true;
+      await applyPendingAudioTap();
     } catch (e) {
       _initFuture = null;
       if (!disposed) errorController.add(PlayerError(e.toString(), cause: PlayerError.playerInitFailed));

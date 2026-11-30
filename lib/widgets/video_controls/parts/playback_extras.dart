@@ -17,7 +17,21 @@ extension _PlexVideoControlsPlaybackExtrasMethods on _PlexVideoControlsState {
 
   void _observeSkipDetection() {
     unawaited(_skipTrackSubscription?.cancel());
+    unawaited(_skipBackendSubscription?.cancel());
+    unawaited(_skipDurationSubscription?.cancel());
     final player = widget.player;
+    _skipBackendSubscription = player.streams.backendSwitched.listen((_) {
+      if (mounted && player == widget.player) _startSkipDetection();
+    });
+    _skipDurationSubscription = player.streams.duration.listen((duration) {
+      if (mounted &&
+          player == widget.player &&
+          duration > Duration.zero &&
+          _skipDetectionController?.scope.durationMs == null &&
+          _skipDetectionController != null) {
+        _startSkipDetection();
+      }
+    });
     _skipTrackSubscription = player.streams.track.listen((selection) {
       if (!mounted || player != widget.player || selection.audio?.id == _skipDetectionAudioId) return;
       _startSkipDetection(audio: selection.audio);
@@ -52,7 +66,9 @@ extension _PlexVideoControlsPlaybackExtrasMethods on _PlexVideoControlsState {
           selectedVersion: version,
           audioTrack: track,
         ),
-        durationMs: media.durationMs ?? (duration > 0 ? duration : null),
+        durationMs: media.durationMs != null && media.durationMs! > 0
+            ? media.durationMs
+            : (duration > 0 ? duration : null),
       ),
       onMarkersUpdated: (markers) {
         if (!mounted || generation != _skipDetectionGeneration) return;
@@ -67,10 +83,49 @@ extension _PlexVideoControlsPlaybackExtrasMethods on _PlexVideoControlsState {
         appLogger.d('Skip detection cache unavailable', error: error, stackTrace: stack);
       }),
     );
+    final player = widget.player;
+    if (player is! AudioTapControl) return;
+    final control = player as AudioTapControl;
+    if (!control.supportsAudioTap) return;
+    final serial = ++_PlexVideoControlsState._nextSkipTapSerial;
+    _skipTapControl = control;
+    _skipTapSerial = serial;
+    var busy = false;
+    var gap = false;
+    _skipPcmSubscription = player.streams.audioPcmTap.listen((chunk) async {
+      if (!mounted || generation != _skipDetectionGeneration) return;
+      if (busy) {
+        gap = true;
+        return;
+      }
+      busy = true;
+      final input = gap && !chunk.discontinuity
+          ? AudioPcmChunk(
+              mediaStartMs: chunk.mediaStartMs,
+              samples: chunk.samples,
+              sampleRateHz: chunk.sampleRateHz,
+              discontinuity: true,
+            )
+          : chunk;
+      gap = false;
+      try {
+        await controller.ingestPcm(input);
+      } catch (error, stack) {
+        gap = true;
+        appLogger.d('Skip audio processing failed', error: error, stackTrace: stack);
+      } finally {
+        busy = false;
+      }
+    });
+    unawaited(control.setAudioTapEnabled(true, serial: serial));
   }
 
   void _stopSkipDetection() {
     _skipDetectionGeneration++;
+    unawaited(_skipPcmSubscription?.cancel());
+    _skipPcmSubscription = null;
+    unawaited(_skipTapControl?.setAudioTapEnabled(false, serial: _skipTapSerial));
+    _skipTapControl = null;
     _rawDetectedMarkers = const [];
     final previous = _skipDetectionController;
     _skipDetectionController = null;

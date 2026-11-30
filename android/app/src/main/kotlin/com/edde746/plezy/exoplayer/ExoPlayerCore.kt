@@ -344,6 +344,16 @@ class ExoPlayerCore(private val activity: Activity) :
   // Frame rate matching
   private var frameRateManager: FrameRateManager? = null
   private val handler = Handler(Looper.getMainLooper())
+  private val skipAudioTap = SkipAudioTapCollector { handler.post(::emitSkipAudio) }
+
+  private fun emitSkipAudio() {
+    if (disposing) return
+    for (batch in skipAudioTap.drain()) delegate?.onEvent("audioPcm", batch.eventData())
+  }
+
+  internal fun setAudioTapEnabled(enabled: Boolean, serial: Long) {
+    skipAudioTap.setEnabled(enabled, serial)
+  }
 
   // Read before any display-mode switch: getHdrCapabilities answers for the
   // active mode, and a downgraded mode can report none (#2302).
@@ -756,6 +766,7 @@ class ExoPlayerCore(private val activity: Activity) :
 
       // Use DefaultRenderersFactory with FFmpeg fallback for unsupported or blocked audio codecs.
       val renderersFactory = PlezyRenderersFactory(activity).apply {
+        skipAudioTap = this@ExoPlayerCore.skipAudioTap
         audioDiagnosticsLogger = { level, prefix, message -> emitLog(level, prefix, message) }
         videoDiagnosticsLogger = { level, prefix, message -> emitLog(level, prefix, message) }
         shouldBlockDirectAudioOutput = { format -> this@ExoPlayerCore.shouldBlockDirectAudioOutput(format, "sink support") }
@@ -3500,6 +3511,7 @@ class ExoPlayerCore(private val activity: Activity) :
   ) {
     if (!isInitialized) return
 
+    skipAudioTap.invalidate()
     stopFrameWatchdog()
     cancelDecoderHangCheck()
     cancelResumeStallWatchdog()
@@ -3898,6 +3910,7 @@ class ExoPlayerCore(private val activity: Activity) :
   }
 
   fun stop() {
+    skipAudioTap.invalidate()
     stopFrameWatchdog()
     cancelDecoderHangCheck()
     cancelResumeStallWatchdog()
@@ -3909,6 +3922,7 @@ class ExoPlayerCore(private val activity: Activity) :
 
   fun seekTo(positionMs: Long) {
     val player = exoPlayer ?: return
+    skipAudioTap.invalidate()
     val durationMs = player.duration
     val clampedPositionMs = if (!currentMediaIsLive && durationMs != C.TIME_UNSET && durationMs > 0L) {
       positionMs.coerceIn(0L, durationMs)
@@ -4493,6 +4507,7 @@ class ExoPlayerCore(private val activity: Activity) :
   fun dispose() {
     if (disposing) return
     disposing = true
+    skipAudioTap.disable()
     check(Looper.myLooper() == Looper.getMainLooper())
     Log.d(TAG, "Disposing")
 

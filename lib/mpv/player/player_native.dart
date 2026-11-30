@@ -10,6 +10,7 @@ import '../../services/settings_service.dart';
 import '../../utils/app_logger.dart';
 import '../models.dart';
 import 'audio_rendering_mode.dart';
+import 'player.dart' show AudioTapControl;
 import 'player_base.dart';
 
 typedef _AudioStateRequest = ({
@@ -24,7 +25,7 @@ typedef _AudioStateRequest = ({
 typedef _AudioStateGenerations = ({int passthrough, int normalization, int downmix, int rate});
 
 /// MPV-backed player for platforms where AetherEngine is not the native route.
-class PlayerNative extends PlayerBase {
+class PlayerNative extends PlayerBase implements AudioTapControl {
   /// Video player on the default mpv channels/core.
   ///
   /// [hardwareDecoding] mirrors the session's hardware-decoding setting so
@@ -124,6 +125,13 @@ class PlayerNative extends PlayerBase {
 
   @override
   final EventChannel eventChannel;
+
+  @override
+  bool get supportsAudioTap => Platform.isAndroid && !audioOnly;
+
+  @override
+  Future<void> setAudioTapEnabled(bool enabled, {int serial = 0}) =>
+      supportsAudioTap ? updateAudioTap(enabled, serial) : Future.value();
 
   @override
   String get logPrefix => audioOnly ? 'MPV-audio' : 'MPV';
@@ -304,6 +312,7 @@ class PlayerNative extends PlayerBase {
 
       if (_nativeCoreUnavailable) throw StateError('Player was disposed during initialization');
       initialized = true;
+      await applyPendingAudioTap();
     } catch (e) {
       _initFuture = null;
       if (!_nativeCoreUnavailable) {

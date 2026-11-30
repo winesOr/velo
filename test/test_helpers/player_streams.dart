@@ -1,3 +1,4 @@
+import 'package:plezy/media/skip_audio_fingerprint.dart';
 import 'package:plezy/mpv/mpv.dart';
 
 /// A [PlayerStreams] whose every stream is empty unless the caller names it.
@@ -33,6 +34,7 @@ PlayerStreams emptyPlayerStreams({
   Stream<void> hdrOutputChanged = const Stream<void>.empty(),
   Stream<List<BufferRange>> bufferRanges = const Stream<List<BufferRange>>.empty(),
   Stream<void> backendSwitched = const Stream<void>.empty(),
+  Stream<AudioPcmChunk> audioPcmTap = const Stream<AudioPcmChunk>.empty(),
   Stream<String> trackTransition = const Stream<String>.empty(),
 }) => PlayerStreams(
   playing: playing,
@@ -63,4 +65,5 @@ PlayerStreams emptyPlayerStreams({
   bufferRanges: bufferRanges,
   backendSwitched: backendSwitched,
   trackTransition: trackTransition,
+  audioPcmTap: audioPcmTap,
 );

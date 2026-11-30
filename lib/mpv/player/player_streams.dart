@@ -1,3 +1,4 @@
+import '../../media/skip_audio_fingerprint.dart';
 import '../models.dart';
 import 'player_playback_activity.dart';
 
@@ -156,6 +157,9 @@ class PlayerStreams {
   /// [Media.uri].
   final Stream<String> trackTransition;
 
+  /// Transient media-timestamped mono PCM for local audio fingerprinting.
+  final Stream<AudioPcmChunk> audioPcmTap;
+
   const PlayerStreams({
     required this.playing,
     required this.completed,
@@ -187,5 +191,6 @@ class PlayerStreams {
     this.hdrOutputChanged = const Stream<void>.empty(),
     required this.backendSwitched,
     this.trackTransition = const Stream<String>.empty(),
+    this.audioPcmTap = const Stream<AudioPcmChunk>.empty(),
   });
 }
