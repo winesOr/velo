@@ -10,7 +10,10 @@ class IntroSkipUndo {
 
   MediaMarker? get marker => available ? _pending!.marker : null;
   bool get available => _pending != null && _now().isBefore(_pending!.expires);
-  bool suppresses(MediaMarker marker) => _suppressed.contains((marker.startTimeOffset, marker.endTimeOffset));
+  bool suppresses(MediaMarker marker) =>
+      _suppressed.contains((marker.startTimeOffset, marker.endTimeOffset)) ||
+      (marker.type == 'intro' &&
+          _suppressed.any((range) => marker.startTimeOffset < range.$2 && marker.endTimeOffset > range.$1));
 
   void cancelSuppression(MediaMarker marker) => _suppressed.remove((marker.startTimeOffset, marker.endTimeOffset));
 

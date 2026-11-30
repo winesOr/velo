@@ -1,33 +1,63 @@
 import 'media_source_info.dart';
 
-/// Merges skip markers from independent sources into the single list the
-/// player consumes. For each marker type only the highest-priority source
-/// wins — `server` (Jellyfin segments, Emby IntroTimestamps, Plex markers,
-/// chapter fallback) over `aniskip` (community timestamps) over `custom`
-/// (user-set skip seconds). Ranges are never unioned: a coarse custom range
-/// must not clip a precise server one, and a mis-matched community hit must
-/// not override what the server itself computed. A type only one source
-/// provides (e.g. `recap` from aniskip) passes straight through.
-const List<String> _sourcePriority = ['server', 'aniskip', 'custom'];
+import 'skip_overrides.dart';
+
+/// Chooses one marker per type without merging intervals from different sources.
+const _sourcePriority = [
+  'server',
+  'item_override',
+  'series_override',
+  'detected_high',
+  'aniskip',
+  'detected_candidate',
+  'behavior',
+  'custom',
+];
 
 List<MediaMarker> resolveSkipMarkers({
   List<MediaMarker> serverMarkers = const [],
   List<MediaMarker> aniskipMarkers = const [],
+  List<MediaMarker> detectedMarkers = const [],
+  List<MediaMarker> behaviorMarkers = const [],
+  ScopedSkipOverride? itemOverride,
+  ScopedSkipOverride? seriesOverride,
   int customIntroSeconds = 0,
   int customEndSeconds = 0,
   int? durationMs,
+  bool isEpisode = true,
 }) {
-  if (serverMarkers.isEmpty && aniskipMarkers.isEmpty && customIntroSeconds <= 0 && customEndSeconds <= 0) {
+  MediaMarker? manual(String type, SkipSegmentOverride? item, SkipSegmentOverride? series, int seconds, int id) {
+    if (item != null && item.mode != SkipOverrideMode.inherit) {
+      return item.toMarker(id: -10 - id, type: type, source: 'item_override', durationMs: durationMs);
+    }
+    if (series != null && series.mode != SkipOverrideMode.inherit) {
+      return series.toMarker(id: -20 - id, type: type, source: 'series_override', durationMs: durationMs);
+    }
+    return isEpisode
+        ? SkipSegmentOverride.seconds(seconds).toMarker(id: -id, type: type, source: 'custom', durationMs: durationMs)
+        : null;
+  }
+
+  final intro = manual('intro', itemOverride?.intro, seriesOverride?.intro, customIntroSeconds, 1);
+  final credits = manual('credits', itemOverride?.credits, seriesOverride?.credits, customEndSeconds, 2);
+  if (serverMarkers.isEmpty &&
+      aniskipMarkers.isEmpty &&
+      detectedMarkers.isEmpty &&
+      behaviorMarkers.isEmpty &&
+      intro == null &&
+      credits == null) {
     return serverMarkers;
   }
-  final custom = customSkipMarkers(
-    introSeconds: customIntroSeconds,
-    endSeconds: customEndSeconds,
-    durationMs: durationMs,
-  );
 
   final byType = <String, List<MediaMarker>>{};
-  for (final marker in [...serverMarkers, ...aniskipMarkers, ...custom]) {
+  for (final marker in [
+    ...serverMarkers,
+    ...aniskipMarkers,
+    ...detectedMarkers,
+    ...behaviorMarkers,
+    ?intro,
+    ?credits,
+  ]) {
     byType.putIfAbsent(marker.type, () => []).add(marker);
   }
 
@@ -54,29 +84,7 @@ List<MediaMarker> resolveSkipMarkers({
 /// unknown [durationMs], for credits — produces no marker on that side.
 /// [MediaMarker.id] uses negative ids so synthetic markers can never collide
 /// with server-assigned index ids.
-List<MediaMarker> customSkipMarkers({int introSeconds = 0, int endSeconds = 0, int? durationMs}) {
-  final markers = <MediaMarker>[];
-  if (introSeconds > 0) {
-    var introEnd = introSeconds * 1000;
-    if (durationMs != null && durationMs > 0 && introEnd >= durationMs) introEnd = durationMs;
-    if (introEnd > 0) {
-      markers.add(MediaMarker(id: -1, type: 'intro', startTimeOffset: 0, endTimeOffset: introEnd, source: 'custom'));
-    }
-  }
-  if (endSeconds > 0 && durationMs != null && durationMs > 0) {
-    var creditsStart = durationMs - endSeconds * 1000;
-    if (creditsStart < 0) creditsStart = 0;
-    if (durationMs > creditsStart) {
-      markers.add(
-        MediaMarker(
-          id: -2,
-          type: 'credits',
-          startTimeOffset: creditsStart,
-          endTimeOffset: durationMs,
-          source: 'custom',
-        ),
-      );
-    }
-  }
-  return markers;
-}
+List<MediaMarker> customSkipMarkers({int introSeconds = 0, int endSeconds = 0, int? durationMs}) => [
+  ?SkipSegmentOverride.seconds(introSeconds).toMarker(id: -1, type: 'intro', source: 'custom', durationMs: durationMs),
+  ?SkipSegmentOverride.seconds(endSeconds).toMarker(id: -2, type: 'credits', source: 'custom', durationMs: durationMs),
+];

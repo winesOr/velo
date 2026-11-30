@@ -353,10 +353,10 @@ class MediaMarker {
   final int startTimeOffset;
   final int endTimeOffset;
 
-  /// Where the marker came from: `server` (server-computed segments or
-  /// chapter fallback), `aniskip` (community timestamps), or `custom`
-  /// (user-set skip seconds). Only used for display copy; never gating.
+  /// `server`, `item_override`, `series_override`, `detected_high`, `aniskip`,
+  /// `detected_candidate`, `behavior`, or `custom` (global skip seconds).
   final String source;
+  final bool autoSkipAllowed;
 
   MediaMarker({
     required this.id,
@@ -364,6 +364,7 @@ class MediaMarker {
     required this.startTimeOffset,
     required this.endTimeOffset,
     this.source = 'server',
+    this.autoSkipAllowed = true,
   });
 
   Duration get startTime => Duration(milliseconds: startTimeOffset);

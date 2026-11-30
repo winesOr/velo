@@ -3,7 +3,9 @@ import 'dart:async' show StreamSubscription, Timer, unawaited;
 import 'dart:io' show Platform;
 
 import '../../media/ids.dart';
-import '../../media/skip_marker_resolver.dart';
+import '../../media/skip_behavior_learner.dart';
+import '../../media/skip_overrides.dart';
+import '../../utils/serial_future_queue.dart';
 import '../../utils/intro_skip_undo.dart';
 
 import 'package:flutter/gestures.dart'
@@ -788,6 +790,11 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
   // item can start while a stale one is still in flight (and the stale
   // response is discarded).
   String? _extrasLoadKey;
+  int _extrasLoadGeneration = 0;
+  late List<MediaMarker> _rawServerMarkers = widget.initialMarkers ?? const [];
+  List<MediaMarker> _rawAniskipMarkers = const [];
+  Duration? _seekOriginPosition;
+  static final _skipBehaviorWrites = SerialFutureQueue();
   late List<MediaChapter> _chapters = widget.initialChapters ?? [];
   late bool _chaptersLoaded = widget.initialChapters != null;
   bool _isAlwaysOnTop = false;
@@ -1011,6 +1018,10 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
     bindEffect(SettingsService.skipCreditsMode, (_) => _syncCurrentMarkerForCurrentPosition(), fireImmediately: false);
     bindEffect(SettingsService.customSkipIntroSeconds, (_) => _updateCustomSkipMarkers(), fireImmediately: false);
     bindEffect(SettingsService.customSkipEndSeconds, (_) => _updateCustomSkipMarkers(), fireImmediately: false);
+    bindEffect(SettingsService.skipOverrides, (_) => _updateCustomSkipMarkers(), fireImmediately: false);
+    bindEffect(SettingsService.skipBehaviorRecords, (_) => _updateCustomSkipMarkers(), fireImmediately: false);
+    bindEffect(SettingsService.aniskipBindings, (_) => _reloadAniSkipMarkers(), fireImmediately: false);
+    bindEffect(SettingsService.aniskipEnabled, (_) => _reloadAniSkipMarkers(), fireImmediately: false);
     _releaseChromeListener = bindListenable(widget.chromeController, _onChromeChanged);
     OverlaySheetController.openSheetCount.addListener(_onPlayerSheetCountChanged);
     _releaseSyncOffsetsListener = bindListenable(PlayerSyncOffsets.of(widget.player), _onSyncOffsetsChanged);
@@ -1112,6 +1123,9 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
     // (Quality/version switches keep the same item, so no refetch churn.)
     if (oldWidget.metadata.globalKey != widget.metadata.globalKey) {
       _resetIntroUndo();
+      _rawServerMarkers = const [];
+      _rawAniskipMarkers = const [];
+      _seekOriginPosition = null;
       // A pending skip is an offset into the outgoing item's timeline; letting
       // it survive would rebase the next press onto the previous episode. This
       // is the lifecycle backstop for every route that replaces the item
@@ -1399,7 +1413,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                                                       onCancelAutoHide: widget.chromeController.cancelAutoHide,
                                                       onStartAutoHide: _startHideTimer,
                                                       onBack: widget.onBack,
-                                                      onNext: _abandoningBurst(widget.onNext),
+                                                      onNext: _userNextEpisode(),
                                                       canControl: widget.canControl,
                                                       hasFirstFrame: widget.hasFirstFrame,
                                                       thumbnailDataBuilder: widget.thumbnailDataBuilder,

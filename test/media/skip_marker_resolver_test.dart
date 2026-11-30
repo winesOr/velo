@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/media/media_source_info.dart';
 import 'package:plezy/media/skip_marker_resolver.dart';
+import 'package:plezy/media/skip_overrides.dart';
 
 void main() {
   MediaMarker marker(String type, int startMs, int endMs, {String source = 'server'}) =>
@@ -59,6 +60,46 @@ void main() {
       );
       expect(resolved.map((m) => m.startTimeOffset), [0, 1300000]);
     });
+  });
+
+  test('server and scoped overrides precede the detection and community sources', () {
+    final high = marker('intro', 0, 15000, source: 'detected_high');
+    final low = marker('intro', 0, 16000, source: 'detected_candidate');
+    final community = marker('intro', 0, 17000, source: 'aniskip');
+    final behavior = marker('intro', 0, 18000, source: 'behavior');
+    const item = ScopedSkipOverride(intro: SkipSegmentOverride.seconds(20));
+    const series = ScopedSkipOverride(intro: SkipSegmentOverride.seconds(30));
+    expect(resolveSkipMarkers(serverMarkers: [marker('intro', 0, 9000)], itemOverride: item).single.source, 'server');
+    expect(
+      resolveSkipMarkers(itemOverride: item, seriesOverride: series, detectedMarkers: [high]).single.source,
+      'item_override',
+    );
+    expect(resolveSkipMarkers(seriesOverride: series, detectedMarkers: [high]).single.source, 'series_override');
+    expect(resolveSkipMarkers(detectedMarkers: [low, high], aniskipMarkers: [community]).single, high);
+    expect(
+      resolveSkipMarkers(detectedMarkers: [low], behaviorMarkers: [behavior], aniskipMarkers: [community]).single,
+      community,
+    );
+    expect(resolveSkipMarkers(detectedMarkers: [low], behaviorMarkers: [behavior], customIntroSeconds: 20).single, low);
+    expect(resolveSkipMarkers(behaviorMarkers: [behavior], customIntroSeconds: 20).single, behavior);
+  });
+
+  test('item disable only suppresses manual sources for that type', () {
+    final community = marker('intro', 0, 17000, source: 'aniskip');
+    final markers = resolveSkipMarkers(
+      itemOverride: const ScopedSkipOverride(intro: SkipSegmentOverride.disabled()),
+      seriesOverride: const ScopedSkipOverride(intro: SkipSegmentOverride.seconds(30)),
+      aniskipMarkers: [community],
+      customIntroSeconds: 20,
+      customEndSeconds: 15,
+      durationMs: 180000,
+    );
+    expect(markers.first, community);
+    expect(markers.last.source, 'custom');
+    expect(
+      resolveSkipMarkers(isEpisode: false, customIntroSeconds: 20, customEndSeconds: 15, durationMs: 180000),
+      isEmpty,
+    );
   });
 
   group('customSkipMarkers synthesis', () {

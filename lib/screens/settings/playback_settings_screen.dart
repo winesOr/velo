@@ -359,7 +359,8 @@ class PlaybackSettingsScreen extends StatelessWidget {
         pref: SettingsService.customSkipIntroSeconds,
         icon: Symbols.fast_forward_rounded,
         title: t.settings.customSkipIntroSeconds,
-        subtitleBuilder: (v) => v == 0 ? t.settings.skipSecondsOff : t.settings.secondsUnit(seconds: v.toString()),
+        subtitleBuilder: (v) =>
+            '${v == 0 ? t.settings.skipSecondsOff : t.settings.secondsUnit(seconds: v.toString())} · ${t.videoControls.skipSettings.globalDescription}',
         labelText: t.settings.secondsLabel,
         suffixText: t.settings.secondsShort,
       ),
@@ -367,7 +368,8 @@ class PlaybackSettingsScreen extends StatelessWidget {
         pref: SettingsService.customSkipEndSeconds,
         icon: Symbols.skip_next_rounded,
         title: t.settings.customSkipEndSeconds,
-        subtitleBuilder: (v) => v == 0 ? t.settings.skipSecondsOff : t.settings.secondsUnit(seconds: v.toString()),
+        subtitleBuilder: (v) =>
+            '${v == 0 ? t.settings.skipSecondsOff : t.settings.secondsUnit(seconds: v.toString())} · ${t.videoControls.skipSettings.globalDescription}',
         labelText: t.settings.secondsLabel,
         suffixText: t.settings.secondsShort,
       ),

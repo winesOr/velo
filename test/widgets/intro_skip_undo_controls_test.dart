@@ -10,6 +10,8 @@ import 'package:plezy/focus/input_mode_tracker.dart';
 import 'package:plezy/i18n/strings.g.dart';
 import 'package:plezy/media/ids.dart';
 import 'package:plezy/media/media_backend.dart';
+import 'package:plezy/media/media_kind.dart';
+import 'package:plezy/media/skip_overrides.dart';
 import 'package:plezy/media/media_server_client.dart';
 import 'package:plezy/media/media_source_info.dart';
 import 'package:plezy/mpv/mpv.dart';
@@ -35,6 +37,9 @@ import '../test_helpers/watch_together_fakes.dart';
 final _intro = MediaMarker(id: 1, type: 'intro', startTimeOffset: 10000, endTimeOffset: 80000);
 
 class _MarkerClient implements MediaServerClient {
+  _MarkerClient(this.markers);
+
+  final List<MediaMarker> markers;
   @override
   ServerId get serverId => ServerId('undo-server');
   @override
@@ -50,7 +55,7 @@ class _MarkerClient implements MediaServerClient {
     String? creditsPattern,
     bool forceChapterFallback = false,
     bool forceRefresh = false,
-  }) async => PlaybackExtras(chapters: [], markers: [_intro]);
+  }) async => PlaybackExtras(chapters: [], markers: markers);
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -90,6 +95,7 @@ class _Harness {
   final AppDatabase db;
   final MultiServerProvider servers;
   String itemId = 'episode-1';
+  MediaKind kind = MediaKind.episode;
   bool canControl = true;
   final completed = <Duration>[];
   Widget build() => MultiProvider(
@@ -106,7 +112,7 @@ class _Harness {
           body: PlexVideoControls(
             player: player,
             volumeController: volume,
-            metadata: testMediaItem(id: itemId, serverId: 'undo-server'),
+            metadata: testMediaItem(id: itemId, kind: kind, serverId: 'undo-server'),
             toastController: toast,
             canNavigateMediaItems: false,
             chromeController: chrome,
@@ -125,7 +131,12 @@ void main() {
     await initializeDateFormatting('en');
   });
 
-  Future<_Harness> mount(WidgetTester tester, {bool tv = false}) async {
+  Future<_Harness> mount(
+    WidgetTester tester, {
+    bool tv = false,
+    MediaKind kind = MediaKind.episode,
+    List<MediaMarker>? markers,
+  }) async {
     tester.view.physicalSize = const Size(1200, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -137,7 +148,11 @@ void main() {
     await settings.write(SettingsService.skipIntroMode, SkipMarkerMode.auto);
     await settings.write(SettingsService.autoSkipDelay, 1);
     final db = AppDatabase.forTesting(NativeDatabase.memory());
-    final servers = testMultiServer(clients: [_MarkerClient()]).provider;
+    final servers = testMultiServer(
+      clients: [
+        _MarkerClient(markers ?? [_intro]),
+      ],
+    ).provider;
     final player = _MarkerPlayer();
     final volume = VideoVolumeController(player: player, settings: settings, initialVolume: 100);
     final harness = _Harness(
@@ -149,7 +164,7 @@ void main() {
       WatchTogetherProvider(),
       db,
       servers,
-    );
+    )..kind = kind;
     addTearDown(() async {
       volume.dispose();
       harness.chrome.dispose();
@@ -162,7 +177,7 @@ void main() {
     await tester.pumpWidget(harness.build());
     await tester.pump();
     await tester.pump();
-    expect(find.textContaining(t.videoControls.skipIntro), findsOneWidget);
+    if (markers?.isEmpty != true) expect(find.textContaining(t.videoControls.skipIntro), findsOneWidget);
     return harness;
   }
 
@@ -190,6 +205,53 @@ void main() {
     ranges = tester.widget<DesktopVideoControls>(find.byType(DesktopVideoControls)).skipRanges;
     expect(ranges, hasLength(1), reason: 'zero immediately removes the old custom end range');
     expect(harness.player.commandLog.where((entry) => entry.startsWith('seek:')), isEmpty);
+    harness.chrome.cancelAutoHide();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a movie uses its own fallback and ignores global episode seconds', (tester) async {
+    final harness = await mount(tester, kind: MediaKind.movie, markers: []);
+    final settings = SettingsService.instance;
+    await settings.write(SettingsService.skipIntroMode, SkipMarkerMode.button);
+    await settings.write(SettingsService.customSkipIntroSeconds, 30);
+    await settings.write(SettingsService.customSkipEndSeconds, 60);
+    await tester.pump();
+    expect(tester.widget<DesktopVideoControls>(find.byType(DesktopVideoControls)).skipRanges, isEmpty);
+    await settings.write(
+      SettingsService.skipOverrides,
+      const SkipOverridesStore()
+          .withItemOverride(
+            'undo-server:${harness.itemId}',
+            const ScopedSkipOverride(intro: SkipSegmentOverride.seconds(30)),
+          )
+          .encode(),
+    );
+    await tester.pump();
+    final range = tester.widget<DesktopVideoControls>(find.byType(DesktopVideoControls)).skipRanges.single;
+    expect(range.end, const Duration(seconds: 30));
+    harness.chrome.cancelAutoHide();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a behavior candidate waits for the viewer even in automatic mode', (tester) async {
+    final harness = await mount(
+      tester,
+      markers: [
+        MediaMarker(
+          id: -101,
+          type: 'intro',
+          startTimeOffset: 10000,
+          endTimeOffset: 80000,
+          source: 'behavior',
+          autoSkipAllowed: false,
+        ),
+      ],
+    );
+    await tester.pump(const Duration(seconds: 2));
+    expect(harness.player.commandLog.where((entry) => entry.startsWith('seek:')), isEmpty);
+    await tester.tap(find.textContaining(t.videoControls.skipIntro));
+    await tester.pump();
+    expect(harness.player.commandLog, contains('seek:80000'));
     harness.chrome.cancelAutoHide();
     await tester.pumpWidget(const SizedBox.shrink());
   });

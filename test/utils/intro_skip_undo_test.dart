@@ -11,6 +11,7 @@ void main() {
     expect(state.take(), const Duration(seconds: 13));
     expect(state.take(), isNull);
     expect(state.suppresses(intro), isTrue);
+    expect(state.suppresses(MediaMarker(id: 3, type: 'intro', startTimeOffset: 12000, endTimeOffset: 82000)), isTrue);
     expect(state.suppresses(MediaMarker(id: 2, type: 'intro', startTimeOffset: 90000, endTimeOffset: 100000)), isFalse);
   });
   test('five-second expiry cannot undo and does not suppress', () {

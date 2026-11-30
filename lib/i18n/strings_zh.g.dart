@@ -968,6 +968,7 @@ class Translations$videoControls$zh extends Translations$videoControls$en {
 	final TranslationsZh _root; // ignore: unused_field
 
 	// Translations
+	@override late final Translations$videoControls$skipSettings$zh skipSettings = Translations$videoControls$skipSettings$zh.internal(_root);
 	@override String get speedLabel => '倍速';
 	@override String get subtitleSimplifiedShort => '简中';
 	@override String get subtitleTraditionalShort => '繁中';
@@ -2856,6 +2857,38 @@ class Translations$hotkeys$actions$zh extends Translations$hotkeys$actions$en {
 	@override String get screenshot => '截图';
 }
 
+// Path: videoControls.skipSettings
+class Translations$videoControls$skipSettings$zh extends Translations$videoControls$skipSettings$en {
+	Translations$videoControls$skipSettings$zh.internal(TranslationsZh root) : this._root = root, super.internal(root);
+
+	final TranslationsZh _root; // ignore: unused_field
+
+	// Translations
+	@override String get title => '跳过兜底';
+	@override String get thisVideo => '仅此视频';
+	@override String get thisSeries => '本剧';
+	@override String get intro => '片头兜底';
+	@override String get credits => '片尾兜底';
+	@override String get inherit => '继承默认';
+	@override String get disabled => '已关闭';
+	@override String get disableFallback => '关闭人工兜底';
+	@override String get setSeconds => '设置跳过秒数';
+	@override String get markIntroStart => '用当前位置标记片头起点';
+	@override String get markIntroEnd => '用当前位置标记片头结束';
+	@override String get markCreditsStart => '用当前位置标记片尾开始';
+	@override String startPending({required Object time}) => '起点 ${time} · 还需标记结束位置';
+	@override String timeRange({required Object start, required Object end}) => '${start}–${end}';
+	@override String get endOfVideo => '视频结束';
+	@override String get bindAniSkip => '为本季绑定 AniSkip';
+	@override String get automaticMatch => '自动匹配';
+	@override String malId({required Object id}) => 'MAL #${id}';
+	@override String get noMatches => '未找到匹配的动漫';
+	@override String get searchAgain => '重新搜索';
+	@override String get clearBinding => '清除 AniSkip 绑定';
+	@override String get globalDescription => '仅作为剧集的默认兜底';
+	@override String get saveFailed => '保存失败';
+}
+
 // Path: videoControls.pipErrors
 class Translations$videoControls$pipErrors$zh extends Translations$videoControls$pipErrors$en {
 	Translations$videoControls$pipErrors$zh.internal(TranslationsZh root) : this._root = root, super.internal(root);
@@ -4375,6 +4408,29 @@ extension on TranslationsZh {
 			'tooltips.markAsWatched' => '标记为已观看',
 			'tooltips.markAsUnwatched' => '标记为未观看',
 			'audioTracks.track' => ({required Object n}) => '音轨 ${n}',
+			'videoControls.skipSettings.title' => '跳过兜底',
+			'videoControls.skipSettings.thisVideo' => '仅此视频',
+			'videoControls.skipSettings.thisSeries' => '本剧',
+			'videoControls.skipSettings.intro' => '片头兜底',
+			'videoControls.skipSettings.credits' => '片尾兜底',
+			'videoControls.skipSettings.inherit' => '继承默认',
+			'videoControls.skipSettings.disabled' => '已关闭',
+			'videoControls.skipSettings.disableFallback' => '关闭人工兜底',
+			'videoControls.skipSettings.setSeconds' => '设置跳过秒数',
+			'videoControls.skipSettings.markIntroStart' => '用当前位置标记片头起点',
+			'videoControls.skipSettings.markIntroEnd' => '用当前位置标记片头结束',
+			'videoControls.skipSettings.markCreditsStart' => '用当前位置标记片尾开始',
+			'videoControls.skipSettings.startPending' => ({required Object time}) => '起点 ${time} · 还需标记结束位置',
+			'videoControls.skipSettings.timeRange' => ({required Object start, required Object end}) => '${start}–${end}',
+			'videoControls.skipSettings.endOfVideo' => '视频结束',
+			'videoControls.skipSettings.bindAniSkip' => '为本季绑定 AniSkip',
+			'videoControls.skipSettings.automaticMatch' => '自动匹配',
+			'videoControls.skipSettings.malId' => ({required Object id}) => 'MAL #${id}',
+			'videoControls.skipSettings.noMatches' => '未找到匹配的动漫',
+			'videoControls.skipSettings.searchAgain' => '重新搜索',
+			'videoControls.skipSettings.clearBinding' => '清除 AniSkip 绑定',
+			'videoControls.skipSettings.globalDescription' => '仅作为剧集的默认兜底',
+			'videoControls.skipSettings.saveFailed' => '保存失败',
 			'videoControls.speedLabel' => '倍速',
 			'videoControls.subtitleSimplifiedShort' => '简中',
 			'videoControls.subtitleTraditionalShort' => '繁中',
@@ -4609,6 +4665,8 @@ extension on TranslationsZh {
 			'subtitlingStyling.renderResolution' => '渲染分辨率',
 			'subtitlingStyling.renderResolutionScreen' => '屏幕分辨率',
 			'subtitlingStyling.renderResolutionVideo' => '视频分辨率',
+			_ => null,
+		} ?? switch (path) {
 			'mpvConfig.title' => 'mpv 配置',
 			'mpvConfig.description' => '高级视频播放器设置',
 			'mpvConfig.presets' => '预设',
@@ -4632,8 +4690,6 @@ extension on TranslationsZh {
 			'profiles.switchingProfile' => '正在切换用户资料…',
 			'profiles.deleteThisProfileTitle' => '删除此用户资料？',
 			'profiles.deleteThisProfileMessage' => ({required Object displayName}) => '移除 ${displayName}。连接不会受影响。',
-			_ => null,
-		} ?? switch (path) {
 			'profiles.active' => '当前使用',
 			'profiles.manage' => '管理',
 			'profiles.delete' => '删除',
@@ -5123,6 +5179,8 @@ extension on TranslationsZh {
 			'explore.relation.prequel' => '前传',
 			'explore.relation.sequel' => '续集',
 			'explore.relation.sideStory' => '番外篇',
+			_ => null,
+		} ?? switch (path) {
 			'explore.relation.spinOff' => '衍生作品',
 			'explore.relation.alternativeVersion' => '另一版本',
 			'explore.relation.summary' => '总集篇',
@@ -5146,8 +5204,6 @@ extension on TranslationsZh {
 			'explore.detail.originalTitle' => '原名',
 			'explore.detail.alsoKnownAs' => '又名',
 			'explore.detail.studios' => '制作公司',
-			_ => null,
-		} ?? switch (path) {
 			'explore.detail.country' => '国家/地区',
 			'explore.detail.language' => '语言',
 			'explore.detail.released' => '上映日期',
@@ -5637,6 +5693,8 @@ extension on TranslationsZh {
 			'companionRemote.pairing.authFailed' => '认证失败。两台设备需要使用同一 Plex 账号。',
 			'companionRemote.pairing.failedToConnect' => ({required Object error}) => '连接失败：${error}',
 			'companionRemote.remote.disconnectConfirm' => '确定要断开遥控会话吗？',
+			_ => null,
+		} ?? switch (path) {
 			'companionRemote.remote.reconnecting' => '正在重新连接…',
 			'companionRemote.remote.attemptOf' => ({required Object current}) => '第 ${current} 次尝试，共 5 次',
 			'companionRemote.remote.retryNow' => '立即重试',
@@ -5660,8 +5718,6 @@ extension on TranslationsZh {
 			'companionRemote.remote.volumeDown' => '降低音量',
 			'companionRemote.remote.volumeUp' => '提高音量',
 			'companionRemote.remote.fullscreen' => '全屏',
-			_ => null,
-		} ?? switch (path) {
 			'companionRemote.remote.subtitles' => '字幕',
 			'companionRemote.remote.audio' => '音频',
 			'companionRemote.remote.searchHint' => '在桌面端搜索…',
@@ -6151,6 +6207,8 @@ extension on TranslationsZh {
 			'routes.port' => '端口',
 			'routes.nameError' => '请输入 1–40 字的线路名称',
 			'routes.addressError' => '请填写无凭据、路径、查询、片段或端口的 HTTP(S) 地址',
+			_ => null,
+		} ?? switch (path) {
 			'routes.portError' => '端口必须是 1–65535 的整数',
 			'routes.identityNotice' => '保存时会匿名验证服务器身份，不发送令牌，不进行测速。',
 			'routes.saveFailed' => '无法保存线路，请检查服务器地址和访问权限后重试。',

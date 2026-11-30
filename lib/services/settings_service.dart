@@ -644,8 +644,8 @@ class SettingsService extends BaseSharedPreferencesService {
   static const forceSkipMarkerFallback = BoolPref('force_skip_marker_fallback');
   static const autoSkipDelay = IntPref('auto_skip_delay', defaultValue: 5);
 
-  /// Fallback skip-seconds used when neither the server nor AniSkip provided
-  /// a marker for the type; 0 disables that side's fallback.
+  /// Global episode fallback when no higher-priority marker exists.
+  /// Zero disables the fallback for that type.
   static const customSkipIntroSeconds = IntPref('custom_skip_intro_seconds');
   static const customSkipEndSeconds = IntPref('custom_skip_end_seconds');
 
@@ -653,6 +653,8 @@ class SettingsService extends BaseSharedPreferencesService {
   /// server markers and the custom-seconds fallback.
   static const aniskipEnabled = BoolPref('aniskip_enabled', defaultValue: true);
   static const aniskipBindings = StringPref('aniskip_bindings');
+  static const skipOverrides = StringPref('skip_overrides');
+  static const skipBehaviorRecords = StringPref('skip_behavior_records');
   static const introPattern = StringPref('intro_pattern', defaultValue: defaultIntroPattern);
   static const creditsPattern = StringPref('credits_pattern', defaultValue: defaultCreditsPattern);
   static const customDownloadPathType = NullableStringPref('custom_download_path_type');
@@ -1538,6 +1540,8 @@ class SettingsService extends BaseSharedPreferencesService {
     customSkipEndSeconds,
     aniskipEnabled,
     aniskipBindings,
+    skipOverrides,
+    skipBehaviorRecords,
     autoRemoveWatchedDownloads,
     defaultQualityPreset,
     cellularQualityPreset,

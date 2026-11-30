@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../utils/app_logger.dart';
+import '../utils/serial_future_queue.dart';
 import 'settings_service.dart';
 
 /// Remembers AniSkip MAL-id resolutions per series: successful bindings
@@ -74,11 +75,12 @@ int? matchJikanResult(Object? jikanResponse, String queryTitle) {
     final malId = entry['mal_id'];
     if (malId is! num) continue;
     final titles = entry['titles'];
-    if (titles is! List) continue;
-    for (final form in titles) {
-      if (form is! Map) continue;
-      final value = form['title'];
-      if (value is String && normalizeTitle(value) == query) return malId.toInt();
+    if (titles is List) {
+      for (final form in titles) {
+        if (form is! Map) continue;
+        final value = form['title'];
+        if (value is String && normalizeTitle(value) == query) return malId.toInt();
+      }
     }
     final plainTitle = entry['title'];
     if (plainTitle is String && normalizeTitle(plainTitle) == query) return malId.toInt();
@@ -86,14 +88,25 @@ int? matchJikanResult(Object? jikanResponse, String queryTitle) {
   return null;
 }
 
-/// Resolves a playing series to a MAL anime id for [AniSkipClient].
-///
-/// Chain: session memory → persisted bindings → Jikan exact-title search
-/// (once per unresolved series, negative results retried after
-/// [retryAfter]). Chinese-only titles rarely match MAL's romaji/English/Japanese
-/// forms; those series keep falling through to the custom-seconds fallback
-/// until a manual binding UI exists. Jikan's 3 req/s limit is not a concern:
-/// at most one search fires per unresolved series per playback.
+class AniSkipCandidate {
+  const AniSkipCandidate({
+    required this.malId,
+    required this.title,
+    this.englishTitle,
+    this.japaneseTitle,
+    this.episodes,
+    this.year,
+  });
+
+  final int malId;
+  final String title;
+  final String? englishTitle;
+  final String? japaneseTitle;
+  final int? episodes;
+  final int? year;
+}
+
+/// Resolves a playing series to a MAL anime id using saved bindings or Jikan.
 class AniSkipIdentityResolver {
   AniSkipIdentityResolver({
     http.Client? httpClient,
@@ -101,80 +114,138 @@ class AniSkipIdentityResolver {
     this.timeout = const Duration(seconds: 4),
     DateTime Function()? now,
     this.settings,
-  }) : _httpClient = httpClient,
-       _now = now ?? DateTime.now {
-    _ownedClient = httpClient == null ? http.Client() : null;
-  }
+  }) : _client = httpClient ?? http.Client(),
+       _now = now ?? DateTime.now;
 
   static const retryAfter = Duration(days: 7);
-
-  final http.Client? _httpClient;
-  http.Client? _ownedClient;
+  static final _writes = SerialFutureQueue();
+  static final _manualRevisions = <String, int>{};
+  final http.Client _client;
   final String jikanBaseUrl;
   final Duration timeout;
   final DateTime Function() _now;
-
-  /// Injected lazily from [SettingsService.getInstance] when omitted.
   final SettingsService? settings;
-
   final _sessionCache = <String, int>{};
 
-  http.Client get _client => _httpClient ?? _ownedClient!;
+  static int? readBoundMalId(SettingsService settings, {required String seriesKey, String? seasonKey}) =>
+      _bound(AniSkipBindings.decode(settings.read(SettingsService.aniskipBindings)), seriesKey, seasonKey);
 
-  /// [seriesKey] is the stable series identity ([MediaItem.seriesGlobalKey]);
-  /// [title] the series title as the server spells it.
-  Future<int?> resolveMalId({required String seriesKey, required String title}) async {
-    final sessionHit = _sessionCache[seriesKey];
-    if (sessionHit != null) return sessionHit;
+  static int? _bound(AniSkipBindings bindings, String seriesKey, String? seasonKey) =>
+      bindings.malIds[seasonKey] ?? bindings.malIds[seriesKey];
 
+  Future<int?> resolveMalId({
+    required String seriesKey,
+    String? seasonKey,
+    required String title,
+    String? alternateTitle,
+  }) async {
+    final scope = seasonKey ?? seriesKey;
     final settings = this.settings ?? await SettingsService.getInstance();
-    var bindings = AniSkipBindings.decode(settings.read(SettingsService.aniskipBindings));
-    final remembered = bindings.malIds[seriesKey];
-    if (remembered != null) return _sessionCache[seriesKey] = remembered;
-
-    final missedAt = bindings.missAtMs[seriesKey];
+    final bindings = AniSkipBindings.decode(settings.read(SettingsService.aniskipBindings));
+    final remembered = _bound(bindings, seriesKey, seasonKey);
+    if (remembered != null) return _sessionCache[scope] = remembered;
+    _sessionCache.remove(scope);
+    final missedAt = bindings.missAtMs[scope];
     if (missedAt != null && _now().millisecondsSinceEpoch - missedAt < retryAfter.inMilliseconds) return null;
-
-    final queryTitle = stripSeasonSuffix(title);
-    if (queryTitle.isEmpty) return null;
-
-    final malId = await _searchJikan(queryTitle);
-    if (malId != null) {
-      _sessionCache[seriesKey] = malId;
-      bindings = AniSkipBindings(malIds: {...bindings.malIds, seriesKey: malId}, missAtMs: bindings.missAtMs);
-      await _persist(settings, bindings);
-      return malId;
+    final revision = _manualRevisions[scope];
+    final seriesRevision = _manualRevisions[seriesKey];
+    final queries = <String, String>{};
+    for (final raw in [title, ?alternateTitle]) {
+      final query = stripSeasonSuffix(raw);
+      final normalized = normalizeTitle(query);
+      if (normalized.isNotEmpty) queries.putIfAbsent(normalized, () => query);
     }
-
-    bindings = AniSkipBindings(
-      malIds: bindings.malIds,
-      missAtMs: {...bindings.missAtMs, seriesKey: _now().millisecondsSinceEpoch},
-    );
-    await _persist(settings, bindings);
-    return null;
+    if (queries.isEmpty) return null;
+    int? match;
+    for (final query in queries.values) {
+      match = matchJikanResult(await _fetchJikan(query), query);
+      if (match != null) break;
+    }
+    return _writes.run(() async {
+      final latest = AniSkipBindings.decode(settings.read(SettingsService.aniskipBindings));
+      final bound = _bound(latest, seriesKey, seasonKey);
+      if (bound != null || revision != _manualRevisions[scope] || seriesRevision != _manualRevisions[seriesKey]) {
+        return bound;
+      }
+      final id = match;
+      try {
+        await settings.write(
+          SettingsService.aniskipBindings,
+          AniSkipBindings(
+            malIds: id == null ? latest.malIds : {...latest.malIds, scope: id},
+            missAtMs: id == null
+                ? {...latest.missAtMs, scope: _now().millisecondsSinceEpoch}
+                : ({...latest.missAtMs}..remove(scope)),
+          ).encode(),
+        );
+      } catch (error) {
+        appLogger.d('AniSkip bindings persist failed', error: error);
+      }
+      if (id != null) _sessionCache[scope] = id;
+      return id;
+    });
   }
 
-  Future<int?> _searchJikan(String queryTitle) async {
-    final uri = Uri.parse(
-      '$jikanBaseUrl/anime',
-    ).replace(queryParameters: {'q': queryTitle, 'limit': '10', 'sfw': 'true'});
+  Future<List<AniSkipCandidate>> searchCandidates(String query) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return const [];
+    final payload = await _fetchJikan(trimmed);
+    if (payload is! Map || payload['data'] is! List) return const [];
+    final results = <AniSkipCandidate>[];
+    for (final entry in payload['data'] as List) {
+      if (entry is! Map) continue;
+      final id = entry['mal_id'];
+      final title = _text(entry['title']);
+      if (id is! int || id <= 0 || title == null) continue;
+      results.add(
+        AniSkipCandidate(
+          malId: id,
+          title: title,
+          englishTitle: _text(entry['title_english']),
+          japaneseTitle: _text(entry['title_japanese']),
+          episodes: _integer(entry['episodes']),
+          year: _integer(entry['year']),
+        ),
+      );
+    }
+    return results;
+  }
+
+  Future<void> bindSeries({required String scopeKey, required int malId}) => _updateBinding(scopeKey, malId);
+
+  Future<void> clearBinding({required String scopeKey}) => _updateBinding(scopeKey, null);
+
+  Future<void> _updateBinding(String scope, int? id) => _writes.run(() async {
+    final settings = this.settings ?? await SettingsService.getInstance();
+    final current = AniSkipBindings.decode(settings.read(SettingsService.aniskipBindings));
+    final ids = {...current.malIds};
+    if (id == null) {
+      ids.remove(scope);
+      _sessionCache.remove(scope);
+    } else {
+      ids[scope] = _sessionCache[scope] = id;
+    }
+    _manualRevisions.update(scope, (revision) => revision + 1, ifAbsent: () => 1);
+    await settings.write(
+      SettingsService.aniskipBindings,
+      AniSkipBindings(malIds: ids, missAtMs: {...current.missAtMs}..remove(scope)).encode(),
+    );
+  });
+
+  static String? _text(Object? value) => value is String && value.trim().isNotEmpty ? value.trim() : null;
+  static int? _integer(Object? value) => value is int ? value : null;
+
+  Future<Object?> _fetchJikan(String query) async {
+    final uri = Uri.parse('$jikanBaseUrl/anime').replace(queryParameters: {'q': query, 'limit': '10', 'sfw': 'true'});
     try {
       final response = await _client.get(uri, headers: {'User-Agent': 'Plezy/1.0'}).timeout(timeout);
       if (response.statusCode != 200) return null;
-      return matchJikanResult(jsonDecode(utf8.decode(response.bodyBytes)), queryTitle);
+      return jsonDecode(utf8.decode(response.bodyBytes));
     } on TimeoutException {
       return null;
-    } catch (e) {
-      appLogger.d('AniSkip identity search failed for "$queryTitle"', error: e);
+    } catch (error) {
+      appLogger.d('AniSkip identity search failed', error: error);
       return null;
-    }
-  }
-
-  Future<void> _persist(SettingsService settings, AniSkipBindings bindings) async {
-    try {
-      await settings.write(SettingsService.aniskipBindings, bindings.encode());
-    } catch (e) {
-      appLogger.d('AniSkip bindings persist failed', error: e);
     }
   }
 }

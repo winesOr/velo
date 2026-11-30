@@ -77,6 +77,7 @@ extension _PlexVideoControlsMobileChipMethods on _PlexVideoControlsState {
             state: state,
             metadata: widget.metadata,
             volumeController: PlatformDetector.isTV() ? null : widget.volumeController,
+            danmakuSession: DanmakuSession.instance,
             initialTab: tab,
             coreLabel: _mobileCoreLabel,
             onSwitchCore: widget.onSwitchPlayerCore,

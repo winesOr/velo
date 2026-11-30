@@ -2414,6 +2414,7 @@ class Translations$videoControls$en {
 	final Translations _root; // ignore: unused_field
 
 	// Translations
+	late final Translations$videoControls$skipSettings$en skipSettings = Translations$videoControls$skipSettings$en.internal(_root);
 
 	/// en: 'Playback speed'
 	String get speedLabel => 'Playback speed';
@@ -7205,6 +7206,84 @@ class Translations$hotkeys$actions$en {
 	String get screenshot => 'Take Screenshot';
 }
 
+// Path: videoControls.skipSettings
+class Translations$videoControls$skipSettings$en {
+	Translations$videoControls$skipSettings$en.internal(this._root);
+
+	final Translations _root; // ignore: unused_field
+
+	// Translations
+
+	/// en: 'Skip fallback'
+	String get title => 'Skip fallback';
+
+	/// en: 'This video'
+	String get thisVideo => 'This video';
+
+	/// en: 'This series'
+	String get thisSeries => 'This series';
+
+	/// en: 'Intro fallback'
+	String get intro => 'Intro fallback';
+
+	/// en: 'Credits fallback'
+	String get credits => 'Credits fallback';
+
+	/// en: 'Inherit'
+	String get inherit => 'Inherit';
+
+	/// en: 'Off'
+	String get disabled => 'Off';
+
+	/// en: 'Turn off manual fallback'
+	String get disableFallback => 'Turn off manual fallback';
+
+	/// en: 'Set skip seconds'
+	String get setSeconds => 'Set skip seconds';
+
+	/// en: 'Mark current position as intro start'
+	String get markIntroStart => 'Mark current position as intro start';
+
+	/// en: 'Mark current position as intro end'
+	String get markIntroEnd => 'Mark current position as intro end';
+
+	/// en: 'Mark current position as credits start'
+	String get markCreditsStart => 'Mark current position as credits start';
+
+	/// en: 'Start at ${time} · mark an end to use'
+	String startPending({required Object time}) => 'Start at ${time} · mark an end to use';
+
+	/// en: '${start}–${end}'
+	String timeRange({required Object start, required Object end}) => '${start}–${end}';
+
+	/// en: 'End of video'
+	String get endOfVideo => 'End of video';
+
+	/// en: 'Bind AniSkip for this season'
+	String get bindAniSkip => 'Bind AniSkip for this season';
+
+	/// en: 'Automatic match'
+	String get automaticMatch => 'Automatic match';
+
+	/// en: 'MAL #${id}'
+	String malId({required Object id}) => 'MAL #${id}';
+
+	/// en: 'No anime found'
+	String get noMatches => 'No anime found';
+
+	/// en: 'Search again'
+	String get searchAgain => 'Search again';
+
+	/// en: 'Clear AniSkip binding'
+	String get clearBinding => 'Clear AniSkip binding';
+
+	/// en: 'Default fallback for episodes'
+	String get globalDescription => 'Default fallback for episodes';
+
+	/// en: 'Save failed'
+	String get saveFailed => 'Save failed';
+}
+
 // Path: videoControls.pipErrors
 class Translations$videoControls$pipErrors$en {
 	Translations$videoControls$pipErrors$en.internal(this._root);
@@ -9500,6 +9579,29 @@ extension on Translations {
 			'tooltips.markAsWatched' => 'Mark as watched',
 			'tooltips.markAsUnwatched' => 'Mark as unwatched',
 			'audioTracks.track' => ({required Object n}) => 'Audio Track ${n}',
+			'videoControls.skipSettings.title' => 'Skip fallback',
+			'videoControls.skipSettings.thisVideo' => 'This video',
+			'videoControls.skipSettings.thisSeries' => 'This series',
+			'videoControls.skipSettings.intro' => 'Intro fallback',
+			'videoControls.skipSettings.credits' => 'Credits fallback',
+			'videoControls.skipSettings.inherit' => 'Inherit',
+			'videoControls.skipSettings.disabled' => 'Off',
+			'videoControls.skipSettings.disableFallback' => 'Turn off manual fallback',
+			'videoControls.skipSettings.setSeconds' => 'Set skip seconds',
+			'videoControls.skipSettings.markIntroStart' => 'Mark current position as intro start',
+			'videoControls.skipSettings.markIntroEnd' => 'Mark current position as intro end',
+			'videoControls.skipSettings.markCreditsStart' => 'Mark current position as credits start',
+			'videoControls.skipSettings.startPending' => ({required Object time}) => 'Start at ${time} · mark an end to use',
+			'videoControls.skipSettings.timeRange' => ({required Object start, required Object end}) => '${start}–${end}',
+			'videoControls.skipSettings.endOfVideo' => 'End of video',
+			'videoControls.skipSettings.bindAniSkip' => 'Bind AniSkip for this season',
+			'videoControls.skipSettings.automaticMatch' => 'Automatic match',
+			'videoControls.skipSettings.malId' => ({required Object id}) => 'MAL #${id}',
+			'videoControls.skipSettings.noMatches' => 'No anime found',
+			'videoControls.skipSettings.searchAgain' => 'Search again',
+			'videoControls.skipSettings.clearBinding' => 'Clear AniSkip binding',
+			'videoControls.skipSettings.globalDescription' => 'Default fallback for episodes',
+			'videoControls.skipSettings.saveFailed' => 'Save failed',
 			'videoControls.speedLabel' => 'Playback speed',
 			'videoControls.subtitleSimplifiedShort' => 'Simplified Chinese',
 			'videoControls.subtitleTraditionalShort' => 'Traditional Chinese',
@@ -9734,6 +9836,8 @@ extension on Translations {
 			'subtitlingStyling.renderResolution' => 'Render Resolution',
 			'subtitlingStyling.renderResolutionScreen' => 'Screen resolution',
 			'subtitlingStyling.renderResolutionVideo' => 'Video resolution',
+			_ => null,
+		} ?? switch (path) {
 			'mpvConfig.title' => 'mpv.conf',
 			'mpvConfig.description' => 'Advanced video player settings',
 			'mpvConfig.presets' => 'Presets',
@@ -9757,8 +9861,6 @@ extension on Translations {
 			'profiles.switchingProfile' => 'Switching profile…',
 			'profiles.deleteThisProfileTitle' => 'Delete this profile?',
 			'profiles.deleteThisProfileMessage' => ({required Object displayName}) => 'Remove ${displayName}. Connections aren\'t affected.',
-			_ => null,
-		} ?? switch (path) {
 			'profiles.active' => 'Active',
 			'profiles.manage' => 'Manage',
 			'profiles.delete' => 'Delete',
@@ -10248,6 +10350,8 @@ extension on Translations {
 			'explore.relation.prequel' => 'Prequel',
 			'explore.relation.sequel' => 'Sequel',
 			'explore.relation.sideStory' => 'Side story',
+			_ => null,
+		} ?? switch (path) {
 			'explore.relation.spinOff' => 'Spin-off',
 			'explore.relation.alternativeVersion' => 'Alternative version',
 			'explore.relation.summary' => 'Summary',
@@ -10271,8 +10375,6 @@ extension on Translations {
 			'explore.detail.originalTitle' => 'Original title',
 			'explore.detail.alsoKnownAs' => 'Also known as',
 			'explore.detail.studios' => 'Studios',
-			_ => null,
-		} ?? switch (path) {
 			'explore.detail.country' => 'Country',
 			'explore.detail.language' => 'Language',
 			'explore.detail.released' => 'Released',
@@ -10762,6 +10864,8 @@ extension on Translations {
 			'companionRemote.pairing.authFailed' => 'Authentication failed. Both devices need the same Plex account.',
 			'companionRemote.pairing.failedToConnect' => ({required Object error}) => 'Failed to connect: ${error}',
 			'companionRemote.remote.disconnectConfirm' => 'Do you want to disconnect from the remote session?',
+			_ => null,
+		} ?? switch (path) {
 			'companionRemote.remote.reconnecting' => 'Reconnecting...',
 			'companionRemote.remote.attemptOf' => ({required Object current}) => 'Attempt ${current} of 5',
 			'companionRemote.remote.retryNow' => 'Retry Now',
@@ -10785,8 +10889,6 @@ extension on Translations {
 			'companionRemote.remote.volumeDown' => 'Down',
 			'companionRemote.remote.volumeUp' => 'Up',
 			'companionRemote.remote.fullscreen' => 'Fullscreen',
-			_ => null,
-		} ?? switch (path) {
 			'companionRemote.remote.subtitles' => 'Subtitles',
 			'companionRemote.remote.audio' => 'Audio',
 			'companionRemote.remote.searchHint' => 'Search on desktop...',
@@ -11276,6 +11378,8 @@ extension on Translations {
 			'routes.port' => 'Port',
 			'routes.nameError' => 'Enter a name of 1–40 characters',
 			'routes.addressError' => 'Use HTTP(S) without credentials, path, query, fragment or port',
+			_ => null,
+		} ?? switch (path) {
 			'routes.portError' => 'Enter an integer from 1 to 65535',
 			'routes.identityNotice' => 'Saving verifies the server identity without sending your token. No speed test is performed.',
 			'routes.saveFailed' => 'Could not save the route. Verify the server address and access, then try again.',

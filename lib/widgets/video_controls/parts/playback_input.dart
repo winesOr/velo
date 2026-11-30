@@ -231,6 +231,7 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
 
   /// Throttled seek for timeline slider - executes immediately then throttles to 200ms.
   void _throttledSeek(Duration position) {
+    _seekOriginPosition ??= widget.player.state.position;
     _seekThrottle([position]);
   }
 
@@ -238,6 +239,21 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
   void _finalizeSeek(Duration position) {
     _seekThrottle.cancel();
     final clamped = clampSeekPosition(widget.player, position);
+    final from = _seekOriginPosition ?? widget.player.state.position;
+    _seekOriginPosition = null;
+    final item = widget.metadata.globalKey;
+    final player = widget.player;
+    void recordSeek() {
+      if (!mounted || widget.metadata.globalKey != item || widget.player != player) return;
+      _recordSkipBehavior(
+        (store, season, episode) => store.recordIntroSeek(
+          seasonKey: season,
+          episodeKey: episode,
+          fromMs: from.inMilliseconds,
+          toMs: clamped.inMilliseconds,
+        ),
+      );
+    }
 
     // The dedup state is per-gesture: it exists so a drag release doesn't
     // re-issue the seek its own throttle just dispatched. Clear it before
@@ -250,26 +266,30 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
 
     if (shouldSkipDuplicateTimelineSeek(lastDispatchedSeek: lastDispatched, finalSeek: clamped)) {
       if (seekFuture == null) {
+        recordSeek();
         widget.onSeekCompleted?.call(clamped);
         return;
       }
       unawaited(
         seekFuture.then<void>((_) {
-          if (!mounted) return;
+          if (!mounted || widget.metadata.globalKey != item || widget.player != player) return;
+          recordSeek();
           widget.onSeekCompleted?.call(clamped);
         }),
       );
       return;
     }
 
-    unawaited(_seekToPosition(clamped));
+    unawaited(_seekToPosition(clamped).then((_) => recordSeek()));
   }
 
   void _holdTimelineScrub() {
+    _seekOriginPosition = widget.player.state.position;
     widget.chromeController.hold(PlayerChromeHold.scrub);
   }
 
   void _releaseTimelineScrub() {
+    _seekOriginPosition = null;
     widget.chromeController.release(PlayerChromeHold.scrub);
   }
 

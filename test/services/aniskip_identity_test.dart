@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:plezy/services/aniskip_identity.dart';
+import 'package:plezy/services/settings_service.dart';
 
 import '../test_helpers/prefs.dart';
 
@@ -104,6 +105,42 @@ void main() {
       now = now.add(AniSkipIdentityResolver.retryAfter * 2);
       expect(await resolver.resolveMalId(seriesKey: 'srv:show', title: '查无此番'), isNull);
       expect(searches, 2);
+    });
+
+    test('manual season binding overrides the series and clears its negative cache', () async {
+      resetSharedPreferencesForTest();
+      final settings = await SettingsService.getInstance();
+      await settings.write(
+        SettingsService.aniskipBindings,
+        const AniSkipBindings(malIds: {'show': 10}, missAtMs: {'season': 20}).encode(),
+      );
+      final resolver = AniSkipIdentityResolver(settings: settings);
+      await resolver.bindSeries(scopeKey: 'season', malId: 11);
+      expect(AniSkipBindings.decode(settings.read(SettingsService.aniskipBindings)).missAtMs, isEmpty);
+      expect(await resolver.resolveMalId(seriesKey: 'show', seasonKey: 'season', title: 'Show'), 11);
+      await resolver.clearBinding(scopeKey: 'season');
+      expect(await resolver.resolveMalId(seriesKey: 'show', seasonKey: 'season', title: 'Show'), 10);
+    });
+
+    test('search exposes candidates and automatic matching can try an alternate title', () async {
+      resetSharedPreferencesForTest();
+      final searched = <String>[];
+      final resolver = AniSkipIdentityResolver(
+        httpClient: MockClient((request) async {
+          final query = request.url.queryParameters['q']!;
+          searched.add(query);
+          return query == 'Alternate'
+              ? http.Response('{"data":[{"mal_id":7,"title":"Alternate","year":2020,"episodes":12}]}', 200)
+              : http.Response('{"data":[]}', 200);
+        }),
+      );
+      expect(
+        await resolver.resolveMalId(seriesKey: 'show', seasonKey: 's2', title: 'Original', alternateTitle: 'Alternate'),
+        7,
+      );
+      expect(searched, ['Original', 'Alternate']);
+      final candidate = (await resolver.searchCandidates('Alternate')).single;
+      expect((candidate.malId, candidate.episodes, candidate.year), (7, 12, 2020));
     });
 
     test('network failures do not poison the negative cache forever', () async {

@@ -21,6 +21,7 @@ import 'danmaku_settings_sheet.dart';
 import 'track_sheet.dart';
 import 'video_settings_sheet.dart';
 import 'player_settings_controls.dart';
+import 'skip_settings_section.dart';
 
 enum PlayerDrawerTab { video, audio, subtitles, danmaku }
 
@@ -223,6 +224,8 @@ class _PlayerSettingsDrawerState extends State<PlayerSettingsDrawer> {
       children: [
         _AspectRatioRow(state: widget.state),
         if (!widget.state.isLive) const _AutoSkipRow(),
+        if (!widget.state.isLive && widget.metadata != null)
+          SkipSettingsSection(player: widget.player, metadata: widget.metadata!, danmakuSession: widget.danmakuSession),
         PlayerDrawerHeading(t.videoControls.moreButton),
         FocusableListTile(
           leading: const AppIcon(Symbols.play_arrow_rounded, size: 18),

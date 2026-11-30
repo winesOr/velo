@@ -947,6 +947,7 @@ class _Translations$videoControls$zh_Hant extends Translations$videoControls$zh 
 	final TranslationsZhHant _root; // ignore: unused_field
 
 	// Translations
+	@override late final _Translations$videoControls$skipSettings$zh_Hant skipSettings = _Translations$videoControls$skipSettings$zh_Hant._(_root);
 	@override String get speedLabel => '倍速';
 	@override String get subtitleSimplifiedShort => '簡中';
 	@override String get subtitleTraditionalShort => '繁中';
@@ -2748,6 +2749,38 @@ class _Translations$hotkeys$actions$zh_Hant extends Translations$hotkeys$actions
 	@override String get screenshot => '螢幕截圖';
 }
 
+// Path: videoControls.skipSettings
+class _Translations$videoControls$skipSettings$zh_Hant extends Translations$videoControls$skipSettings$zh {
+	_Translations$videoControls$skipSettings$zh_Hant._(TranslationsZhHant root) : this._root = root, super.internal(root);
+
+	final TranslationsZhHant _root; // ignore: unused_field
+
+	// Translations
+	@override String get title => '跳過備援';
+	@override String get thisVideo => '僅此影片';
+	@override String get thisSeries => '本劇';
+	@override String get intro => '片頭備援';
+	@override String get credits => '片尾備援';
+	@override String get inherit => '繼承預設';
+	@override String get disabled => '已關閉';
+	@override String get disableFallback => '關閉手動備援';
+	@override String get setSeconds => '設定跳過秒數';
+	@override String get markIntroStart => '用目前位置標記片頭起點';
+	@override String get markIntroEnd => '用目前位置標記片頭結束';
+	@override String get markCreditsStart => '用目前位置標記片尾開始';
+	@override String startPending({required Object time}) => '起點 ${time} · 還需標記結束位置';
+	@override String timeRange({required Object start, required Object end}) => '${start}–${end}';
+	@override String get endOfVideo => '影片結束';
+	@override String get bindAniSkip => '為本季綁定 AniSkip';
+	@override String get automaticMatch => '自動配對';
+	@override String malId({required Object id}) => 'MAL #${id}';
+	@override String get noMatches => '找不到相符的動漫';
+	@override String get searchAgain => '重新搜尋';
+	@override String get clearBinding => '清除 AniSkip 綁定';
+	@override String get globalDescription => '僅作為影集的預設備援';
+	@override String get saveFailed => '儲存失敗';
+}
+
 // Path: videoControls.pipErrors
 class _Translations$videoControls$pipErrors$zh_Hant extends Translations$videoControls$pipErrors$zh {
 	_Translations$videoControls$pipErrors$zh_Hant._(TranslationsZhHant root) : this._root = root, super.internal(root);
@@ -4246,6 +4279,29 @@ extension on TranslationsZhHant {
 			'tooltips.markAsWatched' => '標記為已觀看',
 			'tooltips.markAsUnwatched' => '標記為未觀看',
 			'audioTracks.track' => ({required Object n}) => '音軌 ${n}',
+			'videoControls.skipSettings.title' => '跳過備援',
+			'videoControls.skipSettings.thisVideo' => '僅此影片',
+			'videoControls.skipSettings.thisSeries' => '本劇',
+			'videoControls.skipSettings.intro' => '片頭備援',
+			'videoControls.skipSettings.credits' => '片尾備援',
+			'videoControls.skipSettings.inherit' => '繼承預設',
+			'videoControls.skipSettings.disabled' => '已關閉',
+			'videoControls.skipSettings.disableFallback' => '關閉手動備援',
+			'videoControls.skipSettings.setSeconds' => '設定跳過秒數',
+			'videoControls.skipSettings.markIntroStart' => '用目前位置標記片頭起點',
+			'videoControls.skipSettings.markIntroEnd' => '用目前位置標記片頭結束',
+			'videoControls.skipSettings.markCreditsStart' => '用目前位置標記片尾開始',
+			'videoControls.skipSettings.startPending' => ({required Object time}) => '起點 ${time} · 還需標記結束位置',
+			'videoControls.skipSettings.timeRange' => ({required Object start, required Object end}) => '${start}–${end}',
+			'videoControls.skipSettings.endOfVideo' => '影片結束',
+			'videoControls.skipSettings.bindAniSkip' => '為本季綁定 AniSkip',
+			'videoControls.skipSettings.automaticMatch' => '自動配對',
+			'videoControls.skipSettings.malId' => ({required Object id}) => 'MAL #${id}',
+			'videoControls.skipSettings.noMatches' => '找不到相符的動漫',
+			'videoControls.skipSettings.searchAgain' => '重新搜尋',
+			'videoControls.skipSettings.clearBinding' => '清除 AniSkip 綁定',
+			'videoControls.skipSettings.globalDescription' => '僅作為影集的預設備援',
+			'videoControls.skipSettings.saveFailed' => '儲存失敗',
 			'videoControls.speedLabel' => '倍速',
 			'videoControls.subtitleSimplifiedShort' => '簡中',
 			'videoControls.subtitleTraditionalShort' => '繁中',
@@ -4501,6 +4557,8 @@ extension on TranslationsZhHant {
 			'profiles.summarySingle' => '新增使用者設定檔，以同時管理託管使用者與本地身分',
 			'profiles.summaryMultipleWithActive' => ({required Object count, required Object activeName}) => '${count} 個設定檔 · 使用中：${activeName}',
 			'profiles.summaryMultiple' => ({required Object count}) => '${count} 個設定檔',
+			_ => null,
+		} ?? switch (path) {
 			'profiles.removeConnectionTitle' => '移除連線？',
 			'profiles.removeConnectionMessage' => ({required Object displayName, required Object connectionLabel}) => '將移除 ${displayName} 對 ${connectionLabel} 的存取權限。其他使用者設定檔仍可使用此連線。',
 			'profiles.deleteProfileTitle' => '刪除使用者設定檔？',
@@ -4524,8 +4582,6 @@ extension on TranslationsZhHant {
 			'profiles.plexAccountChip' => ({required Object account}) => 'Plex 帳戶：${account}',
 			'profiles.plexAccountUserChip' => ({required Object account, required Object user}) => '${account} 帳戶下的 ${user}',
 			'profiles.connectionDefault' => '預設',
-			_ => null,
-		} ?? switch (path) {
 			'profiles.connectionAs' => ({required Object displayName}) => '以 ${displayName} 身分',
 			'profiles.makeDefault' => '設為預設值',
 			'profiles.removeConnection' => '移除',
@@ -5015,6 +5071,8 @@ extension on TranslationsZhHant {
 			'explore.detail.crew' => '幕後團隊',
 			'explore.detail.ratings' => '評分',
 			'explore.detail.schedule' => '播出時間',
+			_ => null,
+		} ?? switch (path) {
 			'explore.detail.recommendedByUsers' => ({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('zh'))(n, other: '${n} 位使用者推薦', ), 
 			'explore.detail.recommendedBy' => ({required Object who}) => '由 ${who} 推薦',
 			'explore.detail.favoritedBy' => ({required Object who}) => '由 ${who} 收藏',
@@ -5038,8 +5096,6 @@ extension on TranslationsZhHant {
 			'liveTv.unknownChannel' => '未知頻道',
 			'liveTv.live' => '直播',
 			'liveTv.reloadGuide' => '重新載入節目表指南',
-			_ => null,
-		} ?? switch (path) {
 			'liveTv.searchGuide' => '搜尋節目表',
 			'liveTv.searchHint' => '搜尋頻道和節目',
 			'liveTv.searchNoResults' => ({required Object query}) => '沒有符合「${query}」的結果',
@@ -5529,6 +5585,8 @@ extension on TranslationsZhHant {
 			'videoSettings.audioOutputSurround' => '環繞聲',
 			'videoSettings.audioOutputSpatial' => '空間音訊',
 			'videoSettings.audioOutputStereo' => '立體聲',
+			_ => null,
+		} ?? switch (path) {
 			'videoSettings.audioNormalization' => '音量標準化',
 			'videoSettings.audioNormalizationDisablesPassthrough' => '將音訊解碼為 PCM；開啟時直通關閉',
 			'videoSettings.audioNormalizationStereoMix' => '將音訊解碼為立體聲混音；開啟時直通關閉',
@@ -5552,8 +5610,6 @@ extension on TranslationsZhHant {
 			'performanceOverlay.dvRouteBaseLayerSdr' => 'SDR 基礎層',
 			'performanceOverlay.dvRouteReshaped' => 'RPU 重塑（gpu-next）',
 			'performanceOverlay.p7Conversion' => 'P7 轉換',
-			_ => null,
-		} ?? switch (path) {
 			'performanceOverlay.sampleRate' => '取樣率',
 			'performanceOverlay.pixelFormat' => '像素格式',
 			'performanceOverlay.hwFormat' => '硬體格式',

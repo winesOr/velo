@@ -252,7 +252,7 @@ extension _PlexVideoControlsMarkerMethods on _PlexVideoControlsState {
   }
 
   bool _shouldAutoSkipForMarker(MediaMarker marker) =>
-      _skipModeFor(marker) == SkipMarkerMode.auto && !_introUndo.suppresses(marker);
+      marker.autoSkipAllowed && _skipModeFor(marker) == SkipMarkerMode.auto && !_introUndo.suppresses(marker);
 
   bool _shouldShowAutoSkip() {
     if (_currentMarker == null) return false;

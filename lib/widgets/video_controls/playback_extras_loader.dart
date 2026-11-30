@@ -1,16 +1,27 @@
+import '../../danmaku/danmaku_session.dart';
 import '../../database/app_database.dart';
 import '../../media/ids.dart';
 import '../../media/media_item.dart';
 import '../../media/media_kind.dart';
 import '../../media/media_server_client.dart';
 import '../../media/media_source_info.dart';
+import '../../media/skip_behavior_learner.dart';
 import '../../media/skip_marker_resolver.dart';
+import '../../media/skip_overrides.dart';
 import '../../services/aniskip_client.dart';
 import '../../services/aniskip_identity.dart';
 import '../../services/cached_playback_metadata_service.dart';
 import '../../services/settings_service.dart';
 import '../../utils/app_logger.dart';
 import '../../utils/global_key_utils.dart';
+
+class PlaybackExtrasLoadResult {
+  const PlaybackExtrasLoadResult({required this.extras, required this.serverMarkers, required this.aniskipMarkers});
+
+  final PlaybackExtras? extras;
+  final List<MediaMarker> serverMarkers;
+  final List<MediaMarker> aniskipMarkers;
+}
 
 class VideoControlsPlaybackExtrasLoader {
   final MediaItem metadata;
@@ -22,14 +33,23 @@ class VideoControlsPlaybackExtrasLoader {
   /// Session-wide singletons: the response cache and the identity session
   /// cache only pay off when they outlive one playback.
   static final AniSkipClient _aniskipClient = AniSkipClient();
-  static final AniSkipIdentityResolver _aniskipResolver = AniSkipIdentityResolver();
+  static final AniSkipIdentityResolver aniskipResolver = AniSkipIdentityResolver();
 
-  Future<PlaybackExtras?> load({bool forceRefresh = false}) async {
+  static String? matchedAnimeTitle(MediaItem metadata, DanmakuSession? session) {
+    final context = session?.mediaContext;
+    if (context == null || context.itemId != metadata.id || context.serverId != metadata.serverId) return null;
+    return session!.presentation.memories[context.memoryKey]?.animeTitle;
+  }
+
+  Future<PlaybackExtras?> load({bool forceRefresh = false}) async =>
+      (await loadWithSources(forceRefresh: forceRefresh)).extras;
+
+  Future<PlaybackExtrasLoadResult> loadWithSources({bool forceRefresh = false, String? alternateAnimeTitle}) async {
     final settings = await SettingsService.getInstance();
     // Started before the server round trip so the two sources resolve in
     // parallel; AniSkip never throws and never blocks longer than its
     // internal timeout.
-    final aniskipFuture = _fetchAniSkipMarkers(settings);
+    final aniskipFuture = _fetchAniSkipMarkers(settings, alternateAnimeTitle);
 
     PlaybackExtras? extras;
     if (client == null) {
@@ -67,44 +87,67 @@ class VideoControlsPlaybackExtrasLoader {
       }
     }
 
-    return _mergeFallbackMarkers(extras, await aniskipFuture, settings);
+    final community = await aniskipFuture;
+    final server = extras?.markers ?? const <MediaMarker>[];
+    final merged = mergeFallbackMarkers(
+      metadata: metadata,
+      settings: settings,
+      serverMarkers: server,
+      aniskipMarkers: community,
+    );
+    return PlaybackExtrasLoadResult(
+      extras: extras == null && merged.isEmpty
+          ? null
+          : PlaybackExtras(chapters: extras?.chapters ?? const [], markers: merged),
+      serverMarkers: server,
+      aniskipMarkers: community,
+    );
   }
 
-  /// Overlays the two marker fallbacks on the server extras: per type, the
-  /// server markers win over AniSkip, which wins over the user's custom
-  /// skip-seconds (docs/skip-intro-outro-plan.md §5). Keeps `null` when the
-  /// server produced nothing and neither fallback contributed a marker.
-  PlaybackExtras? _mergeFallbackMarkers(
-    PlaybackExtras? extras,
-    List<MediaMarker> aniskipMarkers,
-    SettingsService settings,
-  ) {
-    final merged = resolveSkipMarkers(
-      serverMarkers: extras?.markers ?? const [],
+  static List<MediaMarker> mergeFallbackMarkers({
+    required MediaItem metadata,
+    required SettingsService settings,
+    required List<MediaMarker> serverMarkers,
+    required List<MediaMarker> aniskipMarkers,
+    int? durationMs,
+  }) {
+    final overrides = SkipOverridesStore.decode(settings.read(SettingsService.skipOverrides));
+    final season = seasonBehaviorScopeKey(metadata);
+    final duration = durationMs ?? metadata.durationMs;
+    return resolveSkipMarkers(
+      serverMarkers: serverMarkers,
       aniskipMarkers: aniskipMarkers,
+      behaviorMarkers: season == null
+          ? const []
+          : SkipBehaviorStore.decode(
+              settings.read(SettingsService.skipBehaviorRecords),
+            ).candidatesForEpisode(seasonKey: season, durationMs: duration),
+      itemOverride: overrides.forItem(metadata.globalKey),
+      seriesOverride: overrides.forSeries(metadata.seriesGlobalKey),
       customIntroSeconds: settings.read(SettingsService.customSkipIntroSeconds),
       customEndSeconds: settings.read(SettingsService.customSkipEndSeconds),
-      durationMs: metadata.durationMs,
+      durationMs: duration,
+      isEpisode: metadata.kind == MediaKind.episode,
     );
-    if (extras == null) {
-      return merged.isEmpty ? null : PlaybackExtras(chapters: const [], markers: merged);
-    }
-    if (identical(merged, extras.markers)) return extras;
-    return PlaybackExtras(chapters: extras.chapters, markers: merged);
   }
 
-  Future<List<MediaMarker>> _fetchAniSkipMarkers(SettingsService settings) async {
+  Future<List<MediaMarker>> _fetchAniSkipMarkers(SettingsService settings, String? alternateTitle) async {
     if (!settings.read(SettingsService.aniskipEnabled)) return const [];
     if (metadata.kind != MediaKind.episode) return const [];
     final episode = metadata.index;
     final durationMs = metadata.durationMs;
     final seriesKey = metadata.seriesGlobalKey;
-    final title = metadata.grandparentTitle;
-    if (episode == null || durationMs == null || durationMs <= 0 || seriesKey == null || title == null) {
+    final title = metadata.grandparentTitle ?? metadata.title ?? '';
+    if (episode == null || durationMs == null || durationMs <= 0 || seriesKey == null) {
       return const [];
     }
     try {
-      final malId = await _aniskipResolver.resolveMalId(seriesKey: seriesKey, title: title);
+      final malId = await aniskipResolver.resolveMalId(
+        seriesKey: seriesKey,
+        seasonKey: seasonBehaviorScopeKey(metadata),
+        title: title,
+        alternateTitle: alternateTitle,
+      );
       if (malId == null) return const [];
       return await _aniskipClient.fetchSkipTimes(
         malId: malId,
