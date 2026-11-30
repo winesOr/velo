@@ -103,10 +103,16 @@ extension _PlexVideoControlsMarkerMethods on _PlexVideoControlsState {
   }
 
   Future<void> _skipMarker({bool skipAutoPlayCountdown = false, bool automatic = false}) async {
-    if (!widget.canControl) return;
+    if (!widget.canControl || _skipInFlight) return;
     if (_currentMarker == null || !_hasRenderedFirstFrame) return;
 
     final marker = _currentMarker!;
+    if (automatic && (!_shouldAutoSkipForMarker(marker) || !marker.containsPosition(widget.player.state.position))) {
+      return;
+    }
+    if (const {'custom', 'item_override', 'series_override'}.contains(marker.source)) {
+      _skipDetectionController?.markWindowInterrupted(marker.type);
+    }
     final undoGeneration = _introUndoGeneration;
     final previousPosition = widget.player.state.position;
     final endTime = marker.endTime;
@@ -115,20 +121,26 @@ extension _PlexVideoControlsMarkerMethods on _PlexVideoControlsState {
     final isAtEnd = duration > Duration.zero && (duration - endTime).inMilliseconds <= 1000;
 
     final handsOffToCompletion = marker.isCredits && isAtEnd;
-    if (handsOffToCompletion) {
-      if (!skipAutoPlayCountdown && widget.onNext != null) {
-        _abandoningBurst(widget.onNext)!.call();
+    _skipInFlight = true;
+    try {
+      if (handsOffToCompletion) {
+        if (!skipAutoPlayCountdown && widget.onNext != null) {
+          _abandoningBurst(widget.onNext)!.call();
+        } else {
+          // Seeking to EOF is unreliable due to position stream throttling,
+          // so pause and defer to the parent's completion flow.
+          await widget.player.pause();
+          widget.onReachedEnd?.call(skipAutoPlayCountdown: skipAutoPlayCountdown);
+        }
       } else {
-        // Seeking to EOF is unreliable due to position stream throttling,
-        // so pause and defer to the parent's completion flow.
-        await widget.player.pause();
-        widget.onReachedEnd?.call(skipAutoPlayCountdown: skipAutoPlayCountdown);
+        await _seekToPosition(seekTarget, notifyCompletion: false);
       }
-    } else {
-      await _seekToPosition(seekTarget, notifyCompletion: false);
+    } finally {
+      if (undoGeneration == _introUndoGeneration) _skipInFlight = false;
     }
 
     if (!mounted || undoGeneration != _introUndoGeneration) return;
+    _completedSkipRanges.add(marker);
     if (!handsOffToCompletion) widget.onSeekCompleted?.call(seekTarget);
     if (automatic && marker.type == 'intro') {
       _introUndo.offer(marker, previousPosition);
@@ -252,7 +264,15 @@ extension _PlexVideoControlsMarkerMethods on _PlexVideoControlsState {
   }
 
   bool _shouldAutoSkipForMarker(MediaMarker marker) =>
-      marker.autoSkipAllowed && _skipModeFor(marker) == SkipMarkerMode.auto && !_introUndo.suppresses(marker);
+      marker.autoSkipAllowed &&
+      _skipModeFor(marker) == SkipMarkerMode.auto &&
+      !_introUndo.suppresses(marker) &&
+      !_completedSkipRanges.any(
+        (completed) =>
+            completed.type == marker.type &&
+            completed.startTimeOffset < marker.endTimeOffset &&
+            marker.startTimeOffset < completed.endTimeOffset,
+      );
 
   bool _shouldShowAutoSkip() {
     if (_currentMarker == null) return false;
@@ -392,6 +412,8 @@ extension _PlexVideoControlsMarkerMethods on _PlexVideoControlsState {
 
   void _resetIntroUndo() {
     _introUndoGeneration++;
+    _skipInFlight = false;
+    _completedSkipRanges.clear();
     _introUndoTimer?.cancel();
     _introUndo.reset();
   }
@@ -414,6 +436,7 @@ extension _PlexVideoControlsMarkerMethods on _PlexVideoControlsState {
     } catch (error, stackTrace) {
       if (mounted && generation == _introUndoGeneration && marker != null) {
         _introUndo.cancelSuppression(marker);
+        _completedSkipRanges.remove(marker);
         _releaseSkipMarkerFocusToSurface();
       }
       appLogger.w('Failed to undo intro skip', error: error, stackTrace: stackTrace);

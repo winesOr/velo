@@ -370,3 +370,56 @@ class MusicSessions extends Table {
   @override
   Set<Column> get primaryKey => {profileId};
 }
+
+@DataClassName('SkipAudioFingerprintRow')
+@TableIndex(name: 'idx_skip_fingerprints_season', columns: {#seasonKey, #scopeKey, #windowKind})
+class SkipAudioFingerprints extends Table {
+  TextColumn get itemKey => text()();
+  TextColumn get seasonKey => text()();
+  TextColumn get scopeKey => text()();
+  TextColumn get windowKind => text()();
+  IntColumn get algorithmVersion => integer()();
+  IntColumn get sampleRateHz => integer()();
+  IntColumn get stepMs => integer()();
+  IntColumn get durationMs => integer().nullable()();
+  TextColumn get framesBase64 => text()();
+  TextColumn get coveredSegmentsJson => text()();
+  BoolColumn get complete => boolean().withDefault(const Constant(false))();
+  IntColumn get updatedAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {itemKey, scopeKey, windowKind};
+}
+
+@DataClassName('SkipDetectedMarkerRow')
+class SkipDetectedMarkers extends Table {
+  TextColumn get itemKey => text()();
+  TextColumn get seasonKey => text()();
+  TextColumn get scopeKey => text()();
+  TextColumn get markerType => text()();
+  IntColumn get startMs => integer()();
+  IntColumn get endMs => integer()();
+  RealColumn get confidence => real()();
+  BoolColumn get highConfidence => boolean()();
+  IntColumn get algorithmVersion => integer()();
+  IntColumn get updatedAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {itemKey, scopeKey, markerType};
+}
+
+@DataClassName('SkipSeasonTemplateRow')
+class SkipSeasonTemplates extends Table {
+  TextColumn get seasonKey => text()();
+  TextColumn get scopeKey => text()();
+  TextColumn get markerType => text()();
+  TextColumn get signatureFramesBase64 => text()();
+  IntColumn get durationMs => integer()();
+  IntColumn get medianAnchorMs => integer()();
+  IntColumn get supportingEpisodes => integer()();
+  IntColumn get algorithmVersion => integer()();
+  IntColumn get updatedAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {seasonKey, scopeKey, markerType};
+}

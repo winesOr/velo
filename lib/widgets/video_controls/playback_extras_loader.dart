@@ -109,6 +109,7 @@ class VideoControlsPlaybackExtrasLoader {
     required SettingsService settings,
     required List<MediaMarker> serverMarkers,
     required List<MediaMarker> aniskipMarkers,
+    List<MediaMarker> detectedMarkers = const [],
     int? durationMs,
   }) {
     final overrides = SkipOverridesStore.decode(settings.read(SettingsService.skipOverrides));
@@ -117,6 +118,7 @@ class VideoControlsPlaybackExtrasLoader {
     return resolveSkipMarkers(
       serverMarkers: serverMarkers,
       aniskipMarkers: aniskipMarkers,
+      detectedMarkers: detectedMarkers,
       behaviorMarkers: season == null
           ? const []
           : SkipBehaviorStore.decode(

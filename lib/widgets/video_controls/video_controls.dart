@@ -4,6 +4,8 @@ import 'dart:io' show Platform;
 
 import '../../media/ids.dart';
 import '../../media/skip_behavior_learner.dart';
+import '../../media/skip_detection_controller.dart';
+import '../../profiles/active_profile_provider.dart';
 import '../../media/skip_overrides.dart';
 import '../../utils/serial_future_queue.dart';
 import '../../utils/intro_skip_undo.dart';
@@ -793,6 +795,14 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
   int _extrasLoadGeneration = 0;
   late List<MediaMarker> _rawServerMarkers = widget.initialMarkers ?? const [];
   List<MediaMarker> _rawAniskipMarkers = const [];
+  List<MediaMarker> _rawDetectedMarkers = const [];
+  SkipDetectionController? _skipDetectionController;
+  StreamSubscription<TrackSelection>? _skipTrackSubscription;
+  ActiveProfileProvider? _skipDetectionProfile;
+  int _skipDetectionGeneration = 0;
+  String? _skipDetectionAudioId;
+  final _completedSkipRanges = <MediaMarker>[];
+  bool _skipInFlight = false;
   Duration? _seekOriginPosition;
   static final _skipBehaviorWrites = SerialFutureQueue();
   late List<MediaChapter> _chapters = widget.initialChapters ?? [];
@@ -1069,6 +1079,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
       _lastReportedRate = widget.player.state.rate;
       _rateSubscription = widget.player.streams.rate.listen(_onRateChanged);
       _loadPlaybackExtras();
+      _observeSkipDetection();
       // The player surface owns the remote whenever no chrome control was
       // deliberately given focus. A route that opens with the chrome already up
       // (every desktop route — see playerChromeStartsVisible) never runs the
@@ -1144,12 +1155,25 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
       _clearCurrentMarker();
       _loadPlaybackExtras();
     }
+    if (oldWidget.player != widget.player) {
+      _observeSkipDetection();
+    } else if (oldWidget.metadata.globalKey != widget.metadata.globalKey ||
+        oldWidget.selectedMediaIndex != widget.selectedMediaIndex ||
+        oldWidget.sourcePartId != widget.sourcePartId ||
+        oldWidget.selectedAudioStreamId != widget.selectedAudioStreamId ||
+        oldWidget.isLive != widget.isLive ||
+        oldWidget.isTranscoding != widget.isTranscoding ||
+        oldWidget.selectedQualityPreset != widget.selectedQualityPreset) {
+      _startSkipDetection();
+    }
     _configureChromeController();
   }
 
   @override
   void dispose() {
-    OverlaySheetController.openSheetCount.removeListener(_onPlayerSheetCountChanged);
+    _skipDetectionProfile?.removeListener(_startSkipDetection);
+    unawaited(_skipTrackSubscription?.cancel());
+    _stopSkipDetection();
     widget.chromeController.release(PlayerChromeHold.sheet, notify: false, restartAutoHide: false);
     _introUndoTimer?.cancel();
     _introUndoGeneration++;

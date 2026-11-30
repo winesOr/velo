@@ -256,6 +256,42 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  Future<void> writeIntroOverride(_Harness harness, {required int seconds}) async {
+    final overrides = const SkipOverridesStore().withItemOverride(
+      'undo-server:${harness.itemId}',
+      ScopedSkipOverride(intro: SkipSegmentOverride.seconds(seconds)),
+    );
+    await SettingsService.instance.write(SettingsService.skipOverrides, overrides.encode());
+  }
+
+  testWidgets('a new source replaces the pending fallback countdown', (tester) async {
+    final harness = await mount(tester, markers: []);
+    await SettingsService.instance.write(SettingsService.customSkipIntroSeconds, 30);
+    await tester.pump(const Duration(milliseconds: 600));
+    await writeIntroOverride(harness, seconds: 60);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(harness.player.commandLog.where((entry) => entry.startsWith('seek:')), isEmpty);
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump();
+    expect(harness.player.commandLog.where((entry) => entry.startsWith('seek:')), ['seek:60000']);
+    harness.chrome.cancelAutoHide();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a replacement overlapping an undone fallback waits for the viewer', (tester) async {
+    final harness = await mount(tester, markers: []);
+    await SettingsService.instance.write(SettingsService.customSkipIntroSeconds, 30);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    await tester.tap(find.text(t.videoControls.undoIntroSkip));
+    await tester.pump();
+    await writeIntroOverride(harness, seconds: 60);
+    await tester.pump(const Duration(seconds: 2));
+    expect(harness.player.commandLog.where((entry) => entry.startsWith('seek:')), ['seek:30000', 'seek:13000']);
+    harness.chrome.cancelAutoHide();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('automatic skip offers undo and restores exact position without automatic re-skip', (tester) async {
     final harness = await mount(tester);
     await autoSkip(tester, harness);

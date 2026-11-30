@@ -7241,6 +7241,1977 @@ class MusicSessionsCompanion extends UpdateCompanion<MusicSessionRow> {
   }
 }
 
+class $SkipAudioFingerprintsTable extends SkipAudioFingerprints
+    with TableInfo<$SkipAudioFingerprintsTable, SkipAudioFingerprintRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SkipAudioFingerprintsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _itemKeyMeta = const VerificationMeta(
+    'itemKey',
+  );
+  @override
+  late final GeneratedColumn<String> itemKey = GeneratedColumn<String>(
+    'item_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _seasonKeyMeta = const VerificationMeta(
+    'seasonKey',
+  );
+  @override
+  late final GeneratedColumn<String> seasonKey = GeneratedColumn<String>(
+    'season_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _scopeKeyMeta = const VerificationMeta(
+    'scopeKey',
+  );
+  @override
+  late final GeneratedColumn<String> scopeKey = GeneratedColumn<String>(
+    'scope_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _windowKindMeta = const VerificationMeta(
+    'windowKind',
+  );
+  @override
+  late final GeneratedColumn<String> windowKind = GeneratedColumn<String>(
+    'window_kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _algorithmVersionMeta = const VerificationMeta(
+    'algorithmVersion',
+  );
+  @override
+  late final GeneratedColumn<int> algorithmVersion = GeneratedColumn<int>(
+    'algorithm_version',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sampleRateHzMeta = const VerificationMeta(
+    'sampleRateHz',
+  );
+  @override
+  late final GeneratedColumn<int> sampleRateHz = GeneratedColumn<int>(
+    'sample_rate_hz',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _stepMsMeta = const VerificationMeta('stepMs');
+  @override
+  late final GeneratedColumn<int> stepMs = GeneratedColumn<int>(
+    'step_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _durationMsMeta = const VerificationMeta(
+    'durationMs',
+  );
+  @override
+  late final GeneratedColumn<int> durationMs = GeneratedColumn<int>(
+    'duration_ms',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _framesBase64Meta = const VerificationMeta(
+    'framesBase64',
+  );
+  @override
+  late final GeneratedColumn<String> framesBase64 = GeneratedColumn<String>(
+    'frames_base64',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _coveredSegmentsJsonMeta =
+      const VerificationMeta('coveredSegmentsJson');
+  @override
+  late final GeneratedColumn<String> coveredSegmentsJson =
+      GeneratedColumn<String>(
+        'covered_segments_json',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      );
+  static const VerificationMeta _completeMeta = const VerificationMeta(
+    'complete',
+  );
+  @override
+  late final GeneratedColumn<bool> complete = GeneratedColumn<bool>(
+    'complete',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("complete" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    itemKey,
+    seasonKey,
+    scopeKey,
+    windowKind,
+    algorithmVersion,
+    sampleRateHz,
+    stepMs,
+    durationMs,
+    framesBase64,
+    coveredSegmentsJson,
+    complete,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'skip_audio_fingerprints';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SkipAudioFingerprintRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('item_key')) {
+      context.handle(
+        _itemKeyMeta,
+        itemKey.isAcceptableOrUnknown(data['item_key']!, _itemKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_itemKeyMeta);
+    }
+    if (data.containsKey('season_key')) {
+      context.handle(
+        _seasonKeyMeta,
+        seasonKey.isAcceptableOrUnknown(data['season_key']!, _seasonKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_seasonKeyMeta);
+    }
+    if (data.containsKey('scope_key')) {
+      context.handle(
+        _scopeKeyMeta,
+        scopeKey.isAcceptableOrUnknown(data['scope_key']!, _scopeKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_scopeKeyMeta);
+    }
+    if (data.containsKey('window_kind')) {
+      context.handle(
+        _windowKindMeta,
+        windowKind.isAcceptableOrUnknown(data['window_kind']!, _windowKindMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_windowKindMeta);
+    }
+    if (data.containsKey('algorithm_version')) {
+      context.handle(
+        _algorithmVersionMeta,
+        algorithmVersion.isAcceptableOrUnknown(
+          data['algorithm_version']!,
+          _algorithmVersionMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_algorithmVersionMeta);
+    }
+    if (data.containsKey('sample_rate_hz')) {
+      context.handle(
+        _sampleRateHzMeta,
+        sampleRateHz.isAcceptableOrUnknown(
+          data['sample_rate_hz']!,
+          _sampleRateHzMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_sampleRateHzMeta);
+    }
+    if (data.containsKey('step_ms')) {
+      context.handle(
+        _stepMsMeta,
+        stepMs.isAcceptableOrUnknown(data['step_ms']!, _stepMsMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_stepMsMeta);
+    }
+    if (data.containsKey('duration_ms')) {
+      context.handle(
+        _durationMsMeta,
+        durationMs.isAcceptableOrUnknown(data['duration_ms']!, _durationMsMeta),
+      );
+    }
+    if (data.containsKey('frames_base64')) {
+      context.handle(
+        _framesBase64Meta,
+        framesBase64.isAcceptableOrUnknown(
+          data['frames_base64']!,
+          _framesBase64Meta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_framesBase64Meta);
+    }
+    if (data.containsKey('covered_segments_json')) {
+      context.handle(
+        _coveredSegmentsJsonMeta,
+        coveredSegmentsJson.isAcceptableOrUnknown(
+          data['covered_segments_json']!,
+          _coveredSegmentsJsonMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_coveredSegmentsJsonMeta);
+    }
+    if (data.containsKey('complete')) {
+      context.handle(
+        _completeMeta,
+        complete.isAcceptableOrUnknown(data['complete']!, _completeMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {itemKey, scopeKey, windowKind};
+  @override
+  SkipAudioFingerprintRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SkipAudioFingerprintRow(
+      itemKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}item_key'],
+      )!,
+      seasonKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}season_key'],
+      )!,
+      scopeKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}scope_key'],
+      )!,
+      windowKind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}window_kind'],
+      )!,
+      algorithmVersion: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}algorithm_version'],
+      )!,
+      sampleRateHz: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sample_rate_hz'],
+      )!,
+      stepMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}step_ms'],
+      )!,
+      durationMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}duration_ms'],
+      ),
+      framesBase64: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}frames_base64'],
+      )!,
+      coveredSegmentsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}covered_segments_json'],
+      )!,
+      complete: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}complete'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $SkipAudioFingerprintsTable createAlias(String alias) {
+    return $SkipAudioFingerprintsTable(attachedDatabase, alias);
+  }
+}
+
+class SkipAudioFingerprintRow extends DataClass
+    implements Insertable<SkipAudioFingerprintRow> {
+  final String itemKey;
+  final String seasonKey;
+  final String scopeKey;
+  final String windowKind;
+  final int algorithmVersion;
+  final int sampleRateHz;
+  final int stepMs;
+  final int? durationMs;
+  final String framesBase64;
+  final String coveredSegmentsJson;
+  final bool complete;
+  final int updatedAt;
+  const SkipAudioFingerprintRow({
+    required this.itemKey,
+    required this.seasonKey,
+    required this.scopeKey,
+    required this.windowKind,
+    required this.algorithmVersion,
+    required this.sampleRateHz,
+    required this.stepMs,
+    this.durationMs,
+    required this.framesBase64,
+    required this.coveredSegmentsJson,
+    required this.complete,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['item_key'] = Variable<String>(itemKey);
+    map['season_key'] = Variable<String>(seasonKey);
+    map['scope_key'] = Variable<String>(scopeKey);
+    map['window_kind'] = Variable<String>(windowKind);
+    map['algorithm_version'] = Variable<int>(algorithmVersion);
+    map['sample_rate_hz'] = Variable<int>(sampleRateHz);
+    map['step_ms'] = Variable<int>(stepMs);
+    if (!nullToAbsent || durationMs != null) {
+      map['duration_ms'] = Variable<int>(durationMs);
+    }
+    map['frames_base64'] = Variable<String>(framesBase64);
+    map['covered_segments_json'] = Variable<String>(coveredSegmentsJson);
+    map['complete'] = Variable<bool>(complete);
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  SkipAudioFingerprintsCompanion toCompanion(bool nullToAbsent) {
+    return SkipAudioFingerprintsCompanion(
+      itemKey: Value(itemKey),
+      seasonKey: Value(seasonKey),
+      scopeKey: Value(scopeKey),
+      windowKind: Value(windowKind),
+      algorithmVersion: Value(algorithmVersion),
+      sampleRateHz: Value(sampleRateHz),
+      stepMs: Value(stepMs),
+      durationMs: durationMs == null && nullToAbsent
+          ? const Value.absent()
+          : Value(durationMs),
+      framesBase64: Value(framesBase64),
+      coveredSegmentsJson: Value(coveredSegmentsJson),
+      complete: Value(complete),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory SkipAudioFingerprintRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SkipAudioFingerprintRow(
+      itemKey: serializer.fromJson<String>(json['itemKey']),
+      seasonKey: serializer.fromJson<String>(json['seasonKey']),
+      scopeKey: serializer.fromJson<String>(json['scopeKey']),
+      windowKind: serializer.fromJson<String>(json['windowKind']),
+      algorithmVersion: serializer.fromJson<int>(json['algorithmVersion']),
+      sampleRateHz: serializer.fromJson<int>(json['sampleRateHz']),
+      stepMs: serializer.fromJson<int>(json['stepMs']),
+      durationMs: serializer.fromJson<int?>(json['durationMs']),
+      framesBase64: serializer.fromJson<String>(json['framesBase64']),
+      coveredSegmentsJson: serializer.fromJson<String>(
+        json['coveredSegmentsJson'],
+      ),
+      complete: serializer.fromJson<bool>(json['complete']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'itemKey': serializer.toJson<String>(itemKey),
+      'seasonKey': serializer.toJson<String>(seasonKey),
+      'scopeKey': serializer.toJson<String>(scopeKey),
+      'windowKind': serializer.toJson<String>(windowKind),
+      'algorithmVersion': serializer.toJson<int>(algorithmVersion),
+      'sampleRateHz': serializer.toJson<int>(sampleRateHz),
+      'stepMs': serializer.toJson<int>(stepMs),
+      'durationMs': serializer.toJson<int?>(durationMs),
+      'framesBase64': serializer.toJson<String>(framesBase64),
+      'coveredSegmentsJson': serializer.toJson<String>(coveredSegmentsJson),
+      'complete': serializer.toJson<bool>(complete),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  SkipAudioFingerprintRow copyWith({
+    String? itemKey,
+    String? seasonKey,
+    String? scopeKey,
+    String? windowKind,
+    int? algorithmVersion,
+    int? sampleRateHz,
+    int? stepMs,
+    Value<int?> durationMs = const Value.absent(),
+    String? framesBase64,
+    String? coveredSegmentsJson,
+    bool? complete,
+    int? updatedAt,
+  }) => SkipAudioFingerprintRow(
+    itemKey: itemKey ?? this.itemKey,
+    seasonKey: seasonKey ?? this.seasonKey,
+    scopeKey: scopeKey ?? this.scopeKey,
+    windowKind: windowKind ?? this.windowKind,
+    algorithmVersion: algorithmVersion ?? this.algorithmVersion,
+    sampleRateHz: sampleRateHz ?? this.sampleRateHz,
+    stepMs: stepMs ?? this.stepMs,
+    durationMs: durationMs.present ? durationMs.value : this.durationMs,
+    framesBase64: framesBase64 ?? this.framesBase64,
+    coveredSegmentsJson: coveredSegmentsJson ?? this.coveredSegmentsJson,
+    complete: complete ?? this.complete,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  SkipAudioFingerprintRow copyWithCompanion(
+    SkipAudioFingerprintsCompanion data,
+  ) {
+    return SkipAudioFingerprintRow(
+      itemKey: data.itemKey.present ? data.itemKey.value : this.itemKey,
+      seasonKey: data.seasonKey.present ? data.seasonKey.value : this.seasonKey,
+      scopeKey: data.scopeKey.present ? data.scopeKey.value : this.scopeKey,
+      windowKind: data.windowKind.present
+          ? data.windowKind.value
+          : this.windowKind,
+      algorithmVersion: data.algorithmVersion.present
+          ? data.algorithmVersion.value
+          : this.algorithmVersion,
+      sampleRateHz: data.sampleRateHz.present
+          ? data.sampleRateHz.value
+          : this.sampleRateHz,
+      stepMs: data.stepMs.present ? data.stepMs.value : this.stepMs,
+      durationMs: data.durationMs.present
+          ? data.durationMs.value
+          : this.durationMs,
+      framesBase64: data.framesBase64.present
+          ? data.framesBase64.value
+          : this.framesBase64,
+      coveredSegmentsJson: data.coveredSegmentsJson.present
+          ? data.coveredSegmentsJson.value
+          : this.coveredSegmentsJson,
+      complete: data.complete.present ? data.complete.value : this.complete,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SkipAudioFingerprintRow(')
+          ..write('itemKey: $itemKey, ')
+          ..write('seasonKey: $seasonKey, ')
+          ..write('scopeKey: $scopeKey, ')
+          ..write('windowKind: $windowKind, ')
+          ..write('algorithmVersion: $algorithmVersion, ')
+          ..write('sampleRateHz: $sampleRateHz, ')
+          ..write('stepMs: $stepMs, ')
+          ..write('durationMs: $durationMs, ')
+          ..write('framesBase64: $framesBase64, ')
+          ..write('coveredSegmentsJson: $coveredSegmentsJson, ')
+          ..write('complete: $complete, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    itemKey,
+    seasonKey,
+    scopeKey,
+    windowKind,
+    algorithmVersion,
+    sampleRateHz,
+    stepMs,
+    durationMs,
+    framesBase64,
+    coveredSegmentsJson,
+    complete,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SkipAudioFingerprintRow &&
+          other.itemKey == this.itemKey &&
+          other.seasonKey == this.seasonKey &&
+          other.scopeKey == this.scopeKey &&
+          other.windowKind == this.windowKind &&
+          other.algorithmVersion == this.algorithmVersion &&
+          other.sampleRateHz == this.sampleRateHz &&
+          other.stepMs == this.stepMs &&
+          other.durationMs == this.durationMs &&
+          other.framesBase64 == this.framesBase64 &&
+          other.coveredSegmentsJson == this.coveredSegmentsJson &&
+          other.complete == this.complete &&
+          other.updatedAt == this.updatedAt);
+}
+
+class SkipAudioFingerprintsCompanion
+    extends UpdateCompanion<SkipAudioFingerprintRow> {
+  final Value<String> itemKey;
+  final Value<String> seasonKey;
+  final Value<String> scopeKey;
+  final Value<String> windowKind;
+  final Value<int> algorithmVersion;
+  final Value<int> sampleRateHz;
+  final Value<int> stepMs;
+  final Value<int?> durationMs;
+  final Value<String> framesBase64;
+  final Value<String> coveredSegmentsJson;
+  final Value<bool> complete;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const SkipAudioFingerprintsCompanion({
+    this.itemKey = const Value.absent(),
+    this.seasonKey = const Value.absent(),
+    this.scopeKey = const Value.absent(),
+    this.windowKind = const Value.absent(),
+    this.algorithmVersion = const Value.absent(),
+    this.sampleRateHz = const Value.absent(),
+    this.stepMs = const Value.absent(),
+    this.durationMs = const Value.absent(),
+    this.framesBase64 = const Value.absent(),
+    this.coveredSegmentsJson = const Value.absent(),
+    this.complete = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SkipAudioFingerprintsCompanion.insert({
+    required String itemKey,
+    required String seasonKey,
+    required String scopeKey,
+    required String windowKind,
+    required int algorithmVersion,
+    required int sampleRateHz,
+    required int stepMs,
+    this.durationMs = const Value.absent(),
+    required String framesBase64,
+    required String coveredSegmentsJson,
+    this.complete = const Value.absent(),
+    required int updatedAt,
+    this.rowid = const Value.absent(),
+  }) : itemKey = Value(itemKey),
+       seasonKey = Value(seasonKey),
+       scopeKey = Value(scopeKey),
+       windowKind = Value(windowKind),
+       algorithmVersion = Value(algorithmVersion),
+       sampleRateHz = Value(sampleRateHz),
+       stepMs = Value(stepMs),
+       framesBase64 = Value(framesBase64),
+       coveredSegmentsJson = Value(coveredSegmentsJson),
+       updatedAt = Value(updatedAt);
+  static Insertable<SkipAudioFingerprintRow> custom({
+    Expression<String>? itemKey,
+    Expression<String>? seasonKey,
+    Expression<String>? scopeKey,
+    Expression<String>? windowKind,
+    Expression<int>? algorithmVersion,
+    Expression<int>? sampleRateHz,
+    Expression<int>? stepMs,
+    Expression<int>? durationMs,
+    Expression<String>? framesBase64,
+    Expression<String>? coveredSegmentsJson,
+    Expression<bool>? complete,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (itemKey != null) 'item_key': itemKey,
+      if (seasonKey != null) 'season_key': seasonKey,
+      if (scopeKey != null) 'scope_key': scopeKey,
+      if (windowKind != null) 'window_kind': windowKind,
+      if (algorithmVersion != null) 'algorithm_version': algorithmVersion,
+      if (sampleRateHz != null) 'sample_rate_hz': sampleRateHz,
+      if (stepMs != null) 'step_ms': stepMs,
+      if (durationMs != null) 'duration_ms': durationMs,
+      if (framesBase64 != null) 'frames_base64': framesBase64,
+      if (coveredSegmentsJson != null)
+        'covered_segments_json': coveredSegmentsJson,
+      if (complete != null) 'complete': complete,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SkipAudioFingerprintsCompanion copyWith({
+    Value<String>? itemKey,
+    Value<String>? seasonKey,
+    Value<String>? scopeKey,
+    Value<String>? windowKind,
+    Value<int>? algorithmVersion,
+    Value<int>? sampleRateHz,
+    Value<int>? stepMs,
+    Value<int?>? durationMs,
+    Value<String>? framesBase64,
+    Value<String>? coveredSegmentsJson,
+    Value<bool>? complete,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return SkipAudioFingerprintsCompanion(
+      itemKey: itemKey ?? this.itemKey,
+      seasonKey: seasonKey ?? this.seasonKey,
+      scopeKey: scopeKey ?? this.scopeKey,
+      windowKind: windowKind ?? this.windowKind,
+      algorithmVersion: algorithmVersion ?? this.algorithmVersion,
+      sampleRateHz: sampleRateHz ?? this.sampleRateHz,
+      stepMs: stepMs ?? this.stepMs,
+      durationMs: durationMs ?? this.durationMs,
+      framesBase64: framesBase64 ?? this.framesBase64,
+      coveredSegmentsJson: coveredSegmentsJson ?? this.coveredSegmentsJson,
+      complete: complete ?? this.complete,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (itemKey.present) {
+      map['item_key'] = Variable<String>(itemKey.value);
+    }
+    if (seasonKey.present) {
+      map['season_key'] = Variable<String>(seasonKey.value);
+    }
+    if (scopeKey.present) {
+      map['scope_key'] = Variable<String>(scopeKey.value);
+    }
+    if (windowKind.present) {
+      map['window_kind'] = Variable<String>(windowKind.value);
+    }
+    if (algorithmVersion.present) {
+      map['algorithm_version'] = Variable<int>(algorithmVersion.value);
+    }
+    if (sampleRateHz.present) {
+      map['sample_rate_hz'] = Variable<int>(sampleRateHz.value);
+    }
+    if (stepMs.present) {
+      map['step_ms'] = Variable<int>(stepMs.value);
+    }
+    if (durationMs.present) {
+      map['duration_ms'] = Variable<int>(durationMs.value);
+    }
+    if (framesBase64.present) {
+      map['frames_base64'] = Variable<String>(framesBase64.value);
+    }
+    if (coveredSegmentsJson.present) {
+      map['covered_segments_json'] = Variable<String>(
+        coveredSegmentsJson.value,
+      );
+    }
+    if (complete.present) {
+      map['complete'] = Variable<bool>(complete.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SkipAudioFingerprintsCompanion(')
+          ..write('itemKey: $itemKey, ')
+          ..write('seasonKey: $seasonKey, ')
+          ..write('scopeKey: $scopeKey, ')
+          ..write('windowKind: $windowKind, ')
+          ..write('algorithmVersion: $algorithmVersion, ')
+          ..write('sampleRateHz: $sampleRateHz, ')
+          ..write('stepMs: $stepMs, ')
+          ..write('durationMs: $durationMs, ')
+          ..write('framesBase64: $framesBase64, ')
+          ..write('coveredSegmentsJson: $coveredSegmentsJson, ')
+          ..write('complete: $complete, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $SkipDetectedMarkersTable extends SkipDetectedMarkers
+    with TableInfo<$SkipDetectedMarkersTable, SkipDetectedMarkerRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SkipDetectedMarkersTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _itemKeyMeta = const VerificationMeta(
+    'itemKey',
+  );
+  @override
+  late final GeneratedColumn<String> itemKey = GeneratedColumn<String>(
+    'item_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _seasonKeyMeta = const VerificationMeta(
+    'seasonKey',
+  );
+  @override
+  late final GeneratedColumn<String> seasonKey = GeneratedColumn<String>(
+    'season_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _scopeKeyMeta = const VerificationMeta(
+    'scopeKey',
+  );
+  @override
+  late final GeneratedColumn<String> scopeKey = GeneratedColumn<String>(
+    'scope_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _markerTypeMeta = const VerificationMeta(
+    'markerType',
+  );
+  @override
+  late final GeneratedColumn<String> markerType = GeneratedColumn<String>(
+    'marker_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _startMsMeta = const VerificationMeta(
+    'startMs',
+  );
+  @override
+  late final GeneratedColumn<int> startMs = GeneratedColumn<int>(
+    'start_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _endMsMeta = const VerificationMeta('endMs');
+  @override
+  late final GeneratedColumn<int> endMs = GeneratedColumn<int>(
+    'end_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _confidenceMeta = const VerificationMeta(
+    'confidence',
+  );
+  @override
+  late final GeneratedColumn<double> confidence = GeneratedColumn<double>(
+    'confidence',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _highConfidenceMeta = const VerificationMeta(
+    'highConfidence',
+  );
+  @override
+  late final GeneratedColumn<bool> highConfidence = GeneratedColumn<bool>(
+    'high_confidence',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("high_confidence" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _algorithmVersionMeta = const VerificationMeta(
+    'algorithmVersion',
+  );
+  @override
+  late final GeneratedColumn<int> algorithmVersion = GeneratedColumn<int>(
+    'algorithm_version',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    itemKey,
+    seasonKey,
+    scopeKey,
+    markerType,
+    startMs,
+    endMs,
+    confidence,
+    highConfidence,
+    algorithmVersion,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'skip_detected_markers';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SkipDetectedMarkerRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('item_key')) {
+      context.handle(
+        _itemKeyMeta,
+        itemKey.isAcceptableOrUnknown(data['item_key']!, _itemKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_itemKeyMeta);
+    }
+    if (data.containsKey('season_key')) {
+      context.handle(
+        _seasonKeyMeta,
+        seasonKey.isAcceptableOrUnknown(data['season_key']!, _seasonKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_seasonKeyMeta);
+    }
+    if (data.containsKey('scope_key')) {
+      context.handle(
+        _scopeKeyMeta,
+        scopeKey.isAcceptableOrUnknown(data['scope_key']!, _scopeKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_scopeKeyMeta);
+    }
+    if (data.containsKey('marker_type')) {
+      context.handle(
+        _markerTypeMeta,
+        markerType.isAcceptableOrUnknown(data['marker_type']!, _markerTypeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_markerTypeMeta);
+    }
+    if (data.containsKey('start_ms')) {
+      context.handle(
+        _startMsMeta,
+        startMs.isAcceptableOrUnknown(data['start_ms']!, _startMsMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_startMsMeta);
+    }
+    if (data.containsKey('end_ms')) {
+      context.handle(
+        _endMsMeta,
+        endMs.isAcceptableOrUnknown(data['end_ms']!, _endMsMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_endMsMeta);
+    }
+    if (data.containsKey('confidence')) {
+      context.handle(
+        _confidenceMeta,
+        confidence.isAcceptableOrUnknown(data['confidence']!, _confidenceMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_confidenceMeta);
+    }
+    if (data.containsKey('high_confidence')) {
+      context.handle(
+        _highConfidenceMeta,
+        highConfidence.isAcceptableOrUnknown(
+          data['high_confidence']!,
+          _highConfidenceMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_highConfidenceMeta);
+    }
+    if (data.containsKey('algorithm_version')) {
+      context.handle(
+        _algorithmVersionMeta,
+        algorithmVersion.isAcceptableOrUnknown(
+          data['algorithm_version']!,
+          _algorithmVersionMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_algorithmVersionMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {itemKey, scopeKey, markerType};
+  @override
+  SkipDetectedMarkerRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SkipDetectedMarkerRow(
+      itemKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}item_key'],
+      )!,
+      seasonKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}season_key'],
+      )!,
+      scopeKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}scope_key'],
+      )!,
+      markerType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}marker_type'],
+      )!,
+      startMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}start_ms'],
+      )!,
+      endMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}end_ms'],
+      )!,
+      confidence: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}confidence'],
+      )!,
+      highConfidence: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}high_confidence'],
+      )!,
+      algorithmVersion: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}algorithm_version'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $SkipDetectedMarkersTable createAlias(String alias) {
+    return $SkipDetectedMarkersTable(attachedDatabase, alias);
+  }
+}
+
+class SkipDetectedMarkerRow extends DataClass
+    implements Insertable<SkipDetectedMarkerRow> {
+  final String itemKey;
+  final String seasonKey;
+  final String scopeKey;
+  final String markerType;
+  final int startMs;
+  final int endMs;
+  final double confidence;
+  final bool highConfidence;
+  final int algorithmVersion;
+  final int updatedAt;
+  const SkipDetectedMarkerRow({
+    required this.itemKey,
+    required this.seasonKey,
+    required this.scopeKey,
+    required this.markerType,
+    required this.startMs,
+    required this.endMs,
+    required this.confidence,
+    required this.highConfidence,
+    required this.algorithmVersion,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['item_key'] = Variable<String>(itemKey);
+    map['season_key'] = Variable<String>(seasonKey);
+    map['scope_key'] = Variable<String>(scopeKey);
+    map['marker_type'] = Variable<String>(markerType);
+    map['start_ms'] = Variable<int>(startMs);
+    map['end_ms'] = Variable<int>(endMs);
+    map['confidence'] = Variable<double>(confidence);
+    map['high_confidence'] = Variable<bool>(highConfidence);
+    map['algorithm_version'] = Variable<int>(algorithmVersion);
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  SkipDetectedMarkersCompanion toCompanion(bool nullToAbsent) {
+    return SkipDetectedMarkersCompanion(
+      itemKey: Value(itemKey),
+      seasonKey: Value(seasonKey),
+      scopeKey: Value(scopeKey),
+      markerType: Value(markerType),
+      startMs: Value(startMs),
+      endMs: Value(endMs),
+      confidence: Value(confidence),
+      highConfidence: Value(highConfidence),
+      algorithmVersion: Value(algorithmVersion),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory SkipDetectedMarkerRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SkipDetectedMarkerRow(
+      itemKey: serializer.fromJson<String>(json['itemKey']),
+      seasonKey: serializer.fromJson<String>(json['seasonKey']),
+      scopeKey: serializer.fromJson<String>(json['scopeKey']),
+      markerType: serializer.fromJson<String>(json['markerType']),
+      startMs: serializer.fromJson<int>(json['startMs']),
+      endMs: serializer.fromJson<int>(json['endMs']),
+      confidence: serializer.fromJson<double>(json['confidence']),
+      highConfidence: serializer.fromJson<bool>(json['highConfidence']),
+      algorithmVersion: serializer.fromJson<int>(json['algorithmVersion']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'itemKey': serializer.toJson<String>(itemKey),
+      'seasonKey': serializer.toJson<String>(seasonKey),
+      'scopeKey': serializer.toJson<String>(scopeKey),
+      'markerType': serializer.toJson<String>(markerType),
+      'startMs': serializer.toJson<int>(startMs),
+      'endMs': serializer.toJson<int>(endMs),
+      'confidence': serializer.toJson<double>(confidence),
+      'highConfidence': serializer.toJson<bool>(highConfidence),
+      'algorithmVersion': serializer.toJson<int>(algorithmVersion),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  SkipDetectedMarkerRow copyWith({
+    String? itemKey,
+    String? seasonKey,
+    String? scopeKey,
+    String? markerType,
+    int? startMs,
+    int? endMs,
+    double? confidence,
+    bool? highConfidence,
+    int? algorithmVersion,
+    int? updatedAt,
+  }) => SkipDetectedMarkerRow(
+    itemKey: itemKey ?? this.itemKey,
+    seasonKey: seasonKey ?? this.seasonKey,
+    scopeKey: scopeKey ?? this.scopeKey,
+    markerType: markerType ?? this.markerType,
+    startMs: startMs ?? this.startMs,
+    endMs: endMs ?? this.endMs,
+    confidence: confidence ?? this.confidence,
+    highConfidence: highConfidence ?? this.highConfidence,
+    algorithmVersion: algorithmVersion ?? this.algorithmVersion,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  SkipDetectedMarkerRow copyWithCompanion(SkipDetectedMarkersCompanion data) {
+    return SkipDetectedMarkerRow(
+      itemKey: data.itemKey.present ? data.itemKey.value : this.itemKey,
+      seasonKey: data.seasonKey.present ? data.seasonKey.value : this.seasonKey,
+      scopeKey: data.scopeKey.present ? data.scopeKey.value : this.scopeKey,
+      markerType: data.markerType.present
+          ? data.markerType.value
+          : this.markerType,
+      startMs: data.startMs.present ? data.startMs.value : this.startMs,
+      endMs: data.endMs.present ? data.endMs.value : this.endMs,
+      confidence: data.confidence.present
+          ? data.confidence.value
+          : this.confidence,
+      highConfidence: data.highConfidence.present
+          ? data.highConfidence.value
+          : this.highConfidence,
+      algorithmVersion: data.algorithmVersion.present
+          ? data.algorithmVersion.value
+          : this.algorithmVersion,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SkipDetectedMarkerRow(')
+          ..write('itemKey: $itemKey, ')
+          ..write('seasonKey: $seasonKey, ')
+          ..write('scopeKey: $scopeKey, ')
+          ..write('markerType: $markerType, ')
+          ..write('startMs: $startMs, ')
+          ..write('endMs: $endMs, ')
+          ..write('confidence: $confidence, ')
+          ..write('highConfidence: $highConfidence, ')
+          ..write('algorithmVersion: $algorithmVersion, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    itemKey,
+    seasonKey,
+    scopeKey,
+    markerType,
+    startMs,
+    endMs,
+    confidence,
+    highConfidence,
+    algorithmVersion,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SkipDetectedMarkerRow &&
+          other.itemKey == this.itemKey &&
+          other.seasonKey == this.seasonKey &&
+          other.scopeKey == this.scopeKey &&
+          other.markerType == this.markerType &&
+          other.startMs == this.startMs &&
+          other.endMs == this.endMs &&
+          other.confidence == this.confidence &&
+          other.highConfidence == this.highConfidence &&
+          other.algorithmVersion == this.algorithmVersion &&
+          other.updatedAt == this.updatedAt);
+}
+
+class SkipDetectedMarkersCompanion
+    extends UpdateCompanion<SkipDetectedMarkerRow> {
+  final Value<String> itemKey;
+  final Value<String> seasonKey;
+  final Value<String> scopeKey;
+  final Value<String> markerType;
+  final Value<int> startMs;
+  final Value<int> endMs;
+  final Value<double> confidence;
+  final Value<bool> highConfidence;
+  final Value<int> algorithmVersion;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const SkipDetectedMarkersCompanion({
+    this.itemKey = const Value.absent(),
+    this.seasonKey = const Value.absent(),
+    this.scopeKey = const Value.absent(),
+    this.markerType = const Value.absent(),
+    this.startMs = const Value.absent(),
+    this.endMs = const Value.absent(),
+    this.confidence = const Value.absent(),
+    this.highConfidence = const Value.absent(),
+    this.algorithmVersion = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SkipDetectedMarkersCompanion.insert({
+    required String itemKey,
+    required String seasonKey,
+    required String scopeKey,
+    required String markerType,
+    required int startMs,
+    required int endMs,
+    required double confidence,
+    required bool highConfidence,
+    required int algorithmVersion,
+    required int updatedAt,
+    this.rowid = const Value.absent(),
+  }) : itemKey = Value(itemKey),
+       seasonKey = Value(seasonKey),
+       scopeKey = Value(scopeKey),
+       markerType = Value(markerType),
+       startMs = Value(startMs),
+       endMs = Value(endMs),
+       confidence = Value(confidence),
+       highConfidence = Value(highConfidence),
+       algorithmVersion = Value(algorithmVersion),
+       updatedAt = Value(updatedAt);
+  static Insertable<SkipDetectedMarkerRow> custom({
+    Expression<String>? itemKey,
+    Expression<String>? seasonKey,
+    Expression<String>? scopeKey,
+    Expression<String>? markerType,
+    Expression<int>? startMs,
+    Expression<int>? endMs,
+    Expression<double>? confidence,
+    Expression<bool>? highConfidence,
+    Expression<int>? algorithmVersion,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (itemKey != null) 'item_key': itemKey,
+      if (seasonKey != null) 'season_key': seasonKey,
+      if (scopeKey != null) 'scope_key': scopeKey,
+      if (markerType != null) 'marker_type': markerType,
+      if (startMs != null) 'start_ms': startMs,
+      if (endMs != null) 'end_ms': endMs,
+      if (confidence != null) 'confidence': confidence,
+      if (highConfidence != null) 'high_confidence': highConfidence,
+      if (algorithmVersion != null) 'algorithm_version': algorithmVersion,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SkipDetectedMarkersCompanion copyWith({
+    Value<String>? itemKey,
+    Value<String>? seasonKey,
+    Value<String>? scopeKey,
+    Value<String>? markerType,
+    Value<int>? startMs,
+    Value<int>? endMs,
+    Value<double>? confidence,
+    Value<bool>? highConfidence,
+    Value<int>? algorithmVersion,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return SkipDetectedMarkersCompanion(
+      itemKey: itemKey ?? this.itemKey,
+      seasonKey: seasonKey ?? this.seasonKey,
+      scopeKey: scopeKey ?? this.scopeKey,
+      markerType: markerType ?? this.markerType,
+      startMs: startMs ?? this.startMs,
+      endMs: endMs ?? this.endMs,
+      confidence: confidence ?? this.confidence,
+      highConfidence: highConfidence ?? this.highConfidence,
+      algorithmVersion: algorithmVersion ?? this.algorithmVersion,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (itemKey.present) {
+      map['item_key'] = Variable<String>(itemKey.value);
+    }
+    if (seasonKey.present) {
+      map['season_key'] = Variable<String>(seasonKey.value);
+    }
+    if (scopeKey.present) {
+      map['scope_key'] = Variable<String>(scopeKey.value);
+    }
+    if (markerType.present) {
+      map['marker_type'] = Variable<String>(markerType.value);
+    }
+    if (startMs.present) {
+      map['start_ms'] = Variable<int>(startMs.value);
+    }
+    if (endMs.present) {
+      map['end_ms'] = Variable<int>(endMs.value);
+    }
+    if (confidence.present) {
+      map['confidence'] = Variable<double>(confidence.value);
+    }
+    if (highConfidence.present) {
+      map['high_confidence'] = Variable<bool>(highConfidence.value);
+    }
+    if (algorithmVersion.present) {
+      map['algorithm_version'] = Variable<int>(algorithmVersion.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SkipDetectedMarkersCompanion(')
+          ..write('itemKey: $itemKey, ')
+          ..write('seasonKey: $seasonKey, ')
+          ..write('scopeKey: $scopeKey, ')
+          ..write('markerType: $markerType, ')
+          ..write('startMs: $startMs, ')
+          ..write('endMs: $endMs, ')
+          ..write('confidence: $confidence, ')
+          ..write('highConfidence: $highConfidence, ')
+          ..write('algorithmVersion: $algorithmVersion, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $SkipSeasonTemplatesTable extends SkipSeasonTemplates
+    with TableInfo<$SkipSeasonTemplatesTable, SkipSeasonTemplateRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SkipSeasonTemplatesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _seasonKeyMeta = const VerificationMeta(
+    'seasonKey',
+  );
+  @override
+  late final GeneratedColumn<String> seasonKey = GeneratedColumn<String>(
+    'season_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _scopeKeyMeta = const VerificationMeta(
+    'scopeKey',
+  );
+  @override
+  late final GeneratedColumn<String> scopeKey = GeneratedColumn<String>(
+    'scope_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _markerTypeMeta = const VerificationMeta(
+    'markerType',
+  );
+  @override
+  late final GeneratedColumn<String> markerType = GeneratedColumn<String>(
+    'marker_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _signatureFramesBase64Meta =
+      const VerificationMeta('signatureFramesBase64');
+  @override
+  late final GeneratedColumn<String> signatureFramesBase64 =
+      GeneratedColumn<String>(
+        'signature_frames_base64',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      );
+  static const VerificationMeta _durationMsMeta = const VerificationMeta(
+    'durationMs',
+  );
+  @override
+  late final GeneratedColumn<int> durationMs = GeneratedColumn<int>(
+    'duration_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _medianAnchorMsMeta = const VerificationMeta(
+    'medianAnchorMs',
+  );
+  @override
+  late final GeneratedColumn<int> medianAnchorMs = GeneratedColumn<int>(
+    'median_anchor_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _supportingEpisodesMeta =
+      const VerificationMeta('supportingEpisodes');
+  @override
+  late final GeneratedColumn<int> supportingEpisodes = GeneratedColumn<int>(
+    'supporting_episodes',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _algorithmVersionMeta = const VerificationMeta(
+    'algorithmVersion',
+  );
+  @override
+  late final GeneratedColumn<int> algorithmVersion = GeneratedColumn<int>(
+    'algorithm_version',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    seasonKey,
+    scopeKey,
+    markerType,
+    signatureFramesBase64,
+    durationMs,
+    medianAnchorMs,
+    supportingEpisodes,
+    algorithmVersion,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'skip_season_templates';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SkipSeasonTemplateRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('season_key')) {
+      context.handle(
+        _seasonKeyMeta,
+        seasonKey.isAcceptableOrUnknown(data['season_key']!, _seasonKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_seasonKeyMeta);
+    }
+    if (data.containsKey('scope_key')) {
+      context.handle(
+        _scopeKeyMeta,
+        scopeKey.isAcceptableOrUnknown(data['scope_key']!, _scopeKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_scopeKeyMeta);
+    }
+    if (data.containsKey('marker_type')) {
+      context.handle(
+        _markerTypeMeta,
+        markerType.isAcceptableOrUnknown(data['marker_type']!, _markerTypeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_markerTypeMeta);
+    }
+    if (data.containsKey('signature_frames_base64')) {
+      context.handle(
+        _signatureFramesBase64Meta,
+        signatureFramesBase64.isAcceptableOrUnknown(
+          data['signature_frames_base64']!,
+          _signatureFramesBase64Meta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_signatureFramesBase64Meta);
+    }
+    if (data.containsKey('duration_ms')) {
+      context.handle(
+        _durationMsMeta,
+        durationMs.isAcceptableOrUnknown(data['duration_ms']!, _durationMsMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_durationMsMeta);
+    }
+    if (data.containsKey('median_anchor_ms')) {
+      context.handle(
+        _medianAnchorMsMeta,
+        medianAnchorMs.isAcceptableOrUnknown(
+          data['median_anchor_ms']!,
+          _medianAnchorMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_medianAnchorMsMeta);
+    }
+    if (data.containsKey('supporting_episodes')) {
+      context.handle(
+        _supportingEpisodesMeta,
+        supportingEpisodes.isAcceptableOrUnknown(
+          data['supporting_episodes']!,
+          _supportingEpisodesMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_supportingEpisodesMeta);
+    }
+    if (data.containsKey('algorithm_version')) {
+      context.handle(
+        _algorithmVersionMeta,
+        algorithmVersion.isAcceptableOrUnknown(
+          data['algorithm_version']!,
+          _algorithmVersionMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_algorithmVersionMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {seasonKey, scopeKey, markerType};
+  @override
+  SkipSeasonTemplateRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SkipSeasonTemplateRow(
+      seasonKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}season_key'],
+      )!,
+      scopeKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}scope_key'],
+      )!,
+      markerType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}marker_type'],
+      )!,
+      signatureFramesBase64: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}signature_frames_base64'],
+      )!,
+      durationMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}duration_ms'],
+      )!,
+      medianAnchorMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}median_anchor_ms'],
+      )!,
+      supportingEpisodes: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}supporting_episodes'],
+      )!,
+      algorithmVersion: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}algorithm_version'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $SkipSeasonTemplatesTable createAlias(String alias) {
+    return $SkipSeasonTemplatesTable(attachedDatabase, alias);
+  }
+}
+
+class SkipSeasonTemplateRow extends DataClass
+    implements Insertable<SkipSeasonTemplateRow> {
+  final String seasonKey;
+  final String scopeKey;
+  final String markerType;
+  final String signatureFramesBase64;
+  final int durationMs;
+  final int medianAnchorMs;
+  final int supportingEpisodes;
+  final int algorithmVersion;
+  final int updatedAt;
+  const SkipSeasonTemplateRow({
+    required this.seasonKey,
+    required this.scopeKey,
+    required this.markerType,
+    required this.signatureFramesBase64,
+    required this.durationMs,
+    required this.medianAnchorMs,
+    required this.supportingEpisodes,
+    required this.algorithmVersion,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['season_key'] = Variable<String>(seasonKey);
+    map['scope_key'] = Variable<String>(scopeKey);
+    map['marker_type'] = Variable<String>(markerType);
+    map['signature_frames_base64'] = Variable<String>(signatureFramesBase64);
+    map['duration_ms'] = Variable<int>(durationMs);
+    map['median_anchor_ms'] = Variable<int>(medianAnchorMs);
+    map['supporting_episodes'] = Variable<int>(supportingEpisodes);
+    map['algorithm_version'] = Variable<int>(algorithmVersion);
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  SkipSeasonTemplatesCompanion toCompanion(bool nullToAbsent) {
+    return SkipSeasonTemplatesCompanion(
+      seasonKey: Value(seasonKey),
+      scopeKey: Value(scopeKey),
+      markerType: Value(markerType),
+      signatureFramesBase64: Value(signatureFramesBase64),
+      durationMs: Value(durationMs),
+      medianAnchorMs: Value(medianAnchorMs),
+      supportingEpisodes: Value(supportingEpisodes),
+      algorithmVersion: Value(algorithmVersion),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory SkipSeasonTemplateRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SkipSeasonTemplateRow(
+      seasonKey: serializer.fromJson<String>(json['seasonKey']),
+      scopeKey: serializer.fromJson<String>(json['scopeKey']),
+      markerType: serializer.fromJson<String>(json['markerType']),
+      signatureFramesBase64: serializer.fromJson<String>(
+        json['signatureFramesBase64'],
+      ),
+      durationMs: serializer.fromJson<int>(json['durationMs']),
+      medianAnchorMs: serializer.fromJson<int>(json['medianAnchorMs']),
+      supportingEpisodes: serializer.fromJson<int>(json['supportingEpisodes']),
+      algorithmVersion: serializer.fromJson<int>(json['algorithmVersion']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'seasonKey': serializer.toJson<String>(seasonKey),
+      'scopeKey': serializer.toJson<String>(scopeKey),
+      'markerType': serializer.toJson<String>(markerType),
+      'signatureFramesBase64': serializer.toJson<String>(signatureFramesBase64),
+      'durationMs': serializer.toJson<int>(durationMs),
+      'medianAnchorMs': serializer.toJson<int>(medianAnchorMs),
+      'supportingEpisodes': serializer.toJson<int>(supportingEpisodes),
+      'algorithmVersion': serializer.toJson<int>(algorithmVersion),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  SkipSeasonTemplateRow copyWith({
+    String? seasonKey,
+    String? scopeKey,
+    String? markerType,
+    String? signatureFramesBase64,
+    int? durationMs,
+    int? medianAnchorMs,
+    int? supportingEpisodes,
+    int? algorithmVersion,
+    int? updatedAt,
+  }) => SkipSeasonTemplateRow(
+    seasonKey: seasonKey ?? this.seasonKey,
+    scopeKey: scopeKey ?? this.scopeKey,
+    markerType: markerType ?? this.markerType,
+    signatureFramesBase64: signatureFramesBase64 ?? this.signatureFramesBase64,
+    durationMs: durationMs ?? this.durationMs,
+    medianAnchorMs: medianAnchorMs ?? this.medianAnchorMs,
+    supportingEpisodes: supportingEpisodes ?? this.supportingEpisodes,
+    algorithmVersion: algorithmVersion ?? this.algorithmVersion,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  SkipSeasonTemplateRow copyWithCompanion(SkipSeasonTemplatesCompanion data) {
+    return SkipSeasonTemplateRow(
+      seasonKey: data.seasonKey.present ? data.seasonKey.value : this.seasonKey,
+      scopeKey: data.scopeKey.present ? data.scopeKey.value : this.scopeKey,
+      markerType: data.markerType.present
+          ? data.markerType.value
+          : this.markerType,
+      signatureFramesBase64: data.signatureFramesBase64.present
+          ? data.signatureFramesBase64.value
+          : this.signatureFramesBase64,
+      durationMs: data.durationMs.present
+          ? data.durationMs.value
+          : this.durationMs,
+      medianAnchorMs: data.medianAnchorMs.present
+          ? data.medianAnchorMs.value
+          : this.medianAnchorMs,
+      supportingEpisodes: data.supportingEpisodes.present
+          ? data.supportingEpisodes.value
+          : this.supportingEpisodes,
+      algorithmVersion: data.algorithmVersion.present
+          ? data.algorithmVersion.value
+          : this.algorithmVersion,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SkipSeasonTemplateRow(')
+          ..write('seasonKey: $seasonKey, ')
+          ..write('scopeKey: $scopeKey, ')
+          ..write('markerType: $markerType, ')
+          ..write('signatureFramesBase64: $signatureFramesBase64, ')
+          ..write('durationMs: $durationMs, ')
+          ..write('medianAnchorMs: $medianAnchorMs, ')
+          ..write('supportingEpisodes: $supportingEpisodes, ')
+          ..write('algorithmVersion: $algorithmVersion, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    seasonKey,
+    scopeKey,
+    markerType,
+    signatureFramesBase64,
+    durationMs,
+    medianAnchorMs,
+    supportingEpisodes,
+    algorithmVersion,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SkipSeasonTemplateRow &&
+          other.seasonKey == this.seasonKey &&
+          other.scopeKey == this.scopeKey &&
+          other.markerType == this.markerType &&
+          other.signatureFramesBase64 == this.signatureFramesBase64 &&
+          other.durationMs == this.durationMs &&
+          other.medianAnchorMs == this.medianAnchorMs &&
+          other.supportingEpisodes == this.supportingEpisodes &&
+          other.algorithmVersion == this.algorithmVersion &&
+          other.updatedAt == this.updatedAt);
+}
+
+class SkipSeasonTemplatesCompanion
+    extends UpdateCompanion<SkipSeasonTemplateRow> {
+  final Value<String> seasonKey;
+  final Value<String> scopeKey;
+  final Value<String> markerType;
+  final Value<String> signatureFramesBase64;
+  final Value<int> durationMs;
+  final Value<int> medianAnchorMs;
+  final Value<int> supportingEpisodes;
+  final Value<int> algorithmVersion;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const SkipSeasonTemplatesCompanion({
+    this.seasonKey = const Value.absent(),
+    this.scopeKey = const Value.absent(),
+    this.markerType = const Value.absent(),
+    this.signatureFramesBase64 = const Value.absent(),
+    this.durationMs = const Value.absent(),
+    this.medianAnchorMs = const Value.absent(),
+    this.supportingEpisodes = const Value.absent(),
+    this.algorithmVersion = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SkipSeasonTemplatesCompanion.insert({
+    required String seasonKey,
+    required String scopeKey,
+    required String markerType,
+    required String signatureFramesBase64,
+    required int durationMs,
+    required int medianAnchorMs,
+    required int supportingEpisodes,
+    required int algorithmVersion,
+    required int updatedAt,
+    this.rowid = const Value.absent(),
+  }) : seasonKey = Value(seasonKey),
+       scopeKey = Value(scopeKey),
+       markerType = Value(markerType),
+       signatureFramesBase64 = Value(signatureFramesBase64),
+       durationMs = Value(durationMs),
+       medianAnchorMs = Value(medianAnchorMs),
+       supportingEpisodes = Value(supportingEpisodes),
+       algorithmVersion = Value(algorithmVersion),
+       updatedAt = Value(updatedAt);
+  static Insertable<SkipSeasonTemplateRow> custom({
+    Expression<String>? seasonKey,
+    Expression<String>? scopeKey,
+    Expression<String>? markerType,
+    Expression<String>? signatureFramesBase64,
+    Expression<int>? durationMs,
+    Expression<int>? medianAnchorMs,
+    Expression<int>? supportingEpisodes,
+    Expression<int>? algorithmVersion,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (seasonKey != null) 'season_key': seasonKey,
+      if (scopeKey != null) 'scope_key': scopeKey,
+      if (markerType != null) 'marker_type': markerType,
+      if (signatureFramesBase64 != null)
+        'signature_frames_base64': signatureFramesBase64,
+      if (durationMs != null) 'duration_ms': durationMs,
+      if (medianAnchorMs != null) 'median_anchor_ms': medianAnchorMs,
+      if (supportingEpisodes != null) 'supporting_episodes': supportingEpisodes,
+      if (algorithmVersion != null) 'algorithm_version': algorithmVersion,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SkipSeasonTemplatesCompanion copyWith({
+    Value<String>? seasonKey,
+    Value<String>? scopeKey,
+    Value<String>? markerType,
+    Value<String>? signatureFramesBase64,
+    Value<int>? durationMs,
+    Value<int>? medianAnchorMs,
+    Value<int>? supportingEpisodes,
+    Value<int>? algorithmVersion,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return SkipSeasonTemplatesCompanion(
+      seasonKey: seasonKey ?? this.seasonKey,
+      scopeKey: scopeKey ?? this.scopeKey,
+      markerType: markerType ?? this.markerType,
+      signatureFramesBase64:
+          signatureFramesBase64 ?? this.signatureFramesBase64,
+      durationMs: durationMs ?? this.durationMs,
+      medianAnchorMs: medianAnchorMs ?? this.medianAnchorMs,
+      supportingEpisodes: supportingEpisodes ?? this.supportingEpisodes,
+      algorithmVersion: algorithmVersion ?? this.algorithmVersion,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (seasonKey.present) {
+      map['season_key'] = Variable<String>(seasonKey.value);
+    }
+    if (scopeKey.present) {
+      map['scope_key'] = Variable<String>(scopeKey.value);
+    }
+    if (markerType.present) {
+      map['marker_type'] = Variable<String>(markerType.value);
+    }
+    if (signatureFramesBase64.present) {
+      map['signature_frames_base64'] = Variable<String>(
+        signatureFramesBase64.value,
+      );
+    }
+    if (durationMs.present) {
+      map['duration_ms'] = Variable<int>(durationMs.value);
+    }
+    if (medianAnchorMs.present) {
+      map['median_anchor_ms'] = Variable<int>(medianAnchorMs.value);
+    }
+    if (supportingEpisodes.present) {
+      map['supporting_episodes'] = Variable<int>(supportingEpisodes.value);
+    }
+    if (algorithmVersion.present) {
+      map['algorithm_version'] = Variable<int>(algorithmVersion.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SkipSeasonTemplatesCompanion(')
+          ..write('seasonKey: $seasonKey, ')
+          ..write('scopeKey: $scopeKey, ')
+          ..write('markerType: $markerType, ')
+          ..write('signatureFramesBase64: $signatureFramesBase64, ')
+          ..write('durationMs: $durationMs, ')
+          ..write('medianAnchorMs: $medianAnchorMs, ')
+          ..write('supportingEpisodes: $supportingEpisodes, ')
+          ..write('algorithmVersion: $algorithmVersion, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -7264,6 +9235,12 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $ProfileConnectionsTable profileConnections =
       $ProfileConnectionsTable(this);
   late final $MusicSessionsTable musicSessions = $MusicSessionsTable(this);
+  late final $SkipAudioFingerprintsTable skipAudioFingerprints =
+      $SkipAudioFingerprintsTable(this);
+  late final $SkipDetectedMarkersTable skipDetectedMarkers =
+      $SkipDetectedMarkersTable(this);
+  late final $SkipSeasonTemplatesTable skipSeasonTemplates =
+      $SkipSeasonTemplatesTable(this);
   late final Index idxDownloadedMediaStatus = Index(
     'idx_downloaded_media_status',
     'CREATE INDEX idx_downloaded_media_status ON downloaded_media (status)',
@@ -7320,6 +9297,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     'idx_profile_connections_profile_id',
     'CREATE INDEX idx_profile_connections_profile_id ON profile_connections (profile_id)',
   );
+  late final Index idxSkipFingerprintsSeason = Index(
+    'idx_skip_fingerprints_season',
+    'CREATE INDEX idx_skip_fingerprints_season ON skip_audio_fingerprints (season_key, scope_key, window_kind)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -7338,6 +9319,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     profiles,
     profileConnections,
     musicSessions,
+    skipAudioFingerprints,
+    skipDetectedMarkers,
+    skipSeasonTemplates,
     idxDownloadedMediaStatus,
     idxDownloadedMediaServer,
     idxDownloadedMediaParent,
@@ -7352,6 +9336,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     idxProfilesKind,
     idxProfileConnectionsConnectionId,
     idxProfileConnectionsProfileId,
+    idxSkipFingerprintsSeason,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -11435,6 +13420,993 @@ typedef $$MusicSessionsTableProcessedTableManager =
       MusicSessionRow,
       PrefetchHooks Function()
     >;
+typedef $$SkipAudioFingerprintsTableCreateCompanionBuilder =
+    SkipAudioFingerprintsCompanion Function({
+      required String itemKey,
+      required String seasonKey,
+      required String scopeKey,
+      required String windowKind,
+      required int algorithmVersion,
+      required int sampleRateHz,
+      required int stepMs,
+      Value<int?> durationMs,
+      required String framesBase64,
+      required String coveredSegmentsJson,
+      Value<bool> complete,
+      required int updatedAt,
+      Value<int> rowid,
+    });
+typedef $$SkipAudioFingerprintsTableUpdateCompanionBuilder =
+    SkipAudioFingerprintsCompanion Function({
+      Value<String> itemKey,
+      Value<String> seasonKey,
+      Value<String> scopeKey,
+      Value<String> windowKind,
+      Value<int> algorithmVersion,
+      Value<int> sampleRateHz,
+      Value<int> stepMs,
+      Value<int?> durationMs,
+      Value<String> framesBase64,
+      Value<String> coveredSegmentsJson,
+      Value<bool> complete,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$SkipAudioFingerprintsTableFilterComposer
+    extends Composer<_$AppDatabase, $SkipAudioFingerprintsTable> {
+  $$SkipAudioFingerprintsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get itemKey => $composableBuilder(
+    column: $table.itemKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get seasonKey => $composableBuilder(
+    column: $table.seasonKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get scopeKey => $composableBuilder(
+    column: $table.scopeKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get windowKind => $composableBuilder(
+    column: $table.windowKind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get algorithmVersion => $composableBuilder(
+    column: $table.algorithmVersion,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sampleRateHz => $composableBuilder(
+    column: $table.sampleRateHz,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get stepMs => $composableBuilder(
+    column: $table.stepMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get durationMs => $composableBuilder(
+    column: $table.durationMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get framesBase64 => $composableBuilder(
+    column: $table.framesBase64,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get coveredSegmentsJson => $composableBuilder(
+    column: $table.coveredSegmentsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get complete => $composableBuilder(
+    column: $table.complete,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SkipAudioFingerprintsTableOrderingComposer
+    extends Composer<_$AppDatabase, $SkipAudioFingerprintsTable> {
+  $$SkipAudioFingerprintsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get itemKey => $composableBuilder(
+    column: $table.itemKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get seasonKey => $composableBuilder(
+    column: $table.seasonKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get scopeKey => $composableBuilder(
+    column: $table.scopeKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get windowKind => $composableBuilder(
+    column: $table.windowKind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get algorithmVersion => $composableBuilder(
+    column: $table.algorithmVersion,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sampleRateHz => $composableBuilder(
+    column: $table.sampleRateHz,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get stepMs => $composableBuilder(
+    column: $table.stepMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get durationMs => $composableBuilder(
+    column: $table.durationMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get framesBase64 => $composableBuilder(
+    column: $table.framesBase64,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get coveredSegmentsJson => $composableBuilder(
+    column: $table.coveredSegmentsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get complete => $composableBuilder(
+    column: $table.complete,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SkipAudioFingerprintsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $SkipAudioFingerprintsTable> {
+  $$SkipAudioFingerprintsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get itemKey =>
+      $composableBuilder(column: $table.itemKey, builder: (column) => column);
+
+  GeneratedColumn<String> get seasonKey =>
+      $composableBuilder(column: $table.seasonKey, builder: (column) => column);
+
+  GeneratedColumn<String> get scopeKey =>
+      $composableBuilder(column: $table.scopeKey, builder: (column) => column);
+
+  GeneratedColumn<String> get windowKind => $composableBuilder(
+    column: $table.windowKind,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get algorithmVersion => $composableBuilder(
+    column: $table.algorithmVersion,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get sampleRateHz => $composableBuilder(
+    column: $table.sampleRateHz,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get stepMs =>
+      $composableBuilder(column: $table.stepMs, builder: (column) => column);
+
+  GeneratedColumn<int> get durationMs => $composableBuilder(
+    column: $table.durationMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get framesBase64 => $composableBuilder(
+    column: $table.framesBase64,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get coveredSegmentsJson => $composableBuilder(
+    column: $table.coveredSegmentsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get complete =>
+      $composableBuilder(column: $table.complete, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$SkipAudioFingerprintsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $SkipAudioFingerprintsTable,
+          SkipAudioFingerprintRow,
+          $$SkipAudioFingerprintsTableFilterComposer,
+          $$SkipAudioFingerprintsTableOrderingComposer,
+          $$SkipAudioFingerprintsTableAnnotationComposer,
+          $$SkipAudioFingerprintsTableCreateCompanionBuilder,
+          $$SkipAudioFingerprintsTableUpdateCompanionBuilder,
+          (
+            SkipAudioFingerprintRow,
+            BaseReferences<
+              _$AppDatabase,
+              $SkipAudioFingerprintsTable,
+              SkipAudioFingerprintRow
+            >,
+          ),
+          SkipAudioFingerprintRow,
+          PrefetchHooks Function()
+        > {
+  $$SkipAudioFingerprintsTableTableManager(
+    _$AppDatabase db,
+    $SkipAudioFingerprintsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SkipAudioFingerprintsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$SkipAudioFingerprintsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$SkipAudioFingerprintsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> itemKey = const Value.absent(),
+                Value<String> seasonKey = const Value.absent(),
+                Value<String> scopeKey = const Value.absent(),
+                Value<String> windowKind = const Value.absent(),
+                Value<int> algorithmVersion = const Value.absent(),
+                Value<int> sampleRateHz = const Value.absent(),
+                Value<int> stepMs = const Value.absent(),
+                Value<int?> durationMs = const Value.absent(),
+                Value<String> framesBase64 = const Value.absent(),
+                Value<String> coveredSegmentsJson = const Value.absent(),
+                Value<bool> complete = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SkipAudioFingerprintsCompanion(
+                itemKey: itemKey,
+                seasonKey: seasonKey,
+                scopeKey: scopeKey,
+                windowKind: windowKind,
+                algorithmVersion: algorithmVersion,
+                sampleRateHz: sampleRateHz,
+                stepMs: stepMs,
+                durationMs: durationMs,
+                framesBase64: framesBase64,
+                coveredSegmentsJson: coveredSegmentsJson,
+                complete: complete,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String itemKey,
+                required String seasonKey,
+                required String scopeKey,
+                required String windowKind,
+                required int algorithmVersion,
+                required int sampleRateHz,
+                required int stepMs,
+                Value<int?> durationMs = const Value.absent(),
+                required String framesBase64,
+                required String coveredSegmentsJson,
+                Value<bool> complete = const Value.absent(),
+                required int updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => SkipAudioFingerprintsCompanion.insert(
+                itemKey: itemKey,
+                seasonKey: seasonKey,
+                scopeKey: scopeKey,
+                windowKind: windowKind,
+                algorithmVersion: algorithmVersion,
+                sampleRateHz: sampleRateHz,
+                stepMs: stepMs,
+                durationMs: durationMs,
+                framesBase64: framesBase64,
+                coveredSegmentsJson: coveredSegmentsJson,
+                complete: complete,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SkipAudioFingerprintsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $SkipAudioFingerprintsTable,
+      SkipAudioFingerprintRow,
+      $$SkipAudioFingerprintsTableFilterComposer,
+      $$SkipAudioFingerprintsTableOrderingComposer,
+      $$SkipAudioFingerprintsTableAnnotationComposer,
+      $$SkipAudioFingerprintsTableCreateCompanionBuilder,
+      $$SkipAudioFingerprintsTableUpdateCompanionBuilder,
+      (
+        SkipAudioFingerprintRow,
+        BaseReferences<
+          _$AppDatabase,
+          $SkipAudioFingerprintsTable,
+          SkipAudioFingerprintRow
+        >,
+      ),
+      SkipAudioFingerprintRow,
+      PrefetchHooks Function()
+    >;
+typedef $$SkipDetectedMarkersTableCreateCompanionBuilder =
+    SkipDetectedMarkersCompanion Function({
+      required String itemKey,
+      required String seasonKey,
+      required String scopeKey,
+      required String markerType,
+      required int startMs,
+      required int endMs,
+      required double confidence,
+      required bool highConfidence,
+      required int algorithmVersion,
+      required int updatedAt,
+      Value<int> rowid,
+    });
+typedef $$SkipDetectedMarkersTableUpdateCompanionBuilder =
+    SkipDetectedMarkersCompanion Function({
+      Value<String> itemKey,
+      Value<String> seasonKey,
+      Value<String> scopeKey,
+      Value<String> markerType,
+      Value<int> startMs,
+      Value<int> endMs,
+      Value<double> confidence,
+      Value<bool> highConfidence,
+      Value<int> algorithmVersion,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$SkipDetectedMarkersTableFilterComposer
+    extends Composer<_$AppDatabase, $SkipDetectedMarkersTable> {
+  $$SkipDetectedMarkersTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get itemKey => $composableBuilder(
+    column: $table.itemKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get seasonKey => $composableBuilder(
+    column: $table.seasonKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get scopeKey => $composableBuilder(
+    column: $table.scopeKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get markerType => $composableBuilder(
+    column: $table.markerType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get startMs => $composableBuilder(
+    column: $table.startMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get endMs => $composableBuilder(
+    column: $table.endMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get confidence => $composableBuilder(
+    column: $table.confidence,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get highConfidence => $composableBuilder(
+    column: $table.highConfidence,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get algorithmVersion => $composableBuilder(
+    column: $table.algorithmVersion,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SkipDetectedMarkersTableOrderingComposer
+    extends Composer<_$AppDatabase, $SkipDetectedMarkersTable> {
+  $$SkipDetectedMarkersTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get itemKey => $composableBuilder(
+    column: $table.itemKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get seasonKey => $composableBuilder(
+    column: $table.seasonKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get scopeKey => $composableBuilder(
+    column: $table.scopeKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get markerType => $composableBuilder(
+    column: $table.markerType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get startMs => $composableBuilder(
+    column: $table.startMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get endMs => $composableBuilder(
+    column: $table.endMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get confidence => $composableBuilder(
+    column: $table.confidence,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get highConfidence => $composableBuilder(
+    column: $table.highConfidence,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get algorithmVersion => $composableBuilder(
+    column: $table.algorithmVersion,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SkipDetectedMarkersTableAnnotationComposer
+    extends Composer<_$AppDatabase, $SkipDetectedMarkersTable> {
+  $$SkipDetectedMarkersTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get itemKey =>
+      $composableBuilder(column: $table.itemKey, builder: (column) => column);
+
+  GeneratedColumn<String> get seasonKey =>
+      $composableBuilder(column: $table.seasonKey, builder: (column) => column);
+
+  GeneratedColumn<String> get scopeKey =>
+      $composableBuilder(column: $table.scopeKey, builder: (column) => column);
+
+  GeneratedColumn<String> get markerType => $composableBuilder(
+    column: $table.markerType,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get startMs =>
+      $composableBuilder(column: $table.startMs, builder: (column) => column);
+
+  GeneratedColumn<int> get endMs =>
+      $composableBuilder(column: $table.endMs, builder: (column) => column);
+
+  GeneratedColumn<double> get confidence => $composableBuilder(
+    column: $table.confidence,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get highConfidence => $composableBuilder(
+    column: $table.highConfidence,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get algorithmVersion => $composableBuilder(
+    column: $table.algorithmVersion,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$SkipDetectedMarkersTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $SkipDetectedMarkersTable,
+          SkipDetectedMarkerRow,
+          $$SkipDetectedMarkersTableFilterComposer,
+          $$SkipDetectedMarkersTableOrderingComposer,
+          $$SkipDetectedMarkersTableAnnotationComposer,
+          $$SkipDetectedMarkersTableCreateCompanionBuilder,
+          $$SkipDetectedMarkersTableUpdateCompanionBuilder,
+          (
+            SkipDetectedMarkerRow,
+            BaseReferences<
+              _$AppDatabase,
+              $SkipDetectedMarkersTable,
+              SkipDetectedMarkerRow
+            >,
+          ),
+          SkipDetectedMarkerRow,
+          PrefetchHooks Function()
+        > {
+  $$SkipDetectedMarkersTableTableManager(
+    _$AppDatabase db,
+    $SkipDetectedMarkersTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SkipDetectedMarkersTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SkipDetectedMarkersTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$SkipDetectedMarkersTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> itemKey = const Value.absent(),
+                Value<String> seasonKey = const Value.absent(),
+                Value<String> scopeKey = const Value.absent(),
+                Value<String> markerType = const Value.absent(),
+                Value<int> startMs = const Value.absent(),
+                Value<int> endMs = const Value.absent(),
+                Value<double> confidence = const Value.absent(),
+                Value<bool> highConfidence = const Value.absent(),
+                Value<int> algorithmVersion = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SkipDetectedMarkersCompanion(
+                itemKey: itemKey,
+                seasonKey: seasonKey,
+                scopeKey: scopeKey,
+                markerType: markerType,
+                startMs: startMs,
+                endMs: endMs,
+                confidence: confidence,
+                highConfidence: highConfidence,
+                algorithmVersion: algorithmVersion,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String itemKey,
+                required String seasonKey,
+                required String scopeKey,
+                required String markerType,
+                required int startMs,
+                required int endMs,
+                required double confidence,
+                required bool highConfidence,
+                required int algorithmVersion,
+                required int updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => SkipDetectedMarkersCompanion.insert(
+                itemKey: itemKey,
+                seasonKey: seasonKey,
+                scopeKey: scopeKey,
+                markerType: markerType,
+                startMs: startMs,
+                endMs: endMs,
+                confidence: confidence,
+                highConfidence: highConfidence,
+                algorithmVersion: algorithmVersion,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SkipDetectedMarkersTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $SkipDetectedMarkersTable,
+      SkipDetectedMarkerRow,
+      $$SkipDetectedMarkersTableFilterComposer,
+      $$SkipDetectedMarkersTableOrderingComposer,
+      $$SkipDetectedMarkersTableAnnotationComposer,
+      $$SkipDetectedMarkersTableCreateCompanionBuilder,
+      $$SkipDetectedMarkersTableUpdateCompanionBuilder,
+      (
+        SkipDetectedMarkerRow,
+        BaseReferences<
+          _$AppDatabase,
+          $SkipDetectedMarkersTable,
+          SkipDetectedMarkerRow
+        >,
+      ),
+      SkipDetectedMarkerRow,
+      PrefetchHooks Function()
+    >;
+typedef $$SkipSeasonTemplatesTableCreateCompanionBuilder =
+    SkipSeasonTemplatesCompanion Function({
+      required String seasonKey,
+      required String scopeKey,
+      required String markerType,
+      required String signatureFramesBase64,
+      required int durationMs,
+      required int medianAnchorMs,
+      required int supportingEpisodes,
+      required int algorithmVersion,
+      required int updatedAt,
+      Value<int> rowid,
+    });
+typedef $$SkipSeasonTemplatesTableUpdateCompanionBuilder =
+    SkipSeasonTemplatesCompanion Function({
+      Value<String> seasonKey,
+      Value<String> scopeKey,
+      Value<String> markerType,
+      Value<String> signatureFramesBase64,
+      Value<int> durationMs,
+      Value<int> medianAnchorMs,
+      Value<int> supportingEpisodes,
+      Value<int> algorithmVersion,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$SkipSeasonTemplatesTableFilterComposer
+    extends Composer<_$AppDatabase, $SkipSeasonTemplatesTable> {
+  $$SkipSeasonTemplatesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get seasonKey => $composableBuilder(
+    column: $table.seasonKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get scopeKey => $composableBuilder(
+    column: $table.scopeKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get markerType => $composableBuilder(
+    column: $table.markerType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get signatureFramesBase64 => $composableBuilder(
+    column: $table.signatureFramesBase64,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get durationMs => $composableBuilder(
+    column: $table.durationMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get medianAnchorMs => $composableBuilder(
+    column: $table.medianAnchorMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get supportingEpisodes => $composableBuilder(
+    column: $table.supportingEpisodes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get algorithmVersion => $composableBuilder(
+    column: $table.algorithmVersion,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SkipSeasonTemplatesTableOrderingComposer
+    extends Composer<_$AppDatabase, $SkipSeasonTemplatesTable> {
+  $$SkipSeasonTemplatesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get seasonKey => $composableBuilder(
+    column: $table.seasonKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get scopeKey => $composableBuilder(
+    column: $table.scopeKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get markerType => $composableBuilder(
+    column: $table.markerType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get signatureFramesBase64 => $composableBuilder(
+    column: $table.signatureFramesBase64,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get durationMs => $composableBuilder(
+    column: $table.durationMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get medianAnchorMs => $composableBuilder(
+    column: $table.medianAnchorMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get supportingEpisodes => $composableBuilder(
+    column: $table.supportingEpisodes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get algorithmVersion => $composableBuilder(
+    column: $table.algorithmVersion,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SkipSeasonTemplatesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $SkipSeasonTemplatesTable> {
+  $$SkipSeasonTemplatesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get seasonKey =>
+      $composableBuilder(column: $table.seasonKey, builder: (column) => column);
+
+  GeneratedColumn<String> get scopeKey =>
+      $composableBuilder(column: $table.scopeKey, builder: (column) => column);
+
+  GeneratedColumn<String> get markerType => $composableBuilder(
+    column: $table.markerType,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get signatureFramesBase64 => $composableBuilder(
+    column: $table.signatureFramesBase64,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get durationMs => $composableBuilder(
+    column: $table.durationMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get medianAnchorMs => $composableBuilder(
+    column: $table.medianAnchorMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get supportingEpisodes => $composableBuilder(
+    column: $table.supportingEpisodes,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get algorithmVersion => $composableBuilder(
+    column: $table.algorithmVersion,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$SkipSeasonTemplatesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $SkipSeasonTemplatesTable,
+          SkipSeasonTemplateRow,
+          $$SkipSeasonTemplatesTableFilterComposer,
+          $$SkipSeasonTemplatesTableOrderingComposer,
+          $$SkipSeasonTemplatesTableAnnotationComposer,
+          $$SkipSeasonTemplatesTableCreateCompanionBuilder,
+          $$SkipSeasonTemplatesTableUpdateCompanionBuilder,
+          (
+            SkipSeasonTemplateRow,
+            BaseReferences<
+              _$AppDatabase,
+              $SkipSeasonTemplatesTable,
+              SkipSeasonTemplateRow
+            >,
+          ),
+          SkipSeasonTemplateRow,
+          PrefetchHooks Function()
+        > {
+  $$SkipSeasonTemplatesTableTableManager(
+    _$AppDatabase db,
+    $SkipSeasonTemplatesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SkipSeasonTemplatesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SkipSeasonTemplatesTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$SkipSeasonTemplatesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> seasonKey = const Value.absent(),
+                Value<String> scopeKey = const Value.absent(),
+                Value<String> markerType = const Value.absent(),
+                Value<String> signatureFramesBase64 = const Value.absent(),
+                Value<int> durationMs = const Value.absent(),
+                Value<int> medianAnchorMs = const Value.absent(),
+                Value<int> supportingEpisodes = const Value.absent(),
+                Value<int> algorithmVersion = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SkipSeasonTemplatesCompanion(
+                seasonKey: seasonKey,
+                scopeKey: scopeKey,
+                markerType: markerType,
+                signatureFramesBase64: signatureFramesBase64,
+                durationMs: durationMs,
+                medianAnchorMs: medianAnchorMs,
+                supportingEpisodes: supportingEpisodes,
+                algorithmVersion: algorithmVersion,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String seasonKey,
+                required String scopeKey,
+                required String markerType,
+                required String signatureFramesBase64,
+                required int durationMs,
+                required int medianAnchorMs,
+                required int supportingEpisodes,
+                required int algorithmVersion,
+                required int updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => SkipSeasonTemplatesCompanion.insert(
+                seasonKey: seasonKey,
+                scopeKey: scopeKey,
+                markerType: markerType,
+                signatureFramesBase64: signatureFramesBase64,
+                durationMs: durationMs,
+                medianAnchorMs: medianAnchorMs,
+                supportingEpisodes: supportingEpisodes,
+                algorithmVersion: algorithmVersion,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SkipSeasonTemplatesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $SkipSeasonTemplatesTable,
+      SkipSeasonTemplateRow,
+      $$SkipSeasonTemplatesTableFilterComposer,
+      $$SkipSeasonTemplatesTableOrderingComposer,
+      $$SkipSeasonTemplatesTableAnnotationComposer,
+      $$SkipSeasonTemplatesTableCreateCompanionBuilder,
+      $$SkipSeasonTemplatesTableUpdateCompanionBuilder,
+      (
+        SkipSeasonTemplateRow,
+        BaseReferences<
+          _$AppDatabase,
+          $SkipSeasonTemplatesTable,
+          SkipSeasonTemplateRow
+        >,
+      ),
+      SkipSeasonTemplateRow,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -11468,4 +14440,10 @@ class $AppDatabaseManager {
       $$ProfileConnectionsTableTableManager(_db, _db.profileConnections);
   $$MusicSessionsTableTableManager get musicSessions =>
       $$MusicSessionsTableTableManager(_db, _db.musicSessions);
+  $$SkipAudioFingerprintsTableTableManager get skipAudioFingerprints =>
+      $$SkipAudioFingerprintsTableTableManager(_db, _db.skipAudioFingerprints);
+  $$SkipDetectedMarkersTableTableManager get skipDetectedMarkers =>
+      $$SkipDetectedMarkersTableTableManager(_db, _db.skipDetectedMarkers);
+  $$SkipSeasonTemplatesTableTableManager get skipSeasonTemplates =>
+      $$SkipSeasonTemplatesTableTableManager(_db, _db.skipSeasonTemplates);
 }
