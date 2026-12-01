@@ -36,13 +36,27 @@ void main() {
     return tester.getTopLeft(find.text('Test movie')).dy - tester.getRect(poster.first).bottom;
   }
 
-  testWidgets('grid poster marks Dolby Vision ahead of HDR and leaves SDR unmarked', (tester) async {
+  testWidgets('grid poster fits Dolby Vision and Atmos from the preferred format source on a narrow card', (
+    tester,
+  ) async {
+    const hdr = MediaVersion(
+      id: 'hdr',
+      parts: [
+        MediaPart(
+          id: 'hdr-part',
+          streams: [MediaStream(id: 'video', kind: MediaStreamKind.video, hdr: true)],
+        ),
+      ],
+    );
     const version = MediaVersion(
       id: 'dv',
       parts: [
         MediaPart(
           id: 'part',
-          streams: [MediaStream(id: 'video', kind: MediaStreamKind.video, hdr: true, dolbyVision: true)],
+          streams: [
+            MediaStream(id: 'video', kind: MediaStreamKind.video, hdr: true, dolbyVision: true),
+            MediaStream(id: 'audio', kind: MediaStreamKind.audio, codec: 'eac3-joc'),
+          ],
         ),
       ],
     );
@@ -51,9 +65,10 @@ void main() {
       height: 158,
       child: MediaCard(item: item, viewModeOverride: ViewMode.grid, isOffline: true),
     );
-    await tester.pumpWidget(app(card(movie.copyWith(mediaVersions: [version]))));
+    await tester.pumpWidget(app(card(movie.copyWith(mediaVersions: [hdr, version]))));
     expect(find.byType(MediaFormatPosterBadge), findsOneWidget);
     expect(find.text('DV'), findsOneWidget);
+    expect(find.text('ATMOS'), findsOneWidget);
     expect(find.text('HDR'), findsNothing);
     expect(tester.takeException(), isNull);
 
@@ -61,7 +76,9 @@ void main() {
     expect(find.byType(MediaFormatPosterBadge), findsNothing);
   });
 
-  testWidgets('poster format badge sits 6 px from the top-left and is skipped in Continue Watching', (tester) async {
+  testWidgets('poster format badge sits 6 px from the top-left and remains visible in Continue Watching', (
+    tester,
+  ) async {
     const version = MediaVersion(
       id: 'dv',
       parts: [
@@ -86,7 +103,7 @@ void main() {
     expect(tester.getSize(find.byType(MediaFormatPosterBadge)).height, 20);
 
     await tester.pumpWidget(app(card(continuing: true)));
-    expect(find.byType(MediaFormatPosterBadge), findsNothing);
+    expect(find.text('DV'), findsOneWidget);
   });
 
   testWidgets('grid cells grow the poster→title gap with the spacing setting', (tester) async {

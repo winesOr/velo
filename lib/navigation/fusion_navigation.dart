@@ -21,6 +21,7 @@ class FusionNavigation extends StatelessWidget {
     required this.selectedTab,
     required this.onSelected,
     this.isTv = false,
+    this.isOffline = false,
     this.showLabels = true,
     this.focusNodes = const {},
     this.onNavigateDown,
@@ -31,6 +32,7 @@ class FusionNavigation extends StatelessWidget {
   final NavigationTabId selectedTab;
   final ValueChanged<NavigationTabId> onSelected;
   final bool isTv;
+  final bool isOffline;
   final bool showLabels;
   final Map<NavigationTabId, FocusNode> focusNodes;
   final VoidCallback? onNavigateDown;
@@ -54,9 +56,7 @@ class FusionNavigation extends StatelessWidget {
   }
 
   Widget _buildBar(BuildContext context, FrostedGlassConfig config) {
-    final destinations = tabs.any((tab) => tab.id == NavigationTabId.discover)
-        ? primaryNavigationTabs(tabs)
-        : tabs.toList();
+    final destinations = isOffline ? tabs : primaryNavigationTabs(tabs);
     final color = HomeThemeScope.colorOf(context);
     final brightness = _brightness(context);
     final dark = brightness == Brightness.dark;

@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/danmaku/danmaku_comment.dart';
 import 'package:plezy/danmaku/danmaku_heatmap.dart';
+import 'package:plezy/danmaku/danmaku_parser.dart';
 
 List<DanmakuComment> _comments(List<int> counts) => [
   for (var i = 0; i < counts.length; i++)
@@ -8,6 +9,26 @@ List<DanmakuComment> _comments(List<int> counts) => [
 ];
 
 void main() {
+  test('gateway timestamps populate buckets across the full playback timeline', () {
+    final comments = DanmakuParser.parse('''
+      {"comments":[
+        {"p":"62.5,1,16777215","m":"opening"},
+        {"progress":"90000","text":"early"},
+        {"p":"1200.5","m":"middle"},
+        {"time":1800.25,"text":"later"},
+        {"timeMs":2300123,"text":"end"},
+        {"p":"unknown","text":"invalid"}
+      ]}
+    ''');
+    expect(comments.map((comment) => comment.timeMs), [62500, 90000, 1200500, 1800250, 2300123]);
+
+    final heatmap = DanmakuHeatmap.fromComments(comments, durationMs: 2400000);
+    expect(heatmap.counts.first, 0);
+    expect(heatmap.counts[heatmap.bucketAt(90000)], 1);
+    expect(heatmap.counts[heatmap.bucketAt(1200500)], 1);
+    expect(heatmap.counts[heatmap.bucketAt(2300123)], 1);
+  });
+
   test('unknown duration and live streams have no buckets', () {
     for (final duration in [-1, 0]) {
       expect(DanmakuHeatmap.fromComments([], durationMs: duration).counts, isEmpty);

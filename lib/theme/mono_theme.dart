@@ -232,20 +232,6 @@ ThemeData _buildMonoTheme({
       iconColor: c.text,
       textColor: c.text,
     ),
-    navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: c.bg,
-      elevation: 0,
-      indicatorColor: Colors.transparent,
-      labelTextStyle: WidgetStatePropertyAll(TextStyle(color: c.textMuted, fontSize: 11)),
-      iconTheme: WidgetStateProperty.resolveWith((states) {
-        final active = states.contains(WidgetState.selected);
-        return IconThemeData(
-          opacity: active ? 1 : 0.6,
-          size: 22,
-          color: active ? VeloBrand.foreground(isDark ? Brightness.dark : Brightness.light) : c.text,
-        );
-      }),
-    ),
     dialogTheme: DialogThemeData(
       backgroundColor: c.surface,
       surfaceTintColor: Colors.transparent,

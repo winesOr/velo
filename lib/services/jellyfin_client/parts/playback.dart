@@ -327,8 +327,9 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals implements PlaybackPr
     if (bundle == null) {
       throw PlaybackException(t.messages.playbackNoMediaSources, reason: PlaybackFailureReason.noPlayableSource);
     }
-    if (preparing &&
-        (bundle.selectedSource['RequiresOpening'] == true || bundle.selectedSource['IsInfiniteStream'] == true)) {
+    bool requiresSession(Map<String, dynamic> source) =>
+        source['RequiresOpening'] == true || source['RequiresClosing'] == true || source['IsInfiniteStream'] == true;
+    if (preparing && requiresSession(bundle.selectedSource)) {
       throw StateError('This source requires a playback-owned open');
     }
     var mediaInfo = jellyfinMediaSourceToMediaSourceInfo(
@@ -428,8 +429,7 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals implements PlaybackPr
       );
     }
 
-    if (preparing &&
-        (chosenSource == null || chosenSource['RequiresOpening'] == true || chosenSource['IsInfiniteStream'] == true)) {
+    if (preparing && (chosenSource == null || requiresSession(chosenSource))) {
       throw StateError('This negotiation requires a playback-owned open');
     }
 
@@ -513,6 +513,11 @@ mixin _JellyfinPlaybackMethods on _JellyfinClientInternals implements PlaybackPr
       subtitleSidecars: subtitleSidecars,
       isOffline: false,
       isTranscoding: isTranscoding,
+      reusableDirectStream:
+          wantsOriginal &&
+          chosenSource != null &&
+          !requiresSession(chosenSource) &&
+          !requiresSession(bundle.selectedSource),
       fallbackReason: fallbackReason,
       activeAudioStreamId: requestedAudioStreamId,
       playSessionId: playSessionId,

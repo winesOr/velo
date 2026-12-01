@@ -542,7 +542,10 @@ class JellyfinMappers {
     return nullIfEmptyList(result);
   }
 
-  static List<MediaStream> _mediaStreams(Object? raw, {Map<String, dynamic>? source}) {
+  static List<MediaStream> posterStreams(MediaItem item) =>
+      _mediaStreams(item.raw?['MediaStreams'], source: item.raw, audioVideoOnly: true);
+
+  static List<MediaStream> _mediaStreams(Object? raw, {Map<String, Object?>? source, bool audioVideoOnly = false}) {
     if (raw is! List) return const [];
     final result = <MediaStream>[];
     final defaultAudioStreamIndex = flexibleInt(source?['DefaultAudioStreamIndex']);
@@ -556,6 +559,7 @@ class JellyfinMappers {
         'subtitle' => MediaStreamKind.subtitle,
         _ => MediaStreamKind.unknown,
       };
+      if (audioVideoOnly && kind != MediaStreamKind.video && kind != MediaStreamKind.audio) continue;
       final isVideo = kind == MediaStreamKind.video;
       final isDolbyVision = isVideo && jellyfinVideoStreamIsDolbyVision(s);
       result.add(
@@ -577,9 +581,11 @@ class JellyfinMappers {
           isDefault: f.isDefault,
           channels: f.channels,
           frameRate: f.frameRate,
-          hdr: isVideo && jellyfinVideoStreamIsHdr(source ?? const <String, dynamic>{}, s),
+          hdr: isVideo && jellyfinVideoStreamIsHdr(source ?? const {}, s),
           dolbyVision: isDolbyVision,
           dolbyVisionProfile: isDolbyVision ? jellyfinDolbyVisionProfile(s) : null,
+          hdr10Plus: isVideo && jellyfinVideoStreamHasHdr10Plus(s),
+          spatialFormat: kind == MediaStreamKind.audio ? s['AudioSpatialFormat']?.toString() : null,
           forced: f.isForced,
           sidecarPath: f.isExternalFile ? f.deliveryUrl : null,
         ),

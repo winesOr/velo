@@ -3825,6 +3825,7 @@ class PlexClient
         activeAudioStreamId: carriedAudioStreamId,
         playMethod: 'DirectPlay',
         playSessionId: options.sessionIdentifier,
+        reusableDirectStream: !wantTranscode && data.mediaInfo != null && data.mediaInfo!.partTimeline == null,
         selectedMediaIndex: data.selectedMediaIndex,
       );
     } catch (error, stackTrace) {

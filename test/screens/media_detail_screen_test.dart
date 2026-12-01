@@ -15,6 +15,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:plezy/database/app_database.dart';
 import 'package:plezy/focus/focusable_action_bar.dart';
@@ -60,6 +62,8 @@ import 'package:plezy/services/multi_server_manager.dart';
 import 'package:plezy/services/offline_watch_sync_service.dart';
 import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/services/settings_service.dart';
+import 'package:plezy/services/trackers/mdblist/mdblist_client.dart';
+import 'package:plezy/services/trackers/tracker_session.dart';
 import 'package:plezy/theme/mono_theme.dart';
 import 'package:plezy/utils/ambient_palette_extractor.dart';
 import 'package:plezy/utils/layout_constants.dart';
@@ -413,8 +417,22 @@ void main() {
             MediaPart(
               id: 'v1-part',
               streams: [
-                MediaStream(id: 'video', kind: MediaStreamKind.video, hdr: true),
-                MediaStream(id: 'audio', kind: MediaStreamKind.audio, codec: 'eac3', displayTitle: 'Dolby Atmos'),
+                MediaStream(
+                  id: 'video',
+                  kind: MediaStreamKind.video,
+                  codec: 'hevc',
+                  hdr: true,
+                  hdr10Plus: true,
+                  dolbyVision: true,
+                  dolbyVisionProfile: 8,
+                ),
+                MediaStream(
+                  id: 'audio',
+                  kind: MediaStreamKind.audio,
+                  codec: 'truehd',
+                  displayTitle: 'Dolby Atmos',
+                  channels: 8,
+                ),
               ],
             ),
           ],
@@ -485,15 +503,20 @@ void main() {
     expect(tester.widget<Text>(find.byKey(const ValueKey('detail_plain_metadata'))).data, startsWith('2017'));
     final information = find.byKey(const ValueKey('tv_detail_information_semantics'));
     final formatBadges = find.descendant(of: information, matching: find.byType(MediaFormatBadge));
-    expect(formatBadges, findsNWidgets(2));
+    expect(formatBadges, findsNWidgets(3));
     expect(tester.widgetList<MediaFormatBadge>(formatBadges).map((badge) => badge.format), [
-      MediaFormat.hdr,
+      MediaFormat.dolbyVision,
+      MediaFormat.hdr10Plus,
       MediaFormat.dolbyAtmos,
     ]);
     final resolutionBadge = find.descendant(of: information, matching: find.byType(MediaResolutionBadge));
     expect(resolutionBadge, findsOneWidget);
     expect(tester.widget<MediaResolutionBadge>(resolutionBadge).label.toLowerCase(), '1080p');
     expect(tester.getBottomRight(resolutionBadge).dx, lessThanOrEqualTo(1280));
+    final resolutionRect = tester.getRect(resolutionBadge);
+    final firstFormatRect = tester.getRect(formatBadges.first);
+    expect(firstFormatRect.left, greaterThan(resolutionRect.right));
+    expect(firstFormatRect.center.dy, closeTo(resolutionRect.center.dy, 1));
     expect(
       find.descendant(of: find.byKey(const ValueKey('detail_source_version')), matching: find.textContaining('1080p')),
       findsOneWidget,
@@ -502,7 +525,8 @@ void main() {
     // The hero has two plain metadata lines; certification stays in details.
     expect(find.text('PG-13'), findsNothing);
     final secondary = find.byKey(const ValueKey('detail_secondary_metadata'));
-    expect(tester.widget<Text>(secondary).data, contains('1h 46min'));
+    expect(tester.widget<Text>(secondary).data, '1h 46min · HEVC · DV P8 · TrueHD 7.1');
+    expect(tester.getTopLeft(secondary).dy, greaterThanOrEqualTo(resolutionRect.bottom));
     expect(tester.widget<Text>(secondary).data!.toLowerCase(), isNot(contains('1080p')));
     expect(tester.getBottomRight(secondary).dx, lessThanOrEqualTo(1280));
 
@@ -2189,6 +2213,7 @@ void main() {
       double textScale = 1,
       GlobalKey? screenshotKey,
       bool tv = false,
+      TrackersProvider? trackers,
     }) async {
       TvDetectionService.debugSetAppleTVOverride(tv);
       await SettingsService.getInstance();
@@ -2229,7 +2254,10 @@ void main() {
         TranslationProvider(
           child: MultiProvider(
             providers: [
-              ChangeNotifierProvider<TrackersProvider>(create: (_) => TrackersProvider()),
+              if (trackers == null)
+                ChangeNotifierProvider<TrackersProvider>(create: (_) => TrackersProvider())
+              else
+                ChangeNotifierProvider<TrackersProvider>.value(value: trackers),
               ChangeNotifierProvider<MultiServerProvider>.value(value: multiServerProvider),
               ChangeNotifierProvider<DownloadProvider>.value(value: downloadProvider),
               ChangeNotifierProvider<WatchStateStore>.value(value: watchStateOverlay),
@@ -3187,6 +3215,13 @@ void main() {
         ),
         findsOneWidget,
       );
+      final secondProgressBar = find.descendant(of: second, matching: find.byType(LinearProgressIndicator));
+      expect(secondProgressBar, findsOneWidget);
+      final progressWidget = tester.widget<LinearProgressIndicator>(secondProgressBar);
+      expect(progressWidget.backgroundColor, const Color(0x60FFFFFF));
+      expect(progressWidget.valueColor?.value, Colors.white);
+      final numberBadge = find.byKey(ValueKey('detail_episode_number_${partial.id}'));
+      expect(tester.getRect(numberBadge).bottom, lessThanOrEqualTo(tester.getRect(secondProgressBar).top));
       final third = find.byKey(ValueKey('detail_episode_${unseen.id}'));
       expect(
         find.descendant(of: third, matching: find.textContaining(t.libraries.filterCategories.unwatched)),
@@ -3812,6 +3847,62 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(t.explore.detail.viewMediaInfo), findsOneWidget);
       expect(find.text(t.explore.detail.yourRating), findsNothing);
+    });
+
+    testWidgets('phone replenishes detail ratings by provider ID and clears them when MDBList disconnects', (
+      tester,
+    ) async {
+      final response = Completer<http.Response>();
+      final requests = <http.Request>[];
+      final ratingsClient = MdblistClient(
+        const TrackerSession(accessToken: 'access', createdAt: 1900000000, expiresAt: 4000000000),
+        onSessionInvalidated: () => fail('unexpected sign-out'),
+        httpClient: MockClient((request) {
+          requests.add(request);
+          return response.future;
+        }),
+      );
+      final trackers = _PublicRatingsTrackers(ratingsClient);
+      addTearDown(trackers.dispose);
+      addTearDown(ratingsClient.dispose);
+
+      final show = buildShow().copyWith(
+        raw: {
+          'ProviderIds': {'Tmdb': '95396'},
+        },
+        ratings: const [MediaRatingSource(source: 'imdb', value: 8.1)],
+      );
+      final client = singleSeasonClient(show)..onDeckGate = Completer<void>();
+      await pumpPhoneDetail(tester, client, show, trackers: trackers);
+      final strip = find.byType(MediaRatingsStrip);
+      Finder score(String value) => find.descendant(of: strip, matching: find.text(value));
+
+      expect(score('8.1'), findsOneWidget);
+      expect(requests.single.url.path, '/tmdb/show/95396/');
+      response.complete(
+        http.Response(
+          jsonEncode({
+            'ratings': [
+              {'source': 'imdb', 'value': 9.9},
+              {'source': 'popcorn', 'value': 87},
+            ],
+          }),
+          200,
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(score('8.1'), findsOneWidget);
+      expect(score('9.9'), findsNothing);
+      expect(score('87%'), findsOneWidget);
+      client.onDeckGate!.complete();
+      await tester.pumpAndSettle();
+      expect(requests, hasLength(1));
+
+      trackers.disconnectRatings();
+      await tester.pumpAndSettle();
+      expect(score('8.1'), findsOneWidget);
+      expect(score('87%'), findsNothing);
     });
 
     testWidgets('narrow large-text source card keeps the version label inside the row', (tester) async {
@@ -5723,6 +5814,9 @@ class _FakeMediaServerClient implements MediaServerClient {
   MediaBackend get backend => serverBackend;
 
   @override
+  bool get isOfflineMode => false;
+
+  @override
   ServerCapabilities get capabilities =>
       serverBackend == MediaBackend.plex ? ServerCapabilities.plex : ServerCapabilities.jellyfin;
 
@@ -5850,6 +5944,20 @@ class _FakeMediaServerClient implements MediaServerClient {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _PublicRatingsTrackers extends TrackersProvider {
+  _PublicRatingsTrackers(this._ratingsClient);
+
+  MdblistClient? _ratingsClient;
+
+  @override
+  MdblistClient? get mdblistCatalogClient => _ratingsClient;
+
+  void disconnectRatings() {
+    _ratingsClient = null;
+    notifyListeners();
+  }
 }
 
 class _RecordingNavigatorObserver extends NavigatorObserver {

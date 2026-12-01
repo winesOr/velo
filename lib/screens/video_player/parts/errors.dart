@@ -23,6 +23,11 @@ extension _VideoPlayerErrorMethods on VideoPlayerScreenState {
     // reporting again, and re-running the policy per event is what turned a
     // failed HLS open into an ANR. A new open resets the latch.
     if (_hasFatalPlaybackError) return;
+    if (err.cause != PlayerError.audioOutputFailed &&
+        err.cause != PlayerError.playerInitFailed &&
+        _retryRecentDirectPlayback()) {
+      return;
+    }
 
     // A sidecar subtitle fetch can also log a status, but it never raises the
     // end-file error this handler is wired to, so a latched status belongs to
@@ -194,11 +199,40 @@ extension _VideoPlayerErrorMethods on VideoPlayerScreenState {
     unawaited(_reopenAfterFailure(request));
   }
 
-  Future<void> _reopenAfterFailure(_PlaybackOpenRequest request) async {
+  bool _retryRecentDirectPlayback() {
+    final request = _currentOpenRequest;
+    final currentPlayer = player;
+    final cachedAttempt = _recentDirectPlaybackAttempt;
+    if (cachedAttempt == null ||
+        !cachedAttempt.isCurrent ||
+        _firstFrame.rendered ||
+        !mounted ||
+        _shuttingDown ||
+        request == null ||
+        currentPlayer == null) {
+      return false;
+    }
+    _recentDirectPlaybackAttempt = null;
+    _hasFatalPlaybackError = true;
+    _abortCurrentOpen('refreshing the recent direct stream');
+    unawaited(() async {
+      try {
+        await currentPlayer.stop();
+      } catch (error, stackTrace) {
+        appLogger.w('Failed to stop the cached direct stream', error: error, stackTrace: stackTrace);
+      }
+      if (!cachedAttempt.isCurrent || !identical(request, _currentOpenRequest)) return;
+      await _reopenAfterFailure(request, preferredVersionSignature: widget.preferredVersionSignature);
+    }());
+    return true;
+  }
+
+  Future<void> _reopenAfterFailure(_PlaybackOpenRequest request, {String? preferredVersionSignature}) async {
     final outcome = await _reloadMediaInPlace(
       metadata: request.metadata,
       selectedMediaIndex: request.mediaIndex,
       selectedMediaSourceId: request.mediaSourceId,
+      preferredVersionSignature: preferredVersionSignature,
       qualityPreset: request.qualityPreset,
       selectedAudioStreamId: request.audioStreamId,
       useCurrentAudioStreamSelection: false,

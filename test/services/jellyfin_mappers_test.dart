@@ -528,12 +528,20 @@ void main() {
                 'Height': 2160,
                 'VideoRangeType': 'DOVI',
                 'VideoRange': 'HDR',
+                'Hdr10PlusPresentFlag': true,
                 'VideoDoViTitle': 'Dolby Vision Profile 8',
                 'DvProfile': 8,
                 'DvLevel': 6,
                 'DvBlSignalCompatibilityId': 1,
               },
-              {'Index': 1, 'Type': 'Audio', 'Codec': 'eac3', 'Channels': 6, 'IsDefault': true},
+              {
+                'Index': 1,
+                'Type': 'Audio',
+                'Codec': 'eac3',
+                'Channels': 6,
+                'IsDefault': true,
+                'AudioSpatialFormat': 'DolbyAtmos',
+              },
               {'Index': 2, 'Type': 'Audio', 'Codec': 'aac', 'Channels': 2},
             ],
           },
@@ -548,8 +556,10 @@ void main() {
 
       expect(video.codec, 'hevc');
       expect(video.hdr, isTrue);
+      expect(video.hdr10Plus, isTrue);
       expect(video.dolbyVision, isTrue);
       expect(video.dolbyVisionProfile, 8);
+      expect(firstAudio.spatialFormat, 'DolbyAtmos');
       expect(firstAudio.selected, isFalse);
       expect(selectedAudio.selected, isTrue);
     });

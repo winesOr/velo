@@ -482,9 +482,7 @@ class MediaCardState extends State<MediaCard> with ContextMenuTapMixin<MediaCard
   Widget _buildContent(BuildContext context) {
     final item = _effectiveItem(context);
     final viewMode = widget.viewModeOverride ?? SettingsService.instance.read(SettingsService.viewMode);
-    final formats = item is MediaItem && viewMode == ViewMode.grid && !widget.isInContinueWatching
-        ? mediaPosterFormats(item)
-        : const <MediaFormat>[];
+    final formats = item is MediaItem && viewMode == ViewMode.grid ? mediaPosterFormats(item) : const <MediaFormat>[];
 
     final badgeRating =
         widget.showRatingBadge &&

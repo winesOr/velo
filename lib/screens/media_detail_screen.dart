@@ -90,10 +90,13 @@ import '../utils/layout_constants.dart';
 import '../providers/catalog_sources_provider.dart';
 import '../providers/download_provider.dart';
 import '../providers/offline_watch_provider.dart';
+import '../providers/trackers_provider.dart';
 import '../providers/watch_state_store.dart';
 import '../services/catalog/catalog_source.dart';
 import '../services/catalog/library_watchlist_candidates.dart';
+import '../services/trackers/mdblist/mdblist_client.dart';
 import '../utils/app_logger.dart';
+import '../utils/external_ids.dart';
 import '../utils/formatters.dart';
 import '../utils/scroll_utils.dart';
 import '../utils/dialogs.dart';
@@ -351,6 +354,8 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
   bool _isLoadingMetadata = true;
   // Plex can paint the listing while its full item is still in flight.
   bool _hasReceivedDetailMetadata = false;
+  MdblistClient? _publicRatingsClient;
+  ({String itemKey, List<MediaRatingSource> ratings})? _externalRatings;
   bool _isDeleted = false;
   StreamSubscription<LibraryChangeEvent>? _libraryContentSubscription;
 
@@ -939,6 +944,12 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final ratingsClient = Provider.of<TrackersProvider?>(context)?.mdblistCatalogClient;
+    if (!identical(ratingsClient, _publicRatingsClient)) {
+      _publicRatingsClient = ratingsClient;
+      _externalRatings = null;
+      if (_hasReceivedDetailMetadata) unawaited(_loadPublicRatings());
+    }
     final routeObserver = ProfileNavigationScope.of(context).routeObserver;
     final route = ModalRoute.of(context);
     if (route is! PageRoute<dynamic>) return;
@@ -947,6 +958,47 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
     _route = route;
     _routeObserver = routeObserver;
     routeObserver.subscribe(this, route);
+  }
+
+  Future<void> _loadPublicRatings() async {
+    final ratingsClient = _publicRatingsClient;
+    final item = _metadata;
+    if (ratingsClient == null || !_canUseDetail || widget.isOffline || !(item.isMovie || item.isShow)) return;
+    final sources = mediaRatingsFor(item).map((rating) => rating.source).toSet();
+    if (sources.containsAll(MdblistClient.publicRatingSources)) return;
+
+    final client = _getMediaClientForMetadata(context);
+    if (client == null || client.isOfflineMode) return;
+
+    final generation = _metadataLoadGeneration;
+    bool current() =>
+        _canUseDetail &&
+        !widget.isOffline &&
+        !client.isOfflineMode &&
+        generation == _metadataLoadGeneration &&
+        _metadata.globalKey == item.globalKey &&
+        identical(context.read<TrackersProvider?>()?.mdblistCatalogClient, ratingsClient);
+
+    try {
+      final ids = switch (item.raw?['ProviderIds']) {
+        final Map<String, dynamic> ids => ExternalIds.fromJellyfinProviderIds(ids),
+        _ when client.backend == MediaBackend.plex => await client.fetchExternalIds(item.id),
+        _ => const ExternalIds(),
+      };
+      if (!current()) return;
+      final ratings = await ratingsClient.getPublicRatings(ids, kind: item.kind);
+      if (!current()) return;
+      setState(() => _externalRatings = (itemKey: item.globalKey, ratings: ratings));
+    } catch (error) {
+      appLogger.d('MDBList public ratings lookup failed', error: error);
+    }
+  }
+
+  MediaItem _withPublicRatings(MediaItem item) {
+    final external = _externalRatings;
+    if (external == null || external.itemKey != item.globalKey || external.ratings.isEmpty) return item;
+    final ratings = const RatingDisplayPolicy().select([...mediaRatingsFor(item), ...external.ratings]);
+    return item.copyWith(ratings: ratings);
   }
 
   @override
@@ -1369,6 +1421,7 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
       // for the length of the on-deck round trip — while a reload that finds
       // the series finished still clears it.
       MediaItem publish(MediaItem? source, {MediaItem? onDeckEpisode, bool onDeckSettled = false}) {
+        final firstDetail = source != null && !_hasReceivedDetailMetadata;
         final serverId = _metadata.serverId;
         final serverName = _metadata.serverName;
         final base = source == null ? _metadata : _normalizeRefreshedItem(source, _metadata);
@@ -1388,6 +1441,7 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
           if (onDeckSettled) _onDeckEpisode = onDeckWithServerId;
           _isLoadingMetadata = false;
         });
+        if (firstDetail) unawaited(_loadPublicRatings());
         return base;
       }
 
@@ -3278,7 +3332,7 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
     final gate = _buildTvDetailRevealGate(content, _handleMediaDetailBackKey);
     final scores = _tvDetailRevealed
         ? const <MediaRatingSource>[]
-        : preferredMediaRatingsFor(metadata, limit: RatingDisplayPolicy.detailLimit);
+        : preferredMediaRatingsFor(_withPublicRatings(metadata), limit: RatingDisplayPolicy.detailLimit);
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -3310,7 +3364,7 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
   /// have shed, the genres, plus the untruncated description (#2042).
   void _openTvDetailsSheet(BuildContext context, MediaItem metadata, {required bool hideSpoilers}) {
     final focusedEpisode = _tvDetailFocusedEpisode.value;
-    final item = focusedEpisode == null ? metadata : _withProbedRatings(focusedEpisode);
+    final item = focusedEpisode == null ? _withPublicRatings(metadata) : _withProbedRatings(focusedEpisode);
     final description = _tvDetailDescription(metadata, hideSpoilers: hideSpoilers);
     final genres = metadata.genres ?? const <String>[];
     final hadFocus = _tvDetailInfoFocusNode.hasFocus;
@@ -3397,7 +3451,7 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
     }
     final focusedEpisode = _tvDetailFocusedEpisode.value;
     final ratings = preferredMediaRatingsFor(
-      focusedEpisode == null ? metadata : _withProbedRatings(focusedEpisode),
+      focusedEpisode == null ? _withPublicRatings(metadata) : _withProbedRatings(focusedEpisode),
       limit: RatingDisplayPolicy.detailLimit,
     );
     if (ratings.isNotEmpty) add(ratingsSemanticLabel(ratings));

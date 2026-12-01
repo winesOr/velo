@@ -42,23 +42,28 @@ class DanmakuParser {
       final text = (row['m'] ?? row['text'] ?? '').toString().trim();
       if (text.isEmpty) continue;
       final p = row['p']?.toString();
-      if (p != null && p.contains(',')) {
+      if (p != null && p.isNotEmpty) {
         final parts = p.split(',');
-        comments.add(
-          DanmakuComment(
-            timeMs: ((_double(parts, 0)) * 1000).round(),
-            mode: _int(parts, 1, fallback: 1),
-            color: _int(parts, 2),
-            text: text,
-          ),
-        );
-        continue;
+        final seconds = _number(parts.first);
+        if (seconds != null) {
+          comments.add(
+            DanmakuComment(
+              timeMs: (seconds * 1000).round(),
+              mode: _int(parts, 1, fallback: 1),
+              color: _int(parts, 2, fallback: 0xFFFFFF),
+              text: text,
+            ),
+          );
+          continue;
+        }
       }
-      final time = row['time'] ?? row['progress'];
-      final seconds = time is num ? time.toDouble() : double.tryParse('$time') ?? 0;
+      final milliseconds = _number(row['timeMs']) ?? _number(row['progress']);
+      final time = _number(row['time']);
+      final timeMs = milliseconds ?? (time == null ? null : (time > 100000 ? time : time * 1000));
+      if (timeMs == null) continue;
       comments.add(
         DanmakuComment(
-          timeMs: (seconds > 100000 ? seconds : seconds * 1000).round(),
+          timeMs: timeMs.round(),
           mode: row['mode'] is num ? (row['mode'] as num).toInt() : 1,
           color: row['color'] is num ? (row['color'] as num).toInt() : 0xFFFFFF,
           text: text,
@@ -83,6 +88,11 @@ class DanmakuParser {
   static double _double(List<String> parts, int index) {
     if (index >= parts.length) return 0;
     return double.tryParse(parts[index]) ?? 0;
+  }
+
+  static double? _number(Object? raw) {
+    final number = raw is num ? raw.toDouble() : double.tryParse('$raw');
+    return number != null && number.isFinite ? number : null;
   }
 
   static int _int(List<String> parts, int index, {int fallback = 0}) {

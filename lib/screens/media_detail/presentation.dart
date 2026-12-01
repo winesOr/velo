@@ -301,6 +301,7 @@ extension _MediaDetailPresentation on _MediaDetailScreenState {
   }
 
   Widget _buildCompactDetailHeader(BuildContext context, MediaItem metadata) {
+    final ratingMetadata = _withPublicRatings(metadata);
     final tv = PlatformDetector.isTV();
     final portraitPhone = _isPortraitPhone(context);
     final centered =
@@ -341,17 +342,11 @@ extension _MediaDetailPresentation on _MediaDetailScreenState {
             final partIndex = probed?.source?.partIndex;
             final formats = mediaFormatsFor(item, versionIndex: versionIndex, partIndex: partIndex);
             final resolution = _detailResolutionLabel(item, versionIndex);
-            // The resolution moves to a badge; the text keeps codec only.
-            final quality = buildMediaVideoLabels(
-              item,
-              versionIndex: versionIndex,
-              partIndex: partIndex,
-              includeDynamicRange: false,
-            ).skip(resolution == null ? 0 : 1);
+            final quality = buildMediaDetailTechnicalLabels(item, versionIndex: versionIndex, partIndex: partIndex);
             final secondLine = [
               if (metadata.isShow && seasonCount != null) t.explore.detail.seasonCount(n: seasonCount),
               if ((target?.durationMs ?? metadata.durationMs) case final int duration) formatDurationTextual(duration),
-              if (quality.isNotEmpty) quality.join(' '),
+              ...quality,
             ];
             final information = Column(
               mainAxisSize: MainAxisSize.min,
@@ -371,16 +366,6 @@ extension _MediaDetailPresentation on _MediaDetailScreenState {
                     key: const ValueKey('detail_plain_metadata'),
                     textAlign: textAlign,
                     style: metadataStyle,
-                  ),
-                if (secondLine.isNotEmpty)
-                  Padding(
-                    padding: EdgeInsets.only(top: firstLine.isNotEmpty && portraitPhone ? 4 : 0),
-                    child: Text(
-                      secondLine.join(' · '),
-                      key: const ValueKey('detail_secondary_metadata'),
-                      textAlign: textAlign,
-                      style: metadataStyle,
-                    ),
                   ),
                 if (resolution != null || formats.isNotEmpty)
                   Padding(
@@ -405,6 +390,16 @@ extension _MediaDetailPresentation on _MediaDetailScreenState {
                             scale: tv ? tvScale : 1,
                           ),
                       ],
+                    ),
+                  ),
+                if (secondLine.isNotEmpty)
+                  Padding(
+                    padding: EdgeInsets.only(top: portraitPhone ? 4 : 0),
+                    child: Text(
+                      secondLine.join(' · '),
+                      key: const ValueKey('detail_secondary_metadata'),
+                      textAlign: textAlign,
+                      style: metadataStyle?.copyWith(fontSize: portraitPhone ? 11 : null),
                     ),
                   ),
               ],
@@ -447,13 +442,15 @@ extension _MediaDetailPresentation on _MediaDetailScreenState {
         Column(
           key: tv ? _tvDetailRatingsGroupKey : null,
           children: [
-            if (!PlatformDetector.isPhone(context) && _hasReceivedDetailMetadata && lacksPublicTitleRating(metadata))
+            if (!PlatformDetector.isPhone(context) &&
+                _hasReceivedDetailMetadata &&
+                lacksPublicTitleRating(ratingMetadata))
               Padding(
                 padding: const EdgeInsets.only(top: 12),
                 child: Text(t.ratingDetails.noPublicRating, style: Theme.of(context).textTheme.bodySmall),
               ),
             MediaRatingsStrip(
-              item: metadata,
+              item: ratingMetadata,
               // Phone portrait uses the compact inline scores; wider layouts keep source captions.
               compact: portraitPhone,
               showSourceLabels: !centered,
@@ -700,7 +697,7 @@ extension _MediaDetailPresentation on _MediaDetailScreenState {
                           if (episodeNumber != null)
                             Positioned(
                               right: 8,
-                              bottom: 6,
+                              bottom: episode.hasActiveProgress ? 18 : 6,
                               child: DecoratedBox(
                                 key: ValueKey('detail_episode_number_${episode.id}'),
                                 decoration: BoxDecoration(
@@ -857,7 +854,8 @@ class _DetailEpisodeFrame extends StatelessWidget {
               fit: StackFit.expand,
               children: [
                 child,
-                if (episode case final item?) WatchedIndicator(item: item, size: WatchedIndicatorSize.compact),
+                if (episode case final item?)
+                  WatchedIndicator(item: item, size: WatchedIndicatorSize.compact, insetProgressBar: true),
               ],
             ),
           ),

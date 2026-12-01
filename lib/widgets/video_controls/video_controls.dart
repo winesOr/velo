@@ -1040,7 +1040,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
     bindEffect(SettingsService.aniskipBindings, (_) => _reloadAniSkipMarkers(), fireImmediately: false);
     bindEffect(SettingsService.aniskipEnabled, (_) => _reloadAniSkipMarkers(), fireImmediately: false);
     _releaseChromeListener = bindListenable(widget.chromeController, _onChromeChanged);
-    OverlaySheetController.openSheetCount.addListener(_onPlayerSheetCountChanged);
+    bindListenable(OverlaySheetController.openSheetCount, _onPlayerSheetCountChanged);
     _releaseSyncOffsetsListener = bindListenable(PlayerSyncOffsets.of(widget.player), _onSyncOffsetsChanged);
     _configureChromeController();
     widget.chromeController.setPlaying(widget.player.state.playing);
@@ -1477,7 +1477,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                                                           : t.videoControls.playlistDrawer,
                                                       onDanmakuTap: (_) =>
                                                           _openPlayerDrawer(context, state, PlayerDrawerTab.danmaku),
-                                                      onDanmakuToggle: _toggleDanmaku,
+                                                      onDanmakuToggle: () => _toggleDanmaku(context, state),
                                                       danmakuEnabled: DanmakuSession.instance.enabled,
                                                       onCast: () => _openCastPanel(context),
                                                       onToggleOrientation: _toggleOrientation,

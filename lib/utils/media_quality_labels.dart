@@ -3,6 +3,7 @@ import '../media/media_file_info.dart';
 import '../media/media_item.dart';
 import '../media/media_stream.dart' show MediaStream;
 import '../media/media_version.dart';
+import '../services/jellyfin_mappers.dart';
 import 'codec_utils.dart';
 import 'resolution_label.dart';
 import 'formatters.dart';
@@ -60,9 +61,27 @@ enum MediaFormat {
 
 /// Formats for a poster corner: the video format and a premium audio format
 /// (Atmos / DTS:X), at most two. Plain Dolby audio is left off posters.
-List<MediaFormat> mediaPosterFormats(MediaItem item) => [
-  for (final format in mediaFormatsFor(item))
-    if (format.isPremium) format,
+List<MediaFormat> mediaPosterFormats(MediaItem item) {
+  if (!item.kind.isVideo) return const [];
+
+  List<MediaFormat> best = const [];
+  for (final version in item.mediaVersions ?? const <MediaVersion>[]) {
+    final formats = _posterFormats(_firstStreamOfKind(version, MediaStreamKind.video), _selectedAudioStream(version));
+    if (formats.contains(MediaFormat.dolbyVision)) return formats;
+    if (formats.isNotEmpty && (best.isEmpty || (!best.first.isVideo && formats.first.isVideo))) {
+      best = formats;
+    }
+  }
+  if (best.isNotEmpty || !item.backend.usesMediaBrowserApi) return best;
+
+  final streams = JellyfinMappers.posterStreams(item);
+  final video = streams.where((stream) => stream.kind == MediaStreamKind.video).firstOrNull;
+  return _posterFormats(video, _preferredAudioStream(streams));
+}
+
+List<MediaFormat> _posterFormats(MediaStream? video, MediaStream? audio) => [
+  ..._videoFormats(video).take(1),
+  if (_streamAudioFormat(audio) case final format? when format.isPremium) format,
 ];
 
 List<MediaFormat> mediaFormatsFor(MediaItem item, {int versionIndex = 0, int? partIndex}) {
@@ -72,11 +91,19 @@ List<MediaFormat> mediaFormatsFor(MediaItem item, {int versionIndex = 0, int? pa
 
   final video = _firstStreamOfKind(version, MediaStreamKind.video, partIndex: partIndex);
   final audio = _selectedAudioStream(version, partIndex: partIndex);
-  return [
-    if (video?.dolbyVision == true) MediaFormat.dolbyVision else if (video?.hdr == true) MediaFormat.hdr,
-    if (audio != null) ?_audioFormat(audio.codec, [audio.title, audio.displayTitle]),
-  ];
+  return [..._videoFormats(video), ?_streamAudioFormat(audio)];
 }
+
+List<MediaFormat> _videoFormats(MediaStream? video) => [
+  if (video?.dolbyVision == true) MediaFormat.dolbyVision,
+  if (video?.hdr10Plus == true)
+    MediaFormat.hdr10Plus
+  else if (video?.hdr == true && video?.dolbyVision != true)
+    MediaFormat.hdr,
+];
+
+MediaFormat? _streamAudioFormat(MediaStream? audio) =>
+    audio == null ? null : _audioFormat(audio.codec, [audio.spatialFormat, audio.title, audio.displayTitle]);
 
 List<MediaFormat> fileVideoFormats(MediaStreamDetails? video) {
   if (video == null) return const [];
@@ -161,6 +188,22 @@ List<String> buildMediaVideoLabels(
   return labels;
 }
 
+List<String> buildMediaDetailTechnicalLabels(MediaItem item, {int versionIndex = 0, int? partIndex}) {
+  final version = _selectedVersion(item.mediaVersions, versionIndex);
+  if (version == null) return const [];
+
+  final video = _firstStreamOfKind(version, MediaStreamKind.video, partIndex: partIndex);
+  final videoCodec = (video?.codec ?? version.videoCodec)?.trim();
+  final audio = _selectedAudioStream(version, partIndex: partIndex);
+  final audioCodec = audio?.codec?.trim();
+  final channels = CodecUtils.formatAudioChannels(audio?.channels);
+  return [
+    if (videoCodec != null && videoCodec.isNotEmpty) CodecUtils.formatVideoCodec(videoCodec),
+    if (video != null && video.dolbyVision && (video.dolbyVisionProfile ?? 0) > 0) _formatDolbyVision(video),
+    if (audioCodec != null && audioCodec.isNotEmpty) [_formatAudioCodec(audioCodec), ?channels].join(' '),
+  ];
+}
+
 String? buildMediaSizeLabel(MediaItem item, {int versionIndex = 0}) {
   final version = _selectedVersion(item.mediaVersions, versionIndex);
   if (version == null || version.parts.isEmpty) return null;
@@ -212,16 +255,19 @@ MediaStream? _firstStreamOfKind(MediaVersion version, MediaStreamKind kind, {int
 }
 
 MediaStream? _selectedAudioStream(MediaVersion version, {int? partIndex}) {
+  final parts = version.parts;
+  final selectedParts = partIndex != null && partIndex >= 0 && partIndex < parts.length ? [parts[partIndex]] : parts;
+  return _preferredAudioStream(selectedParts.expand((part) => part.streams));
+}
+
+MediaStream? _preferredAudioStream(Iterable<MediaStream> streams) {
   MediaStream? first;
   MediaStream? containerDefault;
-  final parts = version.parts;
-  for (final part in partIndex != null && partIndex >= 0 && partIndex < parts.length ? [parts[partIndex]] : parts) {
-    for (final stream in part.streams) {
-      if (stream.kind != MediaStreamKind.audio) continue;
-      first ??= stream;
-      if (stream.selected) return stream;
-      if (stream.isDefault) containerDefault ??= stream;
-    }
+  for (final stream in streams) {
+    if (stream.kind != MediaStreamKind.audio) continue;
+    first ??= stream;
+    if (stream.selected) return stream;
+    if (stream.isDefault) containerDefault ??= stream;
   }
   return containerDefault ?? first;
 }
@@ -252,7 +298,7 @@ String _formatAudioCodec(String codec) {
 }
 
 bool _isAtmos(MediaStream stream) {
-  return _hasAtmos([stream.codec, stream.title, stream.displayTitle].whereType<String>());
+  return _streamAudioFormat(stream) == MediaFormat.dolbyAtmos;
 }
 
 bool _hasAtmos(Iterable<String> values) => values.any((value) => value.toLowerCase().contains('atmos'));

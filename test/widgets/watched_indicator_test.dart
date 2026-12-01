@@ -111,4 +111,31 @@ void main() {
     await pump(tester, WatchedIndicator(item: inProgressMovie));
     expect(find.byType(MediaProgressBar), findsOneWidget, reason: 'progress bars are not indicators');
   });
+
+  testWidgets('insetProgressBar renders Continue Watching style white capsule bar without play ring', (tester) async {
+    final inProgressEpisode = testMediaItem(
+      id: 'ep-progress',
+      kind: MediaKind.episode,
+      durationMs: 1800000,
+      viewOffsetMs: 900000,
+    );
+    await pump(
+      tester,
+      WatchedIndicator(item: inProgressEpisode, size: WatchedIndicatorSize.compact, insetProgressBar: true),
+    );
+    expect(find.byType(MediaProgressBar), findsNothing);
+    expect(find.byIcon(Symbols.play_arrow_rounded), findsNothing);
+    final barFinder = find.byType(LinearProgressIndicator);
+    expect(barFinder, findsOneWidget);
+    final bar = tester.widget<LinearProgressIndicator>(barFinder);
+    expect(bar.value, closeTo(0.5, 0.001));
+    expect(bar.backgroundColor, const Color(0x60FFFFFF));
+    expect(bar.valueColor?.value, Colors.white);
+
+    final artworkRect = tester.getRect(find.byType(WatchedIndicator));
+    final barRect = tester.getRect(barFinder);
+    expect(barRect.left, greaterThan(artworkRect.left + 6));
+    expect(barRect.right, lessThan(artworkRect.right - 6));
+    expect(barRect.bottom, lessThan(artworkRect.bottom - 4));
+  });
 }

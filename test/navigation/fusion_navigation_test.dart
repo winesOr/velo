@@ -113,6 +113,49 @@ void main() {
     expect(selected, NavigationTabId.settings);
   });
 
+  testWidgets('floating navigation keeps Downloads reachable with or without cached Home', (tester) async {
+    final onlineTabs = NavigationTab.getVisibleTabs(isOffline: false);
+    final offlineTabs = NavigationTab.getVisibleTabs(isOffline: true);
+    final cachedHomeTabs = [onlineTabs.firstWhere((tab) => tab.id == NavigationTabId.discover), ...offlineTabs];
+    NavigationTabId? selected;
+
+    for (final (offline, tabs) in [
+      (false, onlineTabs),
+      (true, cachedHomeTabs),
+      (true, offlineTabs),
+      (false, onlineTabs),
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            bottomNavigationBar: FusionNavigation(
+              tabs: tabs,
+              isOffline: offline,
+              selectedTab: offline ? NavigationTabId.downloads : NavigationTabId.discover,
+              onSelected: (tab) => selected = tab,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('fusion-navigation-surface')), findsOneWidget);
+      expect(find.text(t.common.settings), findsOneWidget);
+      expect(find.text(t.navigation.favorites), offline ? findsNothing : findsOneWidget);
+      expect(
+        find.text(t.common.home),
+        tabs.any((tab) => tab.id == NavigationTabId.discover) ? findsOneWidget : findsNothing,
+      );
+      final downloads = find.text(t.navigation.downloads);
+      expect(downloads, offline ? findsOneWidget : findsNothing);
+      if (offline) {
+        selected = null;
+        await tester.tap(downloads);
+        expect(selected, NavigationTabId.downloads);
+      }
+    }
+  });
+
   for (final fixture in [
     (dark: false, selected: NavigationTabId.favorites),
     (dark: true, selected: NavigationTabId.favorites),

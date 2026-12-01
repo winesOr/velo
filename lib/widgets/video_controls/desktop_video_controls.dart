@@ -802,6 +802,8 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
               epochForPosition: widget.liveEpochForPosition!,
               isAtLiveEdge: widget.isAtLiveEdge,
               onSeekEnd: widget.onLiveSeek,
+              onScrubStart: widget.onScrubStart,
+              onScrubEnd: widget.onScrubEnd,
               horizontalLayout: true,
               focusNode: _timelineFocusNode,
               onKeyEvent: _handleTimelineKeyEvent,

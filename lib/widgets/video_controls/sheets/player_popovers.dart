@@ -39,13 +39,11 @@ class PlayerPopoverRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final glass = GlassSheetColors.of(context);
-    // Selected row: soft brand tint that stays legible on see-through glass.
-    final accent = Theme.of(context).colorScheme.primary;
-    final ink = selected ? accent : glass.foreground;
+    final colors = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 1),
       child: Material(
-        color: selected ? accent.withValues(alpha: .2) : Colors.transparent,
+        color: selected ? colors.primaryContainer : Colors.transparent,
         borderRadius: BorderRadius.circular(12),
         clipBehavior: Clip.antiAlias,
         child: FocusableListTile(
@@ -54,14 +52,21 @@ class PlayerPopoverRow extends StatelessWidget {
           dense: true,
           visualDensity: const VisualDensity(vertical: -4),
           contentPadding: const EdgeInsets.only(left: 8, right: 14),
-          leading: SizedBox(width: 18, child: selected ? AppIcon(Symbols.check_rounded, size: 16, color: ink) : null),
+          leading: SizedBox(
+            width: 18,
+            child: selected ? AppIcon(Symbols.check_rounded, size: 16, color: colors.onPrimaryContainer) : null,
+          ),
           minLeadingWidth: 18,
           horizontalTitleGap: 6,
           title: Text(
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: ink, fontSize: 13, fontWeight: selected ? FontWeight.w600 : FontWeight.w400),
+            style: TextStyle(
+              color: glass.foreground,
+              fontSize: 13,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+            ),
           ),
           trailing: detail == null ? null : Text(detail!, style: TextStyle(color: glass.muted, fontSize: 11)),
           onTap: onTap,

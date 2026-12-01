@@ -23,6 +23,8 @@ class LiveTimelineBar extends StatefulWidget {
   final int Function(Duration position) epochForPosition;
   final bool isAtLiveEdge;
   final ValueChanged<int>? onSeekEnd;
+  final VoidCallback? onScrubStart;
+  final VoidCallback? onScrubEnd;
   final bool horizontalLayout;
   final FocusNode? focusNode;
   final KeyEventResult Function(FocusNode, KeyEvent)? onKeyEvent;
@@ -36,6 +38,8 @@ class LiveTimelineBar extends StatefulWidget {
     required this.epochForPosition,
     this.isAtLiveEdge = true,
     this.onSeekEnd,
+    this.onScrubStart,
+    this.onScrubEnd,
     this.horizontalLayout = true,
     this.focusNode,
     this.onKeyEvent,
@@ -60,6 +64,15 @@ class _LiveTimelineBarState extends State<LiveTimelineBar> {
   void initState() {
     super.initState();
     _bindPositionStream();
+  }
+
+  @override
+  void dispose() {
+    if (_isDragging) {
+      _isDragging = false;
+      widget.onScrubEnd?.call();
+    }
+    super.dispose();
   }
 
   @override
@@ -231,13 +244,18 @@ class _LiveTimelineBarState extends State<LiveTimelineBar> {
                       }
                     : const <Type, GestureRecognizerFactory>{},
                 child: ExcludeSemantics(
-                  child: SizedBox(
-                    width: double.infinity,
-                    height: 24,
-                    child: CustomPaint(
-                      painter: _LiveTimelinePainter(
-                        positionFraction: positionFraction,
-                        showFocusKnob: CardFocusScope.maybeOf(context) ?? false,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 44),
+                    child: Center(
+                      child: SizedBox(
+                        width: double.infinity,
+                        height: 24,
+                        child: CustomPaint(
+                          painter: _LiveTimelinePainter(
+                            positionFraction: positionFraction,
+                            showFocusKnob: CardFocusScope.maybeOf(context) ?? false,
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -251,10 +269,12 @@ class _LiveTimelineBarState extends State<LiveTimelineBar> {
   }
 
   void _onDragStart(DragStartDetails details, double width) {
+    if (!_hasSeekableRange) return;
     setState(() {
       _isDragging = true;
       _dragPositionEpoch = _currentEpoch(widget.player.state.position.inSeconds);
     });
+    widget.onScrubStart?.call();
     _applyDrag(details.localPosition.dx, width);
   }
 
@@ -276,7 +296,11 @@ class _LiveTimelineBarState extends State<LiveTimelineBar> {
     if (!_isDragging) return;
     final target = _dragPositionEpoch;
     setState(() => _isDragging = false);
-    widget.onSeekEnd?.call(target);
+    try {
+      widget.onSeekEnd?.call(target);
+    } finally {
+      widget.onScrubEnd?.call();
+    }
   }
 }
 

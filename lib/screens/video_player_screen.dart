@@ -791,6 +791,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
   // overlaps with MPV property configuration. Awaited inside `_startPlayback`
   // immediately before `player.open()` needs the video URL.
   Future<PlaybackContext>? _playbackDataFuture;
+  _PlaybackAttempt? _recentDirectPlaybackAttempt;
 
   // The item currently loaded in the player: resolver output + effective
   // selections, swapped atomically by [_commitPlaybackSession]. Null until
@@ -1826,6 +1827,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
           ),
           offlineLibraryMode: false,
           downloadOutranksQuality: _downloadOutranksQuality,
+          reuseRecentDirectPlayback: !widget.strictMediaSelection,
         );
         // If MPV setup below throws before `_startPlayback` awaits this,
         // tell Dart we've "handled" the future so it's not reported as an
@@ -2412,6 +2414,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
 
   @override
   void dispose() {
+    if (_shutdownOperation == null) _rememberDirectPlaybackOnExit();
     _danmakuProfile?.removeListener(_syncDanmakuMedia);
     _danmakuBinding.dispose();
     PlaybackCoordinator.instance.unregisterVideoSession(
@@ -3028,11 +3031,18 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
     }
   }
 
+  void _rememberDirectPlaybackOnExit() {
+    if (_firstFrame.rendered && !_hasFatalPlaybackError) {
+      _playbackSession?.context.rememberDirectPlayback?.call();
+    }
+  }
+
   Future<void> _shutdownVideo({bool pauseForRouteExit = false}) {
     final existing = _shutdownOperation;
     if (existing != null) return existing;
     final completer = Completer<void>();
     _shutdownOperation = completer.future;
+    _rememberDirectPlaybackOnExit();
 
     // No await until producers and all source-operation gates are closed.
     // Shared by accepted route exit and app shutdown, not resumable suspension.

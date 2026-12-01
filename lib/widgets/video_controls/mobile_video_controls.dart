@@ -198,8 +198,21 @@ class _MobileVideoControlsState extends State<MobileVideoControls> {
       ),
     );
 
-    return AppToastAnchor(child: DesktopAppBarHelper.wrapWithGestureDetector(topBar, opaque: true));
+    return AppToastAnchor(
+      child: DesktopAppBarHelper.wrapWithGestureDetector(_absorbMissedClicks(topBar), opaque: true),
+    );
   }
+
+  /// Claims taps inside the top/bottom chrome bars that miss a specific button
+  /// or timeline so they don't fall through to the video overlay and dismiss
+  /// the controls right as the viewer tries to scrub or tap.
+  Widget _absorbMissedClicks(Widget bar) => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    excludeFromSemantics: true,
+    // ignore: no-empty-block - claims taps that miss every control in the bar
+    onTap: () {},
+    child: bar,
+  );
 
   /// Danmaku toggle, cast, orientation and "more", right-aligned.
   Widget _buildTopActions() {
@@ -302,35 +315,44 @@ class _MobileVideoControlsState extends State<MobileVideoControls> {
         // Live TV with time-shift: show seekable timeline
         return FirstFrameGuard(
           hasFirstFrame: widget.hasFirstFrame,
-          builder: (context) => LiveTimelineBar(
-            player: widget.player,
-            captureBuffer: widget.captureBuffer!,
-            epochForPosition: widget.liveEpochForPosition!,
-            isAtLiveEdge: widget.isAtLiveEdge,
-            onSeekEnd: widget.onLiveSeek,
-            horizontalLayout: false,
-            enabled: widget.canControl,
+          builder: (context) => _absorbMissedClicks(
+            LiveTimelineBar(
+              player: widget.player,
+              captureBuffer: widget.captureBuffer!,
+              epochForPosition: widget.liveEpochForPosition!,
+              isAtLiveEdge: widget.isAtLiveEdge,
+              onSeekEnd: widget.onLiveSeek,
+              onScrubStart: widget.onScrubStart,
+              onScrubEnd: widget.onScrubEnd,
+              horizontalLayout: false,
+              enabled: widget.canControl,
+            ),
           ),
         );
       }
       // Fallback: static LIVE badge (no capture buffer)
-      return Padding(
-        padding: const EdgeInsets.all(16),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: const BoxDecoration(color: Colors.red, borderRadius: BorderRadius.all(Radius.circular(4))),
-              child: Text(
-                t.liveTv.live,
-                style: const TextStyle(color: Colors.white, fontWeight: .bold, fontSize: 12),
+      return _absorbMissedClicks(
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: const BoxDecoration(color: Colors.red, borderRadius: BorderRadius.all(Radius.circular(4))),
+                child: Text(
+                  t.liveTv.live,
+                  style: const TextStyle(color: Colors.white, fontWeight: .bold, fontSize: 12),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       );
     }
-    return FirstFrameGuard(hasFirstFrame: widget.hasFirstFrame, builder: (context) => _buildBottomBarContent(context));
+    return FirstFrameGuard(
+      hasFirstFrame: widget.hasFirstFrame,
+      builder: (context) => _absorbMissedClicks(_buildBottomBarContent(context)),
+    );
   }
 
   Widget _buildBottomBarContent(BuildContext context) {
@@ -338,7 +360,7 @@ class _MobileVideoControlsState extends State<MobileVideoControls> {
       context: context,
       top: false, // Only respect bottom safe area when in portrait
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -356,6 +378,7 @@ class _MobileVideoControlsState extends State<MobileVideoControls> {
               horizontalLayout: false,
               enabled: widget.canControl,
               thumbnailDataBuilder: widget.thumbnailDataBuilder,
+              compactTouchLayout: true,
             ),
             _buildTransportRow(),
           ],

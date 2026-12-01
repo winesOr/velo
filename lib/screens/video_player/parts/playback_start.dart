@@ -12,8 +12,10 @@ extension _VideoPlayerPlaybackStartMethods on VideoPlayerScreenState {
       _watchTogetherProvider = watchTogether;
       watchTogether.onPlayerMediaSwitched = _watchTogetherMediaSwitchHandler;
     }
-    bool isCurrentStart() => attempt.isCurrent && (watchTogetherLease == null || watchTogetherLease.isCurrent);
+    bool isCurrentStart() =>
+        attempt.isCurrent && !_hasFatalPlaybackError && (watchTogetherLease == null || watchTogetherLease.isCurrent);
     _firstFrame.resetRenderedForAttempt();
+    _recentDirectPlaybackAttempt = null;
     _hasFatalPlaybackError = false;
     _dismissPlaybackFailure();
     // 503s observed from here on belong to this attempt's open.
@@ -254,6 +256,7 @@ extension _VideoPlayerPlaybackStartMethods on VideoPlayerScreenState {
         subtitleSelection: subtitleSelection,
       );
       _commitPlaybackSession(session);
+      if (playbackContext.reusedDirectPlayback) _recentDirectPlaybackAttempt = attempt;
 
       // Display matching: mpv and Apple TV open paused and negotiate from the
       // decoded stream at the first frame; ExoPlayer switches before creating
@@ -398,12 +401,16 @@ extension _VideoPlayerPlaybackStartMethods on VideoPlayerScreenState {
         onMediaAvailabilityChanged: (available) => primaryMediaOpened = available,
       );
     } on PlaybackException catch (e, st) {
+      if (_hasFatalPlaybackError) return;
+      if (attempt.isCurrent && _retryRecentDirectPlayback()) return;
       if (attempt.isCurrent && widget.launchObserver?.failure == null) {
         widget.launchObserver?.mark('failed', failure: e.reason.name);
       }
       appLogger.w('Playback initialization failed', error: e, stackTrace: st);
       if (attempt.isCurrent && mounted) _reportStartFailure(e.message, primaryMediaOpened: primaryMediaOpened);
     } catch (e, st) {
+      if (_hasFatalPlaybackError) return;
+      if (attempt.isCurrent && _retryRecentDirectPlayback()) return;
       if (attempt.isCurrent) widget.launchObserver?.mark('failed', failure: 'playbackFailed');
       appLogger.e('Failed to start playback', error: e, stackTrace: st);
       if (attempt.isCurrent && mounted) {

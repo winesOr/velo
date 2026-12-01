@@ -13,6 +13,8 @@ class PlaybackContext {
   final PlaybackReportingMode reportingMode;
   final MediaServerClient? reportingClient;
   final Map<String, String>? streamHeaders;
+  final bool reusedDirectPlayback;
+  final void Function()? rememberDirectPlayback;
 
   const PlaybackContext({
     required this.metadata,
@@ -21,6 +23,8 @@ class PlaybackContext {
     required this.reportingMode,
     this.reportingClient,
     this.streamHeaders,
+    this.reusedDirectPlayback = false,
+    this.rememberDirectPlayback,
   });
 
   bool get usesLocalMedia => sourceKind == PlaybackSourceKind.localFile;

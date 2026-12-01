@@ -168,7 +168,7 @@ void main() {
         // Emby withholds these from list rows unless asked, so the hub field set
         // is widened for it and only for it.
         'Fields':
-            'Overview,DateCreated,Genres,ProductionYear,OfficialRating,PremiereDate,UserDataLastPlayedDate,CommunityRating,CriticRating',
+            'Overview,DateCreated,Genres,MediaStreams,ProductionYear,OfficialRating,PremiereDate,UserDataLastPlayedDate,CommunityRating,CriticRating',
         'MediaTypes': 'Video',
         'Recursive': 'true',
         'EnableTotalRecordCount': 'false',
@@ -180,7 +180,7 @@ void main() {
         'Limit': '1',
         // Jellyfin volunteers year/rating and filters its own resume route,
         // but withholds DateCreated (addedAt) unless Fields names it.
-        'Fields': 'Overview,DateCreated,Genres',
+        'Fields': 'Overview,DateCreated,Genres,MediaStreams',
         'MediaTypes': 'Video',
         'Recursive': 'true',
         'EnableTotalRecordCount': 'false',

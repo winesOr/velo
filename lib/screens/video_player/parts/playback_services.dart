@@ -77,6 +77,7 @@ extension _VideoPlayerPlaybackServiceMethods on VideoPlayerScreenState {
     if (stale()) return;
 
     _firstFrame.markReady();
+    _recentDirectPlaybackAttempt = null;
     // The successor has rendered, so no native source still needs the old
     // sidecar files. Keep only this source's files across seeks/re-prepares.
     for (final loader in _remoteSubtitleLoaders.toList()) {

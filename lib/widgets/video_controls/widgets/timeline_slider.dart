@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
@@ -62,6 +63,12 @@ class TimelineSlider extends StatefulWidget {
   /// keep up with accumulated seeks. Single presses should leave this false.
   final bool showKeyRepeatThumbnail;
 
+  /// Minimum interactive height reserved below the optional heatmap band.
+  final double minTapTargetHeight;
+
+  /// Vertical alignment of the track inside its touch band (`-1` top .. `+1` bottom).
+  final double trackVerticalAlignment;
+
   const TimelineSlider({
     super.key,
     required this.position,
@@ -85,6 +92,8 @@ class TimelineSlider extends StatefulWidget {
     this.enabled = true,
     this.thumbnailDataBuilder,
     this.showKeyRepeatThumbnail = false,
+    this.minTapTargetHeight = 48.0,
+    this.trackVerticalAlignment = 0.0,
   });
 
   @override
@@ -139,6 +148,10 @@ class _TimelineSliderState extends State<TimelineSlider> {
 
   void _handleScrubStart(DragStartDetails details, BuildContext sliderContext) {
     if (widget.duration.inMilliseconds <= 0) return;
+    _feedbackTimer?.cancel();
+    if (_heatmapFeedback != null) {
+      setState(() => _heatmapFeedback = null);
+    }
     _scrubbing = true;
     widget.onScrubStart?.call();
     _applyScrub(details.localPosition.dx, sliderContext);
@@ -380,47 +393,60 @@ class _TimelineSliderState extends State<TimelineSlider> {
       builder: (context, trackHeight, _) => LayoutBuilder(
         builder: (context, constraints) {
           final heatHeight = _showHeatmap ? _heatmapHeight : 0.0;
-          return Stack(
-            clipBehavior: Clip.none,
-            alignment: Alignment.center,
-            children: [
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: CustomPaint(
-                    painter: BufferRangePainter(
-                      trackHeight: trackHeight,
-                      ranges: widget.bufferRanges,
-                      duration: widget.duration,
-                      chapters: widget.chaptersLoaded && widget.showChapterMarkersOnTimeline
-                          ? widget.chapters
-                          : const [],
-                      heatmap: widget.heatmap,
-                      heatmapEnabled: widget.heatmapEnabled,
-                      heatmapHeight: heatHeight,
-                      skipRanges: widget.skipRanges,
-                    ),
-                  ),
-                ),
-              ),
-              if (showFocus && PlatformDetector.isTV())
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  top: (constraints.maxHeight - trackHeight + heatHeight) / 2 - 2,
-                  height: trackHeight + 4,
+          final sliderBoxHeight = constraints.hasBoundedHeight
+              ? (constraints.maxHeight - heatHeight).clamp(0.0, double.infinity)
+              : widget.minTapTargetHeight;
+          final minCenter = trackHeight / 2;
+          final maxCenter = math.max(minCenter, sliderBoxHeight - minCenter);
+          final centerOffset = (sliderBoxHeight * ((widget.trackVerticalAlignment + 1.0) / 2.0)).clamp(
+            minCenter,
+            maxCenter,
+          );
+          final trackTopLocal = centerOffset - trackHeight / 2;
+          final idleThumbRadius = widget.enabled && durationMs > 0 ? 4.5 : 0.0;
+          final activeThumbRadius = expanded ? 7.0 : idleThumbRadius;
+          return Builder(
+            builder: (sliderContext) => Stack(
+              clipBehavior: Clip.none,
+              alignment: Alignment.center,
+              children: [
+                Positioned.fill(
                   child: IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        border: Border.all(color: Colors.white, width: 2),
-                        borderRadius: BorderRadius.circular(trackHeight),
+                    child: CustomPaint(
+                      painter: BufferRangePainter(
+                        trackHeight: trackHeight,
+                        ranges: widget.bufferRanges,
+                        duration: widget.duration,
+                        chapters: widget.chaptersLoaded && widget.showChapterMarkersOnTimeline
+                            ? widget.chapters
+                            : const [],
+                        heatmap: widget.heatmap,
+                        heatmapEnabled: widget.heatmapEnabled,
+                        heatmapHeight: heatHeight,
+                        skipRanges: widget.skipRanges,
+                        trackVerticalAlignment: widget.trackVerticalAlignment,
                       ),
                     ),
                   ),
                 ),
-              Padding(
-                padding: EdgeInsets.only(top: heatHeight),
-                child: Builder(
-                  builder: (sliderContext) => RawGestureDetector(
+                if (showFocus && PlatformDetector.isTV())
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    top: heatHeight + trackTopLocal - 2,
+                    height: trackHeight + 4,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          border: Border.all(color: Colors.white, width: 2),
+                          borderRadius: BorderRadius.circular(trackHeight),
+                        ),
+                      ),
+                    ),
+                  ),
+                Padding(
+                  padding: EdgeInsets.only(top: heatHeight),
+                  child: RawGestureDetector(
                     behavior: HitTestBehavior.opaque,
                     excludeFromSemantics: true,
                     gestures: widget.enabled
@@ -458,28 +484,48 @@ class _TimelineSliderState extends State<TimelineSlider> {
                           : null,
                       child: ExcludeSemantics(
                         child: IgnorePointer(
-                          child: SliderTheme(
-                            data: SliderTheme.of(context).copyWith(
-                              trackHeight: trackHeight,
-                              trackShape: const GappedTrackShape(),
-                              trackGap: 0,
-                              padding: .zero,
-                              overlayShape: const RoundSliderOverlayShape(overlayRadius: 0),
-                              tickMarkShape: SliderTickMarkShape.noTickMark,
-                              // Preserve TV focus feedback; pointer mode uses a small
-                              // circle only while interacting, leaving an idle hairline.
-                              thumbShape: showFocus
-                                  ? const _FocusKnobThumbShape()
-                                  : _PointerKnobThumbShape(radius: expanded ? 5 : 0),
-                              thumbSize: const WidgetStatePropertyAll(Size.zero),
-                            ),
-                            child: Slider(
-                              value: displayValue,
-                              min: 0.0,
-                              max: max,
-                              onChanged: _noopSliderChanged,
-                              activeColor: Colors.white,
-                              inactiveColor: Colors.transparent,
+                          child: SizedBox(
+                            height: sliderBoxHeight,
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  top: trackTopLocal,
+                                  height: trackHeight,
+                                  child: Theme(
+                                    data: Theme.of(
+                                      context,
+                                    ).copyWith(materialTapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                                    child: SliderTheme(
+                                      data: SliderTheme.of(context).copyWith(
+                                        trackHeight: trackHeight,
+                                        trackShape: const GappedTrackShape(),
+                                        trackGap: 0,
+                                        padding: .zero,
+                                        overlayShape: const RoundSliderOverlayShape(overlayRadius: 0),
+                                        tickMarkShape: SliderTickMarkShape.noTickMark,
+                                        thumbShape: showFocus
+                                            ? const _FocusKnobThumbShape()
+                                            : _PointerKnobThumbShape(
+                                                radius: activeThumbRadius,
+                                                haloRadius: _dragValue != null ? 13.0 : 0.0,
+                                              ),
+                                        thumbSize: const WidgetStatePropertyAll(Size.zero),
+                                      ),
+                                      child: Slider(
+                                        value: displayValue,
+                                        min: 0.0,
+                                        max: max,
+                                        onChanged: _noopSliderChanged,
+                                        activeColor: Colors.white,
+                                        inactiveColor: Colors.transparent,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
@@ -487,56 +533,67 @@ class _TimelineSliderState extends State<TimelineSlider> {
                     ),
                   ),
                 ),
-              ),
-              Positioned(
-                left: 0,
-                right: 0,
-                top: 0,
-                height: heatHeight,
-                child: GestureDetector(
-                  key: const ValueKey('timeline-heatmap-region'),
-                  behavior: HitTestBehavior.opaque,
-                  excludeFromSemantics: true,
-                  onTapUp: widget.enabled && _showHeatmap
-                      ? (details) => _tapHeatmap(details, constraints.maxWidth)
-                      : null,
-                  onLongPressStart: widget.enabled && _showHeatmap
-                      ? (details) => _showCount(details, constraints.maxWidth)
-                      : null,
-                  onLongPressEnd: (_) => setState(() => _heatmapFeedback = null),
-                ),
-              ),
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final tooltip = hasTooltip && _heatmapFeedback == null
-                          ? _buildActiveTooltip(constraints.maxWidth, durationMs, displayValue, displayPosition)
-                          : null;
-                      return Stack(clipBehavior: Clip.none, children: [?tooltip]);
-                    },
-                  ),
-                ),
-              ),
-              if (_heatmapFeedback != null)
                 Positioned(
                   left: 0,
                   right: 0,
-                  top: -40,
+                  top: 0,
+                  height: heatHeight,
+                  child: GestureDetector(
+                    key: const ValueKey('timeline-heatmap-region'),
+                    behavior: HitTestBehavior.opaque,
+                    dragStartBehavior: DragStartBehavior.down,
+                    excludeFromSemantics: true,
+                    onTapUp: widget.enabled && _showHeatmap
+                        ? (details) => _tapHeatmap(details, constraints.maxWidth)
+                        : null,
+                    onLongPressStart: widget.enabled && _showHeatmap
+                        ? (details) => _showCount(details, constraints.maxWidth)
+                        : null,
+                    onLongPressEnd: (_) => setState(() => _heatmapFeedback = null),
+                    onHorizontalDragStart: widget.enabled && _showHeatmap
+                        ? (details) => _handleScrubStart(details, sliderContext)
+                        : null,
+                    onHorizontalDragUpdate: widget.enabled && _showHeatmap
+                        ? (details) => _handleScrubUpdate(details, sliderContext)
+                        : null,
+                    onHorizontalDragEnd: widget.enabled && _showHeatmap ? (_) => _handleScrubEnd() : null,
+                    onHorizontalDragCancel: widget.enabled && _showHeatmap
+                        ? () => _handleScrubEnd(cancelled: true)
+                        : null,
+                  ),
+                ),
+                Positioned.fill(
                   child: IgnorePointer(
-                    child: Center(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: .8),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(_heatmapFeedback!, maxLines: 2, textAlign: TextAlign.center),
-                      ),
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final tooltip = hasTooltip && _heatmapFeedback == null
+                            ? _buildActiveTooltip(constraints.maxWidth, durationMs, displayValue, displayPosition)
+                            : null;
+                        return Stack(clipBehavior: Clip.none, children: [?tooltip]);
+                      },
                     ),
                   ),
                 ),
-            ],
+                if (_heatmapFeedback != null)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    top: -40,
+                    child: IgnorePointer(
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: .8),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(_heatmapFeedback!, maxLines: 2, textAlign: TextAlign.center),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           );
         },
       ),
@@ -666,8 +723,9 @@ class _ScrubFrameView extends StatelessWidget {
 /// Zero preferred extent keeps painted knobs from shrinking the seek track.
 /// Pointer coordinates and visual progress use the same full-width geometry.
 class _PointerKnobThumbShape extends SliderComponentShape {
-  const _PointerKnobThumbShape({required this.radius});
+  const _PointerKnobThumbShape({required this.radius, this.haloRadius = 0.0});
   final double radius;
+  final double haloRadius;
 
   @override
   Size getPreferredSize(bool isEnabled, bool isDiscrete) => Size.zero;
@@ -687,7 +745,19 @@ class _PointerKnobThumbShape extends SliderComponentShape {
     required double textScaleFactor,
     required Size sizeWithOverflow,
   }) {
-    if (radius > 0) context.canvas.drawCircle(center, radius, Paint()..color = Colors.white);
+    if (radius <= 0) return;
+    final canvas = context.canvas;
+    if (haloRadius > radius) {
+      canvas.drawCircle(center, haloRadius, Paint()..color = Colors.white.withValues(alpha: 0.24));
+    }
+    canvas.drawCircle(
+      center,
+      radius + 1.0,
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.28)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.0),
+    );
+    canvas.drawCircle(center, radius, Paint()..color = Colors.white);
   }
 }
 

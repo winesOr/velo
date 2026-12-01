@@ -2,7 +2,11 @@ import 'dart:async';
 
 import 'package:http/http.dart' as http;
 
+import '../../../media/media_kind.dart';
+import '../../../media/media_rating.dart';
 import '../../../utils/app_logger.dart';
+import '../../../utils/external_ids.dart';
+import '../../../utils/json_utils.dart';
 import '../future_coalescer.dart';
 import '../tracker.dart';
 import '../tracker_constants.dart';
@@ -20,14 +24,30 @@ import 'mdblist_constants.dart';
 class MdblistClient implements DisposableTrackerClient {
   /// `/scrobble/*` answers 201 on success; the sync endpoints answer 200.
   static const Set<int> _defaultAllowedStatuses = {200, 201, 204};
+  static const _publicRatingSourceMap = {
+    'imdb': 'imdb',
+    'tmdb': 'tmdb',
+    'tomatoes': 'rottenTomatoesCritic',
+    'popcorn': 'rottenTomatoesAudience',
+    'tomatoesaudience': 'rottenTomatoesAudience',
+  };
+  static final publicRatingSources = Set<String>.unmodifiable(_publicRatingSourceMap.values);
+  static const _publicRatingCacheCapacity = 128;
+  static final _imdbTitleId = RegExp(r'^tt[0-9]+$');
 
   TrackerSession _session;
   final TrackerHttpClient _http;
   final MdblistAuthService _auth;
   final void Function() onSessionInvalidated;
   final void Function(TrackerSession)? onSessionUpdated;
+  final Duration publicRatingTtl;
+  final Duration missingPublicRatingTtl;
+  final DateTime Function() _now;
 
   final _refreshCoalescer = FutureCoalescer<TrackerSession>();
+  final _publicRatingLoads = KeyedFutureCoalescer<String, List<MediaRatingSource>?>();
+  final _publicRatingCache = <String, ({DateTime expiresAt, List<MediaRatingSource>? ratings})>{};
+  DateTime? _publicRatingsResumeAt;
 
   MdblistClient(
     TrackerSession session, {
@@ -35,9 +55,13 @@ class MdblistClient implements DisposableTrackerClient {
     this.onSessionUpdated,
     http.Client? httpClient,
     MdblistAuthService? authService,
+    this.publicRatingTtl = const Duration(days: 7),
+    this.missingPublicRatingTtl = const Duration(minutes: 15),
+    DateTime Function()? clock,
   }) : _session = session,
        _http = TrackerHttpClient(logLabel: 'MDBList', httpClient: httpClient),
-       _auth = authService ?? MdblistAuthService();
+       _auth = authService ?? MdblistAuthService(),
+       _now = clock ?? DateTime.now;
 
   TrackerSession get session => _session;
 
@@ -69,11 +93,80 @@ class MdblistClient implements DisposableTrackerClient {
   Future<void> removeRatings(Map<String, dynamic> body) => _request('POST', '/sync/ratings/remove', body: body);
 
   /// All of the user's ratings, keyed by `movies` / `shows` / `seasons` /
-  /// `episodes`. MDBList has no per-item rating lookup, so the caller filters.
+  /// `episodes`. The caller filters this personal rating list by item ID.
   Future<List<dynamic>> getRatings(String type) async {
     final res = await _request('GET', '/sync/ratings');
     if (res is Map && res[type] is List) return res[type] as List<dynamic>;
     return const [];
+  }
+
+  Future<List<MediaRatingSource>> getPublicRatings(ExternalIds ids, {required MediaKind kind}) async {
+    final type = switch (kind) {
+      MediaKind.movie => 'movie',
+      MediaKind.show => 'show',
+      _ => null,
+    };
+    if (type == null) return const [];
+
+    final tmdb = ids.tmdb;
+    final imdb = ids.imdb?.trim().toLowerCase();
+    for (final path in [
+      if (tmdb != null && tmdb > 0) '/tmdb/$type/$tmdb/',
+      if (imdb != null && _imdbTitleId.hasMatch(imdb)) '/imdb/$type/$imdb/',
+    ]) {
+      final ratings = await _publicRatingsFor(path);
+      if (ratings != null) return ratings;
+    }
+    return const [];
+  }
+
+  Future<List<MediaRatingSource>?> _publicRatingsFor(String path) async {
+    final cached = _publicRatingCache.remove(path);
+    final now = _now();
+    if (cached != null && now.isBefore(cached.expiresAt)) {
+      _publicRatingCache[path] = cached;
+      return cached.ratings;
+    }
+    if (_publicRatingsResumeAt?.isAfter(now) == true) return const [];
+
+    return _publicRatingLoads.run(path, () async {
+      List<MediaRatingSource>? ratings;
+      try {
+        final response = await _request('GET', path, allowStatuses: const {200});
+        final entries = response is Map ? response['ratings'] : null;
+        if (entries is! List) throw const FormatException('Invalid MDBList public ratings response');
+        ratings = List.unmodifiable([
+          for (final entry in entries)
+            if (entry is Map) ?_parsePublicRating(entry),
+        ]);
+      } on TrackerApiException catch (error) {
+        if (error.statusCode != 404) rethrow;
+      } on TrackerRateLimitException catch (error) {
+        final retryAfter = error.retryAfterSeconds;
+        final resumeAt = _now().add(
+          retryAfter != null && retryAfter > 0 ? Duration(seconds: retryAfter) : const Duration(minutes: 1),
+        );
+        if (_publicRatingsResumeAt?.isAfter(resumeAt) != true) _publicRatingsResumeAt = resumeAt;
+        rethrow;
+      }
+
+      if (_publicRatingCache.length >= _publicRatingCacheCapacity) {
+        _publicRatingCache.remove(_publicRatingCache.keys.first);
+      }
+      final ttl = ratings?.isNotEmpty == true ? publicRatingTtl : missingPublicRatingTtl;
+      _publicRatingCache[path] = (expiresAt: _now().add(ttl), ratings: ratings);
+      return ratings;
+    });
+  }
+
+  static MediaRatingSource? _parsePublicRating(Map<dynamic, dynamic> entry) {
+    final source = _publicRatingSourceMap[entry['source']];
+    if (source == null) return null;
+    final raw = flexibleDouble(entry['value']);
+    final value = raw != null ? raw / (source == 'imdb' ? 1 : 10) : (flexibleDouble(entry['score']) ?? 0) / 10;
+    if (!value.isFinite || value <= 0 || value > 10) return null;
+    final votes = flexibleInt(entry['votes']);
+    return MediaRatingSource(source: source, value: value, votes: votes != null && votes > 0 ? votes : null);
   }
 
   Future<Map<String, dynamic>> getWatchlist({int limit = 100, int offset = 0}) async {

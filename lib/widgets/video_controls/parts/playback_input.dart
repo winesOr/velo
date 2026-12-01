@@ -285,6 +285,9 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
 
   void _holdTimelineScrub() {
     _seekOriginPosition = widget.player.state.position;
+    _suppressTouchTaps();
+    _cancelSwipeSeek();
+    _cancelEdgeAdjustmentGesture();
     widget.chromeController.hold(PlayerChromeHold.scrub);
   }
 
@@ -317,6 +320,11 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
       _cancelEdgeAdjustmentGesture();
       return;
     }
+    if (widget.chromeController.isHeld(PlayerChromeHold.scrub)) {
+      _cancelEdgeAdjustmentGesture();
+      _cancelSwipeSeek();
+      return;
+    }
     final hit = _edgeAdjustmentSurfaceHit(event.position);
     _lastTouchDownX = hit?.position.dx;
     if (_mobileTouchGesturesAllowed && hit != null) _swipeSeekPointerDown(event.pointer, hit.position, hit.size);
@@ -341,7 +349,7 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
       _cancelSwipeSeek();
       return;
     }
-    if (!_mobileTouchGesturesAllowed) {
+    if (!_mobileTouchGesturesAllowed || widget.chromeController.isHeld(PlayerChromeHold.scrub)) {
       _cancelEdgeAdjustmentGesture();
       _cancelSwipeSeek();
       return;

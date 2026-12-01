@@ -141,6 +141,8 @@ class PlaybackInitializationResult {
   /// `true` when [videoUrl] points at a backend transcoding stream.
   final bool isTranscoding;
 
+  final bool reusableDirectStream;
+
   /// Non-null when a non-original preset was requested but fallback kicked in.
   final TranscodeFallbackReason? fallbackReason;
 
@@ -185,6 +187,7 @@ class PlaybackInitializationResult {
     this.subtitleSidecars = const [],
     this.isOffline = false,
     this.isTranscoding = false,
+    this.reusableDirectStream = false,
     this.fallbackReason,
     this.activeAudioStreamId,
     this.playSessionId,

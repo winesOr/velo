@@ -71,6 +71,11 @@ class WatchedIndicator extends StatelessWidget {
   /// Continue Watching uses inset white progress, timestamps and a play ring.
   /// Decorative only: the containing media card retains tap and D-pad actions.
   final bool showResumeDetails;
+
+  /// Uses Continue Watching's inset rounded white progress bar and bottom scrim
+  /// without adding the centered play disc or timestamp text (e.g. detail
+  /// episode thumbnails).
+  final bool insetProgressBar;
   final bool showProgress;
 
   const WatchedIndicator({
@@ -79,6 +84,7 @@ class WatchedIndicator extends StatelessWidget {
     this.size = WatchedIndicatorSize.standard,
     this.showUnwatchedCount,
     this.showResumeDetails = false,
+    this.insetProgressBar = false,
     this.showProgress = true,
   });
 
@@ -125,7 +131,9 @@ class WatchedIndicator extends StatelessWidget {
           ),
         // Progress bar for partially watched content (episodes/movies)
         if (showProgress && resumeDetails) Positioned.fill(child: _ResumeDetails(item: item)),
-        if (showProgress && hasActiveProgress && !resumeDetails)
+        if (showProgress && hasActiveProgress && !resumeDetails && insetProgressBar)
+          Positioned.fill(child: _InsetProgressOverlay(item: item)),
+        if (showProgress && hasActiveProgress && !resumeDetails && !insetProgressBar)
           Positioned(
             bottom: 0,
             left: 0,
@@ -160,6 +168,60 @@ class WatchedIndicator extends StatelessWidget {
   }
 }
 
+const _resumeScrimDecoration = BoxDecoration(
+  gradient: LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    stops: [.45, 1],
+    colors: [Colors.transparent, Color(0x80000000)],
+  ),
+);
+
+Widget _buildInsetWhiteProgressBar({required double value, required double scale}) {
+  final inset = 12 * scale;
+  return Positioned(
+    left: inset,
+    right: inset,
+    bottom: 10 * scale,
+    child: LinearProgressIndicator(
+      value: value,
+      minHeight: 4 * scale,
+      borderRadius: BorderRadius.circular(2 * scale),
+      backgroundColor: const Color(0x60FFFFFF),
+      valueColor: const AlwaysStoppedAnimation(Colors.white),
+      trackGap: 0,
+      stopIndicatorRadius: 0,
+    ),
+  );
+}
+
+class _InsetProgressOverlay extends StatelessWidget {
+  const _InsetProgressOverlay({required this.item});
+
+  final MediaItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = item.durationMs;
+    if (duration == null || duration <= 0) return const SizedBox.shrink();
+    final position = (item.viewOffsetMs ?? 0).clamp(0, duration);
+    return IgnorePointer(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final scale = (constraints.maxWidth / 218).clamp(.8, 1.3);
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              const DecoratedBox(decoration: _resumeScrimDecoration),
+              _buildInsetWhiteProgressBar(value: position / duration, scale: scale),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
 class _ResumeDetails extends StatelessWidget {
   const _ResumeDetails({required this.item});
 
@@ -178,16 +240,7 @@ class _ResumeDetails extends StatelessWidget {
           return Stack(
             fit: StackFit.expand,
             children: [
-              const DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    stops: [.45, 1],
-                    colors: [Colors.transparent, Color(0x80000000)],
-                  ),
-                ),
-              ),
+              const DecoratedBox(decoration: _resumeScrimDecoration),
               Center(
                 child: Container(
                   width: 40 * scale,
@@ -233,20 +286,7 @@ class _ResumeDetails extends StatelessWidget {
                     ),
                   ),
                 ),
-                Positioned(
-                  left: inset,
-                  right: inset,
-                  bottom: 10 * scale,
-                  child: LinearProgressIndicator(
-                    value: position / duration,
-                    minHeight: 4 * scale,
-                    borderRadius: BorderRadius.circular(2 * scale),
-                    backgroundColor: const Color(0x60FFFFFF),
-                    valueColor: const AlwaysStoppedAnimation(Colors.white),
-                    trackGap: 0,
-                    stopIndicatorRadius: 0,
-                  ),
-                ),
+                _buildInsetWhiteProgressBar(value: position / duration, scale: scale),
               ],
             ],
           );

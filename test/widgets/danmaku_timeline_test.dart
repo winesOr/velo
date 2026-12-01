@@ -107,6 +107,21 @@ void main() {
     expect(ends, isEmpty);
   });
 
+  testWidgets('horizontal drag starting inside heatmap region scrubs smoothly instead of dropping', (tester) async {
+    final ends = <Duration>[];
+    final previews = <Duration>[];
+    await _pump(tester, ends: ends, previews: previews, heatmap: _heat());
+    final region = tester.getRect(find.byKey(const ValueKey('timeline-heatmap-region')));
+    final gesture = await tester.startGesture(Offset(region.left + region.width * 0.25, region.center.dy));
+    await tester.pump();
+    await gesture.moveBy(Offset(region.width * 0.5, 0));
+    await tester.pump();
+    await gesture.up();
+    await tester.pump();
+    expect(previews, isNotEmpty);
+    expect(ends, [const Duration(milliseconds: 22500)]);
+  });
+
   testWidgets('hover and scrub still request and display thumbnail frames', (tester) async {
     final ends = <Duration>[];
     final requested = <Duration>[];

@@ -8,7 +8,9 @@ import 'package:plezy/database/app_database.dart';
 import 'package:plezy/media/media_kind.dart';
 import 'package:plezy/models/transcode_quality_preset.dart';
 import 'package:plezy/services/jellyfin_api_cache.dart';
+import 'package:plezy/services/multi_server_manager.dart';
 import 'package:plezy/services/playback_initialization_types.dart';
+import 'package:plezy/services/playback_source_resolver.dart';
 import 'package:plezy/services/plex_api_cache.dart';
 
 import '../test_helpers/backend_client_fixtures.dart';
@@ -38,6 +40,46 @@ void main() {
       );
   http.Response json(Object value, [int status = 200]) =>
       http.Response(jsonEncode(value), status, headers: {'content-type': 'application/json'});
+
+  test('reopening direct playback consumes the previous resolution with a new resume position', () async {
+    var negotiations = 0;
+    final client = testJellyfinClient(
+      handler: (request) async {
+        if (request.url.path.endsWith('/PlaybackInfo')) {
+          negotiations++;
+          return json({'MediaSources': sources});
+        }
+        return json({'Id': 'film', 'Type': 'Movie', 'MediaSources': sources});
+      },
+    );
+    final manager = MultiServerManager()..debugRegisterClientForTesting(client, online: true);
+    addTearDown(manager.dispose);
+    final resolver = PlaybackSourceResolver(serverManager: manager, database: db);
+    final movie = testMediaItem(id: 'film', kind: MediaKind.movie, serverId: client.serverId);
+    PlaybackInitializationOptions resolveOptions(Duration position) => PlaybackInitializationOptions(
+      metadata: movie,
+      selectedMediaIndex: 0,
+      selectedMediaSourceId: 'a',
+      startPosition: position,
+    );
+    final initial = await resolver.resolve(
+      resolveOptions(Duration.zero),
+      offlineLibraryMode: false,
+      reuseRecentDirectPlayback: true,
+    );
+    expect(initial.reusedDirectPlayback, isFalse);
+    expect(initial.rememberDirectPlayback, isNotNull);
+    initial.rememberDirectPlayback!.call();
+    final laterOptions = resolveOptions(const Duration(minutes: 11));
+    final reopened = await resolver.resolve(laterOptions, offlineLibraryMode: false, reuseRecentDirectPlayback: true);
+    expect(reopened.reusedDirectPlayback, isTrue);
+    expect(reopened.result.videoUrl, initial.result.videoUrl);
+    expect(negotiations, 1);
+
+    final retried = await resolver.resolve(laterOptions, offlineLibraryMode: false, reuseRecentDirectPlayback: true);
+    expect(retried.reusedDirectPlayback, isFalse);
+    expect(negotiations, 2);
+  });
 
   for (final emby in [false, true]) {
     test('${emby ? 'Emby' : 'Jellyfin'} consumes prepared original negotiation only once', () async {

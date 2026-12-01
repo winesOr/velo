@@ -2,7 +2,7 @@ import '../media/media_display_criteria.dart';
 import '../utils/json_utils.dart';
 
 MediaDisplayCriteria? jellyfinDisplayCriteriaFromStream(
-  Map<String, dynamic> source,
+  Map<String, Object?> source,
   Map<String, dynamic>? videoStream,
 ) {
   if (videoStream == null) return null;
@@ -54,7 +54,11 @@ bool jellyfinVideoStreamIsDolbyVision(Map<String, dynamic> videoStream) {
 
 int? jellyfinDolbyVisionProfile(Map<String, dynamic> videoStream) => flexibleInt(videoStream['DvProfile']);
 
-bool jellyfinVideoStreamIsHdr(Map<String, dynamic> source, Map<String, dynamic> videoStream) {
+bool jellyfinVideoStreamHasHdr10Plus(Map<String, dynamic> videoStream) =>
+    flexibleBool(videoStream['Hdr10PlusPresentFlag']) ||
+    const {'hdr10plus', 'doviwithhdr10plus'}.contains(videoStream['VideoRangeType']?.toString().toLowerCase());
+
+bool jellyfinVideoStreamIsHdr(Map<String, Object?> source, Map<String, dynamic> videoStream) {
   if (jellyfinVideoStreamIsDolbyVision(videoStream)) return true;
   final criteria = jellyfinDisplayCriteriaFromStream(source, videoStream);
   if (criteria?.isHdr == true) return true;

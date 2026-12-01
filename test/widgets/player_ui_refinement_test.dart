@@ -75,6 +75,91 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('unbounded shrinkWrap desktop layout still keeps a 48dp scrub hit band', (tester) async {
+    final seeks = <Duration>[];
+    await tester.pumpWidget(
+      InputModeTracker(
+        child: MaterialApp(
+          theme: monoTheme(dark: true).copyWith(materialTapTargetSize: MaterialTapTargetSize.shrinkWrap),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 400,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TimelineSlider(
+                      position: const Duration(minutes: 2),
+                      duration: _duration,
+                      chapters: const [],
+                      chaptersLoaded: true,
+                      onSeek: (_) {},
+                      onSeekEnd: seeks.add,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final rect = tester.getRect(find.byType(TimelineSlider));
+    expect(rect.height, 48);
+    // Touching 18dp above the hairline center still grabs and scrubs cleanly.
+    final gesture = await tester.startGesture(Offset(rect.left + 100, rect.center.dy - 18));
+    await gesture.moveBy(const Offset(100, 0));
+    await tester.pumpAndSettle();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(seeks, [const Duration(minutes: 5)]);
+  });
+
+  testWidgets('lower-aligned 44dp touch band drops visual track down while catching drags above it', (tester) async {
+    final seeks = <Duration>[];
+    await tester.pumpWidget(
+      InputModeTracker(
+        child: MaterialApp(
+          theme: monoTheme(dark: true),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 400,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TimelineSlider(
+                      position: const Duration(minutes: 2),
+                      duration: _duration,
+                      chapters: const [],
+                      chaptersLoaded: true,
+                      minTapTargetHeight: 44.0,
+                      trackVerticalAlignment: 0.45,
+                      onSeek: (_) {},
+                      onSeekEnd: seeks.add,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final timelineRect = tester.getRect(find.byType(TimelineSlider));
+    final sliderRect = tester.getRect(find.byType(Slider));
+    expect(timelineRect.height, 44);
+    expect(sliderRect.center.dy, greaterThan(timelineRect.center.dy));
+    final gesture = await tester.startGesture(Offset(timelineRect.left + 100, sliderRect.center.dy - 24));
+    await gesture.moveBy(const Offset(100, 0));
+    await tester.pumpAndSettle();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(seeks, [const Duration(minutes: 5)]);
+  });
+
   testWidgets('drag expands both layers, release commits once and collapses', (tester) async {
     final seeks = <Duration>[];
     await _pumpTimeline(tester, onSeekEnd: seeks.add);

@@ -21,6 +21,7 @@ import 'package:plezy/services/jellyfin_client.dart';
 import 'package:plezy/services/playback_initialization_types.dart';
 import 'package:plezy/services/subtitle_preference.dart';
 import 'package:plezy/utils/device_identity.dart';
+import 'package:plezy/utils/media_quality_labels.dart';
 import 'package:plezy/utils/media_server_http_client.dart';
 import 'package:plezy/services/video_decode_capabilities.dart';
 import 'package:plezy/services/settings_service.dart';
@@ -3446,6 +3447,11 @@ void main() {
                   'Id': 'animation',
                   'Type': 'Movie',
                   'Name': 'Animation',
+                  if (fields.contains('MediaStreams'))
+                    'MediaStreams': [
+                      {'Type': 'Video', 'Codec': 'hevc', 'VideoRangeType': 'DOVIWithHDR10'},
+                      {'Type': 'Audio', 'Codec': 'truehd', 'AudioSpatialFormat': 'DolbyAtmos'},
+                    ],
                   if (fields.contains('Genres')) 'Genres': ['Animation'],
                   if (fields.contains('ProductionLocations')) 'ProductionLocations': ['Japan'],
                   if (fields.contains('DateLastSaved')) 'DateLastSaved': '2026-11-16T12:00:00Z',
@@ -3462,6 +3468,8 @@ void main() {
         );
         expect(ordinary.items.single.genres, isNull);
         expect(ordinary.items.single.countries, isNull);
+        expect(ordinary.items.single.mediaVersions, isNull);
+        expect(mediaPosterFormats(ordinary.items.single), [MediaFormat.dolbyVision, MediaFormat.dolbyAtmos]);
         expect(requests.last.queryParameters['Fields'], isNot(contains('Genres')));
         final wall = await scoped.fetchLibraryPagedContent(
           'library',
@@ -4823,7 +4831,7 @@ void main() {
       final client = buildClient();
       await client.fetchMoreHubItems('home.recent', limit: 10);
 
-      expect(captured!.queryParameters['Fields'], 'Overview,DateCreated,Genres');
+      expect(captured!.queryParameters['Fields'], 'Overview,DateCreated,Genres,MediaStreams');
       client.close();
     });
 

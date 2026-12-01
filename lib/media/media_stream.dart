@@ -24,10 +24,12 @@ class MediaStream {
 
   // Audio
   final int? channels;
+  final String? spatialFormat;
 
   // Video
   final double? frameRate;
   final bool hdr;
+  final bool hdr10Plus;
   final bool dolbyVision;
   final int? dolbyVisionProfile;
 
@@ -51,8 +53,10 @@ class MediaStream {
     this.selected = false,
     this.isDefault = false,
     this.channels,
+    this.spatialFormat,
     this.frameRate,
     this.hdr = false,
+    this.hdr10Plus = false,
     this.dolbyVision = false,
     this.dolbyVisionProfile,
     this.forced = false,

@@ -97,9 +97,9 @@ const _baseBrowseFields = 'RecursiveItemCount,ChildCount,OriginalTitle,SortName,
 /// (`Folder.FillUserDataDtoValues`), and [MediaItem.unwatchedCount] falls back
 /// to `UserData.UnplayedItemCount`. Only the season progress bar needs real
 /// leaf totals, and seasons never appear on a hub row.
-// Genres are small metadata needed by Home's banner labels. Keep media sources
-// and streams off these broad requests; quality badges use them only if present.
-const _baseHubRowFields = 'Overview,DateCreated,Genres';
+// Genres are small metadata needed by Home's banner labels. Keep full media
+// sources off these requests.
+const _baseHubRowFields = 'Overview,DateCreated,Genres,MediaStreams';
 
 /// Recently Added see-all size. `/Items/Latest` cannot page, so the grid gets
 /// one generous page.
@@ -367,6 +367,8 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
     final baseFields = switch (query.kind) {
       MediaKind.album => _musicAlbumRowFields,
       MediaKind.track => _musicTrackRowFields,
+      _ when query.kind?.isVideo == true || query.includeKinds.any((kind) => kind.isVideo) =>
+        '$_browseFields,MediaStreams',
       _ => _browseFields,
     };
     final fields = includeFacetMetadata
@@ -1438,7 +1440,7 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
               'Limit': limit.toString(),
               'IncludeItemTypes': _searchItemTypesFor(library.kind),
               'ParentId': library.id,
-              'Fields': _browseFields,
+              'Fields': '$_browseFields,MediaStreams',
               'EnableTotalRecordCount': 'false',
               ...jellyfinImageQueryParameters,
             }, abort: abort),

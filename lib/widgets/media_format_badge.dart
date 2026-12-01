@@ -80,7 +80,7 @@ class MediaResolutionBadge extends StatelessWidget {
       size: size,
       scale: scale,
       color: foreground.withValues(alpha: .2),
-      child: Text(label.toUpperCase(), maxLines: 1, style: _wordmarkStyle(size, scale, foreground, FontWeight.w600)),
+      child: Text(label.toUpperCase(), maxLines: 1, style: _wordmarkStyle(size, scale, foreground, FontWeight.w800)),
     );
   }
 }
@@ -108,34 +108,41 @@ class MediaFormatPosterBadge extends StatelessWidget {
       child: Container(
         height: height * scale,
         decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(radius * scale)),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final (index, format) in formats.indexed)
-              Container(
-                padding: EdgeInsets.symmetric(horizontal: 6 * scale),
-                alignment: Alignment.center,
-                decoration: index == 0
-                    ? null
-                    : const BoxDecoration(
-                        border: Border(left: BorderSide(color: Color(0x38FFFFFF))),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: SizedBox(
+            height: height * scale,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (index, format) in formats.indexed)
+                  Container(
+                    padding: EdgeInsets.symmetric(horizontal: 6 * scale),
+                    alignment: Alignment.center,
+                    decoration: index == 0
+                        ? null
+                        : const BoxDecoration(
+                            border: Border(left: BorderSide(color: Color(0x38FFFFFF))),
+                          ),
+                    child: Text(
+                      format.shortLabel,
+                      maxLines: 1,
+                      style: TextStyle(
+                        inherit: false,
+                        color: Colors.white,
+                        fontFamily: DefaultTextStyle.of(context).style.fontFamily,
+                        fontFamilyFallback: DefaultTextStyle.of(context).style.fontFamilyFallback,
+                        fontSize: 9.5 * scale,
+                        height: 1,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: .5 * scale,
                       ),
-                child: Text(
-                  format.shortLabel,
-                  maxLines: 1,
-                  style: TextStyle(
-                    inherit: false,
-                    color: Colors.white,
-                    fontFamily: DefaultTextStyle.of(context).style.fontFamily,
-                    fontFamilyFallback: DefaultTextStyle.of(context).style.fontFamilyFallback,
-                    fontSize: 9.5 * scale,
-                    height: 1,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: .5 * scale,
+                    ),
                   ),
-                ),
-              ),
-          ],
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -156,9 +163,8 @@ class _BadgeBox extends StatelessWidget {
     return Container(
       height: size.height * scale,
       padding: EdgeInsets.symmetric(horizontal: size.padding * scale),
-      alignment: Alignment.center,
       decoration: BoxDecoration(color: color, border: border, borderRadius: BorderRadius.circular(size.radius * scale)),
-      child: child,
+      child: Center(widthFactor: 1, child: child),
     );
   }
 }
@@ -173,9 +179,11 @@ class _FormatWordmark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final heavy = _wordmarkStyle(size, scale, color, FontWeight.w600);
     final dolbyProduct = format.dolbyProduct;
-    if (dolbyProduct == null) return Text(format.shortLabel, maxLines: 1, style: heavy);
+    if (dolbyProduct == null) {
+      return Text(format.shortLabel, maxLines: 1, style: _wordmarkStyle(size, scale, color, FontWeight.w700));
+    }
+    final heavy = _wordmarkStyle(size, scale, color, FontWeight.w800);
     return Text.rich(
       TextSpan(
         children: [

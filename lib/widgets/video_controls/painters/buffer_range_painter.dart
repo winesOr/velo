@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
@@ -17,6 +19,7 @@ class BufferRangePainter extends CustomPainter {
   final bool heatmapEnabled;
   final double heatmapHeight;
   final List<BufferRange> skipRanges;
+  final double trackVerticalAlignment;
 
   BufferRangePainter({
     required this.ranges,
@@ -27,13 +30,18 @@ class BufferRangePainter extends CustomPainter {
     this.heatmapEnabled = true,
     this.heatmapHeight = 0,
     this.skipRanges = const [],
+    this.trackVerticalAlignment = 0.0,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
     const tickWidth = 1.0;
     final radius = trackHeight / 2;
-    final y = heatmapHeight + (size.height - heatmapHeight - trackHeight) / 2;
+    final trackAreaHeight = (size.height - heatmapHeight).clamp(0.0, double.infinity);
+    final minCenter = trackHeight / 2;
+    final maxCenter = math.max(minCenter, trackAreaHeight - minCenter);
+    final centerOffset = (trackAreaHeight * ((trackVerticalAlignment + 1.0) / 2.0)).clamp(minCenter, maxCenter);
+    final y = heatmapHeight + centerOffset - trackHeight / 2;
     final track = RRect.fromRectAndRadius(Rect.fromLTWH(0, y, size.width, trackHeight), Radius.circular(radius));
 
     final bgPaint = Paint()
@@ -120,6 +128,7 @@ class BufferRangePainter extends CustomPainter {
         oldDelegate.heatmapHeight != heatmapHeight ||
         oldDelegate.heatmapEnabled != heatmapEnabled ||
         oldDelegate.heatmap != heatmap ||
+        oldDelegate.trackVerticalAlignment != trackVerticalAlignment ||
         !listEquals(oldDelegate.skipRanges, skipRanges) ||
         oldDelegate.duration != duration ||
         !listEquals(oldDelegate.ranges, ranges) ||

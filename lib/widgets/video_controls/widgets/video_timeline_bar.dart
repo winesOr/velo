@@ -51,6 +51,10 @@ class VideoTimelineBar extends StatelessWidget {
   /// Optional UI-only position used while a remote/keyboard seek is pending.
   final Duration? previewPosition;
 
+  /// Mobile touch bottom-bar preset: places the visual track lower inside a
+  /// 44dp top-biased touch band so the gap above the transport row stays tight.
+  final bool compactTouchLayout;
+
   const VideoTimelineBar({
     super.key,
     required this.player,
@@ -70,6 +74,7 @@ class VideoTimelineBar extends StatelessWidget {
     this.thumbnailDataBuilder,
     this.showKeyRepeatThumbnail = false,
     this.previewPosition,
+    this.compactTouchLayout = false,
   });
 
   @override
@@ -122,13 +127,19 @@ class VideoTimelineBar extends StatelessWidget {
     Duration remaining,
     List<BufferRange> bufferRanges,
   ) {
+    Widget timestamp(Duration time) {
+      final text = _buildTimestamp(time);
+      return compactTouchLayout ? Padding(padding: const EdgeInsets.only(bottom: 4), child: text) : text;
+    }
+
     return Row(
+      crossAxisAlignment: compactTouchLayout ? CrossAxisAlignment.end : CrossAxisAlignment.center,
       children: [
-        _buildTimestamp(position),
+        timestamp(position),
         const SizedBox(width: 12),
         Expanded(child: _buildSlider(position, duration, bufferRanges)),
         const SizedBox(width: 12),
-        _buildTimestamp(remaining),
+        timestamp(remaining),
       ],
     );
   }
@@ -151,8 +162,15 @@ class VideoTimelineBar extends StatelessWidget {
     fontFeatures: [FontFeature.tabularFigures()],
   );
 
+  static const _compactTimestampStyle = TextStyle(
+    color: Colors.white,
+    fontSize: 13,
+    height: 1.2,
+    fontFeatures: [FontFeature.tabularFigures()],
+  );
+
   Widget _buildTimestamp(Duration time) {
-    return Text(formatDurationTimestamp(time), style: _timestampStyle);
+    return Text(formatDurationTimestamp(time), style: compactTouchLayout ? _compactTimestampStyle : _timestampStyle);
   }
 
   Widget _buildSlider(Duration position, Duration duration, List<BufferRange> bufferRanges) {
@@ -180,6 +198,8 @@ class VideoTimelineBar extends StatelessWidget {
         enabled: enabled,
         thumbnailDataBuilder: thumbnailDataBuilder,
         showKeyRepeatThumbnail: showKeyRepeatThumbnail,
+        minTapTargetHeight: compactTouchLayout ? 44.0 : 48.0,
+        trackVerticalAlignment: compactTouchLayout ? 0.45 : 0.0,
       ),
     );
   }

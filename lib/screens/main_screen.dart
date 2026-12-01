@@ -68,7 +68,6 @@ import '../providers/companion_remote_provider.dart';
 import '../utils/desktop_window_padding.dart';
 import '../utils/live_tv_deep_link.dart';
 import '../widgets/music/mini_player.dart';
-import '../widgets/navigation_label_fit.dart';
 import '../widgets/mobile_navigation_rail.dart';
 import '../widgets/side_navigation_rail.dart';
 import '../focus/dpad_navigator.dart';
@@ -88,7 +87,6 @@ import 'video_player_screen.dart';
 import 'profile/profile_teardown.dart';
 import '../services/system_shelf_service.dart';
 import '../watch_together/watch_together.dart';
-import '../widgets/press_feedback.dart';
 
 /// Provides access to the main screen's focus control.
 // MainScreenFocusScope and SideNavigationBleedBuilder live in
@@ -2145,80 +2143,9 @@ class _MainScreenState extends State<MainScreen>
     NavigationTabId.search,
   ];
 
-  Widget _buildBottomNavigationBar(BuildContext context, {required bool hideLabels}) {
-    if (!_isOffline) {
-      return FusionNavigation(
-        tabs: _getVisibleTabs(false),
-        selectedTab: _currentTab,
-        onSelected: _selectTab,
-        showLabels: !hideLabels,
-        onLibrariesLongPress: () => _showLibraryQuickPicker(context),
-      );
-    }
-    final tabs = _getBottomNavigationTabs(context);
-    final selectedIndex = tabs.indexWhere((tab) => tab.id == _currentTab);
-    final navigationBar = NavigationBar(
-      selectedIndex: selectedIndex >= 0 ? selectedIndex : 0,
-      onDestinationSelected: (i) {
-        if (i >= 0 && i < tabs.length) _selectTab(tabs[i].id);
-      },
-      labelBehavior: hideLabels
-          ? NavigationDestinationLabelBehavior.alwaysHide
-          : NavigationDestinationLabelBehavior.alwaysShow,
-      destinations: tabs.map((tab) => tab.toDestination()).toList(),
-    );
-
-    final librariesIndex = tabs.indexWhere((tab) => tab.id == NavigationTabId.libraries);
-    if (tabs.isEmpty) return navigationBar;
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (!constraints.hasBoundedWidth) return navigationBar;
-
-        // A destination gets an equal share of the bar and spends all of it on
-        // the label, so that share is what the labels have to fit into.
-        final itemWidth = constraints.maxWidth / tabs.length;
-        final bar = hideLabels
-            ? navigationBar
-            : NavigationLabelScale(
-                labels: [for (final tab in tabs) tab.getLabel()],
-                labelWidth: itemWidth,
-                style: navigationBarLabelStyle(context),
-                child: navigationBar,
-              );
-        if (librariesIndex < 0) return bar;
-
-        final isRtl = Directionality.of(context) == TextDirection.rtl;
-        final left = isRtl ? constraints.maxWidth - (itemWidth * (librariesIndex + 1)) : itemWidth * librariesIndex;
-
-        return Stack(
-          children: [
-            bar,
-            Positioned(
-              left: left,
-              top: 0,
-              bottom: 0,
-              width: itemWidth,
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                excludeFromSemantics: true,
-                onLongPress: () {
-                  Feedback.forLongPress(context);
-                  _showLibraryQuickPicker(context);
-                },
-                child: const SizedBox.expand(),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
   /// Report the mobile navigation area's rendered extent to the mini-player
   /// inset controller after this frame: the bottom bar's height in portrait,
-  /// the leading rail's width in landscape (the bar mixes NavigationBar,
-  /// optional offline banner, and label modes — measuring beats re-deriving).
+  /// or the leading rail's width in landscape.
   void _scheduleNavBarMeasure({required bool rail}) {
     final controller = _miniPlayerInsets;
     if (controller == null) return;
@@ -2455,8 +2382,9 @@ class _MainScreenState extends State<MainScreen>
   }
 
   Widget _buildPortraitShell(BuildContext context) {
+    final showingCachedHome = _isOffline && _hasCachedHomeContent && _currentTab == NavigationTabId.discover;
     return Scaffold(
-      extendBody: !_isOffline,
+      extendBody: !_isOffline || showingCachedHome,
       body: MainScreenFocusScope(
         focusSidebar: _focusSidebar,
         sideNavigationWidth: 0,
@@ -2470,49 +2398,25 @@ class _MainScreenState extends State<MainScreen>
         key: _navBarKey,
         mainAxisSize: .min,
         children: [
-          // Reconnect bar when offline
-          if (_isOffline && !(_hasCachedHomeContent && _currentTab == NavigationTabId.discover))
-            Material(
-              color: Theme.of(context).colorScheme.surfaceContainerHighest,
-              child: PressFeedbackInkWell(
-                onTap: _isReconnecting ? null : _triggerReconnect,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  child: Row(
-                    mainAxisAlignment: .center,
-                    children: [
-                      if (_isReconnecting)
-                        SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Theme.of(context).colorScheme.primary,
-                          ),
-                        )
-                      else
-                        AppIcon(Symbols.wifi_rounded, size: 18, color: Theme.of(context).colorScheme.primary),
-                      const SizedBox(width: 8),
-                      Text(
-                        t.common.reconnect,
-                        style: TextStyle(fontSize: 14, fontWeight: .w500, color: Theme.of(context).colorScheme.primary),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+          if (_isOffline && !showingCachedHome)
+            FilledButton.tonalIcon(
+              onPressed: _isReconnecting ? null : _triggerReconnect,
+              icon: _isReconnecting
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const AppIcon(Symbols.wifi_rounded, size: 18),
+              label: Text(t.common.reconnect),
             ),
           SettingValueBuilder<bool>(
             pref: SettingsService.showNavBarLabels,
             builder: (context, showNavBarLabels, _) {
-              final hideLabels = !showNavBarLabels;
-              // Re-measure whenever the bar's composition can change:
-              // this builder reruns on label toggles AND on every
-              // MainScreen rebuild (offline bar appearing/disappearing).
               _scheduleNavBarMeasure(rail: false);
-              return NavigationBarTheme(
-                data: NavigationBarTheme.of(context).copyWith(height: hideLabels ? 56 : null),
-                child: _buildBottomNavigationBar(context, hideLabels: hideLabels),
+              return FusionNavigation(
+                tabs: _getVisibleTabs(_isOffline),
+                selectedTab: _currentTab,
+                onSelected: _selectTab,
+                isOffline: _isOffline,
+                showLabels: showNavBarLabels,
+                onLibrariesLongPress: () => _showLibraryQuickPicker(context),
               );
             },
           ),
@@ -2591,6 +2495,7 @@ class _MainScreenState extends State<MainScreen>
                     tabs: _getVisibleTabs(_isOffline),
                     selectedTab: _currentTab,
                     isTv: true,
+                    isOffline: _isOffline,
                     focusNodes: _topNavigationNodes,
                     onSelected: (tab) {
                       _selectTab(tab);

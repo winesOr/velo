@@ -116,6 +116,7 @@ class PlaybackInitializationService {
     PlaybackInitializationOptions options, {
     bool preferOffline = false,
     bool requireOffline = false,
+    Future<PlaybackInitializationResult>? Function()? takeRecentDirectPlayback,
   }) async {
     final metadata = options.metadata;
     final serverId = metadata.serverId ?? client?.serverId;
@@ -189,14 +190,7 @@ class PlaybackInitializationService {
       throw PlaybackException(t.messages.noVideoUrl, reason: PlaybackFailureReason.noPlayableSource);
     }
 
-    PlaybackInitializationResult result;
-    try {
-      result = await client!.getPlaybackInitialization(options);
-    } catch (e) {
-      rethrow;
-    }
-
-    return result;
+    return takeRecentDirectPlayback?.call() ?? client!.getPlaybackInitialization(options);
   }
 
   /// Assemble a pure-offline result: local file + cached media info + sidecar

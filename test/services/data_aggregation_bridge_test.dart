@@ -1441,7 +1441,7 @@ void main() {
       final movieLatest = captured.singleWhere(
         (uri) => uri.path == '/Users/user-1/Items/Latest' && uri.queryParameters['ParentId'] == 'movies',
       );
-      expect(movieLatest.queryParameters['Fields'], 'Overview,DateCreated,Genres');
+      expect(movieLatest.queryParameters['Fields'], 'Overview,DateCreated,Genres,MediaStreams');
       expect(movieLatest.queryParameters.containsKey('EnableUserData'), isFalse);
     });
 

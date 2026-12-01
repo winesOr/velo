@@ -59,7 +59,7 @@ extension _PlexVideoControlsNavigationMethods on _PlexVideoControlsState {
           }
           _restartHideTimerForCurrentPlaybackState();
         },
-        onToggleDanmaku: _toggleDanmaku,
+        onToggleDanmaku: () => _toggleDanmaku(context, trackControlsState),
         danmakuEnabled: DanmakuSession.instance.enabled,
         trackControlsState: trackControlsState,
         onBack: widget.onBack,

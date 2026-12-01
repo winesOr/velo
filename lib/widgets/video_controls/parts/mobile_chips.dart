@@ -102,8 +102,12 @@ extension _PlexVideoControlsMobileChipMethods on _PlexVideoControlsState {
         .whenComplete(_startHideTimer);
   }
 
-  void _toggleDanmaku() {
+  void _toggleDanmaku(BuildContext context, TrackControlsState state) {
     final session = DanmakuSession.instance;
+    if (session.sourceLabel == null) {
+      _openPlayerDrawer(context, state, PlayerDrawerTab.danmaku);
+      return;
+    }
     unawaited(session.updateStyle(enabled: !session.enabled).then((_) => _setControlsState(() {})));
   }
 
