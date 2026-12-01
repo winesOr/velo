@@ -1771,8 +1771,8 @@ class _Translations$watchTogether$da extends Translations$watchTogether$en {
 	@override String get guestSwitchFailed => 'Kunne ikke skifte — indhold blev ikke fundet på denne server';
 	@override String get defaultDisplayName => 'Bruger';
 	@override late final _Translations$watchTogether$errors$da errors = _Translations$watchTogether$errors$da._(_root);
-	@override String get recentLabel => 'Seneste';
 	@override String get joinByCode => 'Deltag med kode';
+	@override String get recentLabel => 'Seneste';
 }
 
 // Path: downloads
@@ -4612,8 +4612,8 @@ extension on TranslationsDa {
 			'watchTogether.errors.invalidRelayResponse' => 'Relayserveren sendte et uventet svar',
 			'watchTogether.errors.sessionEnded' => 'Værten afsluttede rummet',
 			'watchTogether.errors.sessionUnavailable' => 'Kan ikke genoptage dette rum. Deltag i eller opret et rum for at fortsætte.',
-			'watchTogether.recentLabel' => 'Seneste',
 			'watchTogether.joinByCode' => 'Deltag med kode',
+			'watchTogether.recentLabel' => 'Seneste',
 			'downloads.title' => 'Downloads',
 			'downloads.manage' => 'Administrer',
 			'downloads.tvShows' => 'TV-serier',

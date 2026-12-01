@@ -1771,8 +1771,8 @@ class _Translations$watchTogether$sv extends Translations$watchTogether$en {
 	@override String get guestSwitchFailed => 'Kunde inte byta — innehåll hittades inte på denna server';
 	@override String get defaultDisplayName => 'Användare';
 	@override late final _Translations$watchTogether$errors$sv errors = _Translations$watchTogether$errors$sv._(_root);
-	@override String get recentLabel => 'Senaste';
 	@override String get joinByCode => 'Gå med med kod';
+	@override String get recentLabel => 'Senaste';
 }
 
 // Path: downloads
@@ -4612,8 +4612,8 @@ extension on TranslationsSv {
 			'watchTogether.errors.invalidRelayResponse' => 'Reläservern skickade ett oväntat svar',
 			'watchTogether.errors.sessionEnded' => 'Värden avslutade rummet',
 			'watchTogether.errors.sessionUnavailable' => 'Det går inte att återuppta rummet. Gå med i eller skapa ett rum för att fortsätta.',
-			'watchTogether.recentLabel' => 'Senaste',
 			'watchTogether.joinByCode' => 'Gå med med kod',
+			'watchTogether.recentLabel' => 'Senaste',
 			'downloads.title' => 'Nedladdningar',
 			'downloads.manage' => 'Hantera',
 			'downloads.tvShows' => 'TV-serier',

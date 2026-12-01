@@ -1771,8 +1771,8 @@ class _Translations$watchTogether$az extends Translations$watchTogether$en {
 	@override String get guestSwitchFailed => 'Keçid etmək olmadı — məzmun bu serverdə tapılmadı';
 	@override String get defaultDisplayName => 'İstifadəçi';
 	@override late final _Translations$watchTogether$errors$az errors = _Translations$watchTogether$errors$az._(_root);
-	@override String get recentLabel => 'Son';
 	@override String get joinByCode => 'Kodla qoşul';
+	@override String get recentLabel => 'Son';
 }
 
 // Path: downloads
@@ -4612,8 +4612,8 @@ extension on TranslationsAz {
 			'watchTogether.errors.invalidRelayResponse' => 'Rele serveri gözlənilməz cavab göndərdi',
 			'watchTogether.errors.sessionEnded' => 'Təşkilatçı otağı bitirdi',
 			'watchTogether.errors.sessionUnavailable' => 'Bu otağı davam etdirmək olmur. Davam etmək üçün otağa qoşulun və ya otaq yaradın.',
-			'watchTogether.recentLabel' => 'Son',
 			'watchTogether.joinByCode' => 'Kodla qoşul',
+			'watchTogether.recentLabel' => 'Son',
 			'downloads.title' => 'Yükləmələr',
 			'downloads.manage' => 'İdarə et',
 			'downloads.tvShows' => 'TV Şoular',

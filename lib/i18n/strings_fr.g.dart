@@ -1771,8 +1771,8 @@ class _Translations$watchTogether$fr extends Translations$watchTogether$en {
 	@override String get guestSwitchFailed => 'Impossible de changer — contenu introuvable sur ce serveur';
 	@override String get defaultDisplayName => 'Utilisateur';
 	@override late final _Translations$watchTogether$errors$fr errors = _Translations$watchTogether$errors$fr._(_root);
-	@override String get recentLabel => 'Récents';
 	@override String get joinByCode => 'Rejoindre avec un code';
+	@override String get recentLabel => 'Récents';
 }
 
 // Path: downloads
@@ -4612,8 +4612,8 @@ extension on TranslationsFr {
 			'watchTogether.errors.invalidRelayResponse' => 'Le serveur relais a renvoyé une réponse inattendue',
 			'watchTogether.errors.sessionEnded' => 'L’hôte a mis fin au salon',
 			'watchTogether.errors.sessionUnavailable' => 'Impossible de reprendre ce salon. Rejoignez ou créez un salon pour continuer.',
-			'watchTogether.recentLabel' => 'Récents',
 			'watchTogether.joinByCode' => 'Rejoindre avec un code',
+			'watchTogether.recentLabel' => 'Récents',
 			'downloads.title' => 'Téléchargements',
 			'downloads.manage' => 'Gérer',
 			'downloads.tvShows' => 'Séries TV',

@@ -1771,8 +1771,8 @@ class _Translations$watchTogether$es extends Translations$watchTogether$en {
 	@override String get guestSwitchFailed => 'No se pudo cambiar — contenido no encontrado en este servidor';
 	@override String get defaultDisplayName => 'Usuario';
 	@override late final _Translations$watchTogether$errors$es errors = _Translations$watchTogether$errors$es._(_root);
-	@override String get recentLabel => 'Recientes';
 	@override String get joinByCode => 'Unirse con código';
+	@override String get recentLabel => 'Recientes';
 }
 
 // Path: downloads
@@ -4612,8 +4612,8 @@ extension on TranslationsEs {
 			'watchTogether.errors.invalidRelayResponse' => 'El servidor de retransmisión envió una respuesta inesperada',
 			'watchTogether.errors.sessionEnded' => 'El anfitrión finalizó la sala',
 			'watchTogether.errors.sessionUnavailable' => 'No se puede reanudar esta sala. Únete a una sala o crea una para continuar.',
-			'watchTogether.recentLabel' => 'Recientes',
 			'watchTogether.joinByCode' => 'Unirse con código',
+			'watchTogether.recentLabel' => 'Recientes',
 			'downloads.title' => 'Descargas',
 			'downloads.manage' => 'Gestionar',
 			'downloads.tvShows' => 'Series de TV',

@@ -1789,8 +1789,8 @@ class _Translations$watchTogether$ru extends Translations$watchTogether$en {
 	@override String get guestSwitchFailed => 'Не удалось переключиться — содержимое не найдено на этом сервере';
 	@override String get defaultDisplayName => 'Пользователь';
 	@override late final _Translations$watchTogether$errors$ru errors = _Translations$watchTogether$errors$ru._(_root);
-	@override String get recentLabel => 'Недавние';
 	@override String get joinByCode => 'Присоединиться по коду';
+	@override String get recentLabel => 'Недавние';
 }
 
 // Path: downloads
@@ -4634,8 +4634,8 @@ extension on TranslationsRu {
 			'watchTogether.errors.invalidRelayResponse' => 'Сервер ретрансляции прислал неожиданный ответ',
 			'watchTogether.errors.sessionEnded' => 'Организатор завершил комнату',
 			'watchTogether.errors.sessionUnavailable' => 'Не удалось возобновить эту комнату. Присоединитесь к комнате или создайте её, чтобы продолжить.',
-			'watchTogether.recentLabel' => 'Недавние',
 			'watchTogether.joinByCode' => 'Присоединиться по коду',
+			'watchTogether.recentLabel' => 'Недавние',
 			'downloads.title' => 'Загрузки',
 			'downloads.manage' => 'Управление',
 			'downloads.tvShows' => 'Сериалы',

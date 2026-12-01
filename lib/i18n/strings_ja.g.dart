@@ -1762,8 +1762,8 @@ class _Translations$watchTogether$ja extends Translations$watchTogether$en {
 	@override String get guestSwitchFailed => '切り替えられません — このサーバーにコンテンツが見つかりません';
 	@override String get defaultDisplayName => 'ユーザー';
 	@override late final _Translations$watchTogether$errors$ja errors = _Translations$watchTogether$errors$ja._(_root);
-	@override String get recentLabel => '最近';
 	@override String get joinByCode => '招待コードで参加';
+	@override String get recentLabel => '最近';
 }
 
 // Path: downloads
@@ -4601,8 +4601,8 @@ extension on TranslationsJa {
 			'watchTogether.errors.invalidRelayResponse' => 'リレーサーバーから予期しない応答が返されました',
 			'watchTogether.errors.sessionEnded' => 'ホストがルームを終了しました',
 			'watchTogether.errors.sessionUnavailable' => 'このルームを再開できません。ルームに参加するか作成して続行してください。',
-			'watchTogether.recentLabel' => '最近',
 			'watchTogether.joinByCode' => '招待コードで参加',
+			'watchTogether.recentLabel' => '最近',
 			'downloads.title' => 'ダウンロード',
 			'downloads.manage' => '管理',
 			'downloads.tvShows' => 'テレビ番組',

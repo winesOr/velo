@@ -1789,8 +1789,8 @@ class _Translations$watchTogether$pl extends Translations$watchTogether$en {
 	@override String get guestSwitchFailed => 'Nie można przełączyć — nie znaleziono treści na tym serwerze';
 	@override String get defaultDisplayName => 'Użytkownik';
 	@override late final _Translations$watchTogether$errors$pl errors = _Translations$watchTogether$errors$pl._(_root);
-	@override String get recentLabel => 'Ostatnie';
 	@override String get joinByCode => 'Dołącz za pomocą kodu';
+	@override String get recentLabel => 'Ostatnie';
 }
 
 // Path: downloads
@@ -4634,8 +4634,8 @@ extension on TranslationsPl {
 			'watchTogether.errors.invalidRelayResponse' => 'Serwer pośredniczący wysłał nieoczekiwaną odpowiedź',
 			'watchTogether.errors.sessionEnded' => 'Gospodarz zakończył pokój',
 			'watchTogether.errors.sessionUnavailable' => 'Nie można wznowić tego pokoju. Dołącz do pokoju lub utwórz go, aby kontynuować.',
-			'watchTogether.recentLabel' => 'Ostatnie',
 			'watchTogether.joinByCode' => 'Dołącz za pomocą kodu',
+			'watchTogether.recentLabel' => 'Ostatnie',
 			'downloads.title' => 'Pobrania',
 			'downloads.manage' => 'Zarządzaj',
 			'downloads.tvShows' => 'Seriale TV',

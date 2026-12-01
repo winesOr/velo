@@ -1771,8 +1771,8 @@ class _Translations$watchTogether$de extends Translations$watchTogether$en {
 	@override String get guestSwitchFailed => 'Wechsel fehlgeschlagen — Inhalt auf diesem Server nicht gefunden';
 	@override String get defaultDisplayName => 'Benutzer';
 	@override late final _Translations$watchTogether$errors$de errors = _Translations$watchTogether$errors$de._(_root);
-	@override String get recentLabel => 'Zuletzt';
 	@override String get joinByCode => 'Mit Code beitreten';
+	@override String get recentLabel => 'Zuletzt';
 }
 
 // Path: downloads
@@ -4612,8 +4612,8 @@ extension on TranslationsDe {
 			'watchTogether.errors.invalidRelayResponse' => 'Der Relay-Server hat eine unerwartete Antwort gesendet',
 			'watchTogether.errors.sessionEnded' => 'Der Host hat den Raum beendet',
 			'watchTogether.errors.sessionUnavailable' => 'Dieser Raum kann nicht fortgesetzt werden. Tritt einem Raum bei oder erstelle einen, um fortzufahren.',
-			'watchTogether.recentLabel' => 'Zuletzt',
 			'watchTogether.joinByCode' => 'Mit Code beitreten',
+			'watchTogether.recentLabel' => 'Zuletzt',
 			'downloads.title' => 'Downloads',
 			'downloads.manage' => 'Verwalten',
 			'downloads.tvShows' => 'Serien',

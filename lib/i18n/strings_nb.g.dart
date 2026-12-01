@@ -1771,8 +1771,8 @@ class _Translations$watchTogether$nb extends Translations$watchTogether$en {
 	@override String get guestSwitchFailed => 'Kunne ikke bytte — innhold ble ikke funnet på denne serveren';
 	@override String get defaultDisplayName => 'Bruker';
 	@override late final _Translations$watchTogether$errors$nb errors = _Translations$watchTogether$errors$nb._(_root);
-	@override String get recentLabel => 'Nylige';
 	@override String get joinByCode => 'Bli med med kode';
+	@override String get recentLabel => 'Nylige';
 }
 
 // Path: downloads
@@ -4612,8 +4612,8 @@ extension on TranslationsNb {
 			'watchTogether.errors.invalidRelayResponse' => 'Reléserveren sendte et uventet svar',
 			'watchTogether.errors.sessionEnded' => 'Verten avsluttet rommet',
 			'watchTogether.errors.sessionUnavailable' => 'Kan ikke gjenoppta dette rommet. Bli med i eller opprett et rom for å fortsette.',
-			'watchTogether.recentLabel' => 'Nylige',
 			'watchTogether.joinByCode' => 'Bli med med kode',
+			'watchTogether.recentLabel' => 'Nylige',
 			'downloads.title' => 'Nedlastinger',
 			'downloads.manage' => 'Administrer',
 			'downloads.tvShows' => 'TV-serier',

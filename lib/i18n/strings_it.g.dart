@@ -1771,8 +1771,8 @@ class _Translations$watchTogether$it extends Translations$watchTogether$en {
 	@override String get guestSwitchFailed => 'Impossibile cambiare — contenuto non trovato su questo server';
 	@override String get defaultDisplayName => 'Utente';
 	@override late final _Translations$watchTogether$errors$it errors = _Translations$watchTogether$errors$it._(_root);
-	@override String get recentLabel => 'Recenti';
 	@override String get joinByCode => 'Partecipa con codice';
+	@override String get recentLabel => 'Recenti';
 }
 
 // Path: downloads
@@ -4612,8 +4612,8 @@ extension on TranslationsIt {
 			'watchTogether.errors.invalidRelayResponse' => 'Il server relay ha inviato una risposta imprevista',
 			'watchTogether.errors.sessionEnded' => 'L’host ha terminato la stanza',
 			'watchTogether.errors.sessionUnavailable' => 'Impossibile riprendere questa stanza. Partecipa a una stanza o creane una per continuare.',
-			'watchTogether.recentLabel' => 'Recenti',
 			'watchTogether.joinByCode' => 'Partecipa con codice',
+			'watchTogether.recentLabel' => 'Recenti',
 			'downloads.title' => 'Download',
 			'downloads.manage' => 'Gestisci',
 			'downloads.tvShows' => 'Serie TV',

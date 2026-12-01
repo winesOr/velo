@@ -1771,8 +1771,8 @@ class _Translations$watchTogether$bg extends Translations$watchTogether$en {
 	@override String get guestSwitchFailed => 'Превключването не е възможно — съдържанието не е намерено на този сървър';
 	@override String get defaultDisplayName => 'Потребител';
 	@override late final _Translations$watchTogether$errors$bg errors = _Translations$watchTogether$errors$bg._(_root);
-	@override String get recentLabel => 'Скорошни';
 	@override String get joinByCode => 'Присъедини се с код';
+	@override String get recentLabel => 'Скорошни';
 }
 
 // Path: downloads
@@ -4612,8 +4612,8 @@ extension on TranslationsBg {
 			'watchTogether.errors.invalidRelayResponse' => 'Релейният сървър изпрати неочакван отговор',
 			'watchTogether.errors.sessionEnded' => 'Организаторът прекрати стаята',
 			'watchTogether.errors.sessionUnavailable' => 'Тази стая не може да бъде възобновена. Присъединете се към стая или създайте нова, за да продължите.',
-			'watchTogether.recentLabel' => 'Скорошни',
 			'watchTogether.joinByCode' => 'Присъедини се с код',
+			'watchTogether.recentLabel' => 'Скорошни',
 			'downloads.title' => 'Изтегляния',
 			'downloads.manage' => 'Управление',
 			'downloads.tvShows' => 'ТВ сериали',

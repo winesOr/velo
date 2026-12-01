@@ -1771,8 +1771,8 @@ class _Translations$watchTogether$kk extends Translations$watchTogether$en {
 	@override String get guestSwitchFailed => 'Ауысу мүмкін болмады — мазмұн табылмады';
 	@override String get defaultDisplayName => 'Пайдаланушы';
 	@override late final _Translations$watchTogether$errors$kk errors = _Translations$watchTogether$errors$kk._(_root);
-	@override String get recentLabel => 'Соңғы';
 	@override String get joinByCode => 'Кодпен қосылу';
+	@override String get recentLabel => 'Соңғы';
 }
 
 // Path: downloads
@@ -4612,8 +4612,8 @@ extension on TranslationsKk {
 			'watchTogether.errors.invalidRelayResponse' => 'Реле сервері күтпеген жауап жіберді',
 			'watchTogether.errors.sessionEnded' => 'Ұйымдастырушы бөлмені аяқтады',
 			'watchTogether.errors.sessionUnavailable' => 'Бұл бөлмені жалғастыру мүмкін емес. Жалғастыру үшін бөлмеге қосылыңыз немесе бөлме жасаңыз.',
-			'watchTogether.recentLabel' => 'Соңғы',
 			'watchTogether.joinByCode' => 'Кодпен қосылу',
+			'watchTogether.recentLabel' => 'Соңғы',
 			'downloads.title' => 'Жүктеулер',
 			'downloads.manage' => 'Басқару',
 			'downloads.tvShows' => 'TV Шоулар',

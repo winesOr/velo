@@ -1771,8 +1771,8 @@ class _Translations$watchTogether$uz extends Translations$watchTogether$en {
 	@override String get guestSwitchFailed => 'Oʻtib boʻlmadi — kontent topilmadi';
 	@override String get defaultDisplayName => 'Foydalanuvchi';
 	@override late final _Translations$watchTogether$errors$uz errors = _Translations$watchTogether$errors$uz._(_root);
-	@override String get recentLabel => 'Yaqindagi';
 	@override String get joinByCode => 'Kod bilan qoʻshilish';
+	@override String get recentLabel => 'Yaqindagi';
 }
 
 // Path: downloads
@@ -4612,8 +4612,8 @@ extension on TranslationsUz {
 			'watchTogether.errors.invalidRelayResponse' => 'Rele serveri kutilmagan javob yubordi',
 			'watchTogether.errors.sessionEnded' => 'Tashkilotchi xonani tugatdi',
 			'watchTogether.errors.sessionUnavailable' => 'Bu xonani davom ettirib boʻlmaydi. Davom etish uchun xonaga qoʻshiling yoki xona yarating.',
-			'watchTogether.recentLabel' => 'Yaqindagi',
 			'watchTogether.joinByCode' => 'Kod bilan qoʻshilish',
+			'watchTogether.recentLabel' => 'Yaqindagi',
 			'downloads.title' => 'Yuklamalar',
 			'downloads.manage' => 'Boshqarish',
 			'downloads.tvShows' => 'TV Shoular',

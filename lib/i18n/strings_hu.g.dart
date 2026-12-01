@@ -1771,8 +1771,8 @@ class _Translations$watchTogether$hu extends Translations$watchTogether$en {
 	@override String get guestSwitchFailed => 'Nem sikerült a váltás — a tartalom nem található ezen a szerveren';
 	@override String get defaultDisplayName => 'Felhasználó';
 	@override late final _Translations$watchTogether$errors$hu errors = _Translations$watchTogether$errors$hu._(_root);
-	@override String get recentLabel => 'Legutóbbi';
 	@override String get joinByCode => 'Csatlakozás kóddal';
+	@override String get recentLabel => 'Legutóbbi';
 }
 
 // Path: downloads
@@ -4612,8 +4612,8 @@ extension on TranslationsHu {
 			'watchTogether.errors.invalidRelayResponse' => 'A relészerver váratlan választ küldött',
 			'watchTogether.errors.sessionEnded' => 'A házigazda befejezte a szobát',
 			'watchTogether.errors.sessionUnavailable' => 'Ez a szoba nem folytatható. A folytatáshoz csatlakozz egy szobához vagy hozz létre egyet.',
-			'watchTogether.recentLabel' => 'Legutóbbi',
 			'watchTogether.joinByCode' => 'Csatlakozás kóddal',
+			'watchTogether.recentLabel' => 'Legutóbbi',
 			'downloads.title' => 'Letöltések',
 			'downloads.manage' => 'Kezelés',
 			'downloads.tvShows' => 'TV-sorozatok',

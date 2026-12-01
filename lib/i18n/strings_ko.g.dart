@@ -1762,8 +1762,8 @@ class _Translations$watchTogether$ko extends Translations$watchTogether$en {
 	@override String get guestSwitchFailed => '전환할 수 없음 — 이 서버에서 콘텐츠를 찾을 수 없습니다';
 	@override String get defaultDisplayName => '사용자';
 	@override late final _Translations$watchTogether$errors$ko errors = _Translations$watchTogether$errors$ko._(_root);
-	@override String get recentLabel => '최근';
 	@override String get joinByCode => '초대 코드로 참여';
+	@override String get recentLabel => '최근';
 }
 
 // Path: downloads
@@ -4601,8 +4601,8 @@ extension on TranslationsKo {
 			'watchTogether.errors.invalidRelayResponse' => '릴레이 서버가 예기치 않은 응답을 보냈습니다',
 			'watchTogether.errors.sessionEnded' => '호스트가 방을 종료했습니다',
 			'watchTogether.errors.sessionUnavailable' => '이 방을 재개할 수 없습니다. 방에 참여하거나 만들어 계속하세요.',
-			'watchTogether.recentLabel' => '최근',
 			'watchTogether.joinByCode' => '초대 코드로 참여',
+			'watchTogether.recentLabel' => '최근',
 			'downloads.title' => '다운로드',
 			'downloads.manage' => '관리',
 			'downloads.tvShows' => 'TV 프로그램',

@@ -1771,8 +1771,8 @@ class _Translations$watchTogether$tr extends Translations$watchTogether$en {
 	@override String get guestSwitchFailed => 'Geçiş yapılamadı — içerik bu sunucuda bulunamadı';
 	@override String get defaultDisplayName => 'Kullanıcı';
 	@override late final _Translations$watchTogether$errors$tr errors = _Translations$watchTogether$errors$tr._(_root);
-	@override String get recentLabel => 'Son';
 	@override String get joinByCode => 'Kodla Katıl';
+	@override String get recentLabel => 'Son';
 }
 
 // Path: downloads
@@ -4612,8 +4612,8 @@ extension on TranslationsTr {
 			'watchTogether.errors.invalidRelayResponse' => 'Aktarıcı sunucusu beklenmeyen bir yanıt gönderdi',
 			'watchTogether.errors.sessionEnded' => 'Kurucu odayı sonlandırdı',
 			'watchTogether.errors.sessionUnavailable' => 'Bu oda sürdürülemiyor. Devam etmek için bir odaya katılın veya oda oluşturun.',
-			'watchTogether.recentLabel' => 'Son',
 			'watchTogether.joinByCode' => 'Kodla Katıl',
+			'watchTogether.recentLabel' => 'Son',
 			'downloads.title' => 'İndirmeler',
 			'downloads.manage' => 'Yönet',
 			'downloads.tvShows' => 'TV Dizileri',

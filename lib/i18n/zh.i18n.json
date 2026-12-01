@@ -979,7 +979,6 @@
   "messages": {
     "removingFromContinueWatching": "正在移出继续观看…",
     "pendingRemoval": "即将删除或移除…",
-
     "addedToFavorites": "已收藏",
     "removedFromFavorites": "已取消收藏",
     "markedAsWatched": "已标记为已观看",

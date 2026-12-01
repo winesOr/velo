@@ -1771,8 +1771,8 @@ class _Translations$watchTogether$nl extends Translations$watchTogether$en {
 	@override String get guestSwitchFailed => 'Kon niet schakelen — inhoud niet gevonden op deze server';
 	@override String get defaultDisplayName => 'Gebruiker';
 	@override late final _Translations$watchTogether$errors$nl errors = _Translations$watchTogether$errors$nl._(_root);
-	@override String get recentLabel => 'Recent';
 	@override String get joinByCode => 'Deelnemen met code';
+	@override String get recentLabel => 'Recent';
 }
 
 // Path: downloads
@@ -4612,8 +4612,8 @@ extension on TranslationsNl {
 			'watchTogether.errors.invalidRelayResponse' => 'De relayserver heeft een onverwacht antwoord verzonden',
 			'watchTogether.errors.sessionEnded' => 'De host heeft de kamer beëindigd',
 			'watchTogether.errors.sessionUnavailable' => 'Kan deze kamer niet hervatten. Neem deel aan of maak een kamer om door te gaan.',
-			'watchTogether.recentLabel' => 'Recent',
 			'watchTogether.joinByCode' => 'Deelnemen met code',
+			'watchTogether.recentLabel' => 'Recent',
 			'downloads.title' => 'Downloads',
 			'downloads.manage' => 'Beheren',
 			'downloads.tvShows' => 'Series',
