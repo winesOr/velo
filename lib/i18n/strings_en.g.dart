@@ -814,6 +814,30 @@ class Translations$settings$en {
 	/// en: 'Blur ${blur} · Density ${opacity}%'
 	String frostedGlassSummary({required Object blur, required Object opacity}) => 'Blur ${blur} · Density ${opacity}%';
 
+	/// en: 'Glass Quality'
+	String get frostedGlassMode => 'Glass Quality';
+
+	/// en: 'Off'
+	String get frostedGlassModeOff => 'Off';
+
+	/// en: 'Auto'
+	String get frostedGlassModeAuto => 'Auto';
+
+	/// en: 'Light'
+	String get frostedGlassModeMinimal => 'Light';
+
+	/// en: 'Standard'
+	String get frostedGlassModeStandard => 'Standard';
+
+	/// en: 'High'
+	String get frostedGlassModePremium => 'High';
+
+	/// en: 'Off'
+	String get frostedGlassSummaryOff => 'Off';
+
+	/// en: 'Glass effects are turned off. Surfaces use solid panels.'
+	String get frostedGlassOffNotice => 'Glass effects are turned off. Surfaces use solid panels.';
+
 	/// en: 'Presets'
 	String get frostedGlassPresets => 'Presets';
 
@@ -3408,8 +3432,41 @@ class Translations$connections$en {
 	/// en: 'Connections'
 	String get sectionTitle => 'Connections';
 
-	/// en: 'Add connection'
-	String get addConnection => 'Add connection';
+	/// en: 'Add server or account'
+	String get addConnection => 'Add server or account';
+
+	/// en: 'Sign in as another user'
+	String get anotherUser => 'Sign in as another user';
+
+	/// en: 'Current browsing account'
+	String get currentBrowsingAccount => 'Current browsing account';
+
+	/// en: 'Use for browsing'
+	String get useForBrowsing => 'Use for browsing';
+
+	/// en: 'Profile default'
+	String get profileDefault => 'Profile default';
+
+	/// en: 'Servers (${servers}) · Accounts (${accounts})'
+	String serverAccountSummary({required Object servers, required Object accounts}) => 'Servers (${servers}) · Accounts (${accounts})';
+
+	/// en: 'Account added'
+	String get accountAdded => 'Account added';
+
+	/// en: 'Browse ${server} as ${user}?'
+	String switchAfterSignIn({required Object server, required Object user}) => 'Browse ${server} as ${user}?';
+
+	/// en: 'Keep current account'
+	String get keepBrowsingAccount => 'Keep current account';
+
+	/// en: 'Could not switch accounts. Try again.'
+	String get switchAccountFailed => 'Could not switch accounts. Try again.';
+
+	/// en: 'Approve this new code as ${user} to renew the saved device.'
+	String confirmExistingDevice({required Object user}) => 'Approve this new code as ${user} to renew the saved device.';
+
+	/// en: 'The approving account changed. Start sign-in again.'
+	String get accountChangedDuringRenewal => 'The approving account changed. Start sign-in again.';
 
 	/// en: 'Sign in with Plex or connect a Jellyfin or Emby server'
 	String get addConnectionSubtitleNoProfile => 'Sign in with Plex or connect a Jellyfin or Emby server';
@@ -9049,6 +9106,14 @@ extension on Translations {
 			'settings.frostedGlass' => 'Frosted Glass',
 			'settings.frostedGlassDescription' => 'Adjust backdrop blur, surface translucency, and etched frost texture',
 			'settings.frostedGlassSummary' => ({required Object blur, required Object opacity}) => 'Blur ${blur} · Density ${opacity}%',
+			'settings.frostedGlassMode' => 'Glass Quality',
+			'settings.frostedGlassModeOff' => 'Off',
+			'settings.frostedGlassModeAuto' => 'Auto',
+			'settings.frostedGlassModeMinimal' => 'Light',
+			'settings.frostedGlassModeStandard' => 'Standard',
+			'settings.frostedGlassModePremium' => 'High',
+			'settings.frostedGlassSummaryOff' => 'Off',
+			'settings.frostedGlassOffNotice' => 'Glass effects are turned off. Surfaces use solid panels.',
 			'settings.frostedGlassPresets' => 'Presets',
 			'settings.frostedGlassPresetCrystal' => 'Crystal',
 			'settings.frostedGlassPresetBalanced' => 'Balanced',
@@ -9314,6 +9379,8 @@ extension on Translations {
 			'settings.window' => 'Window',
 			'settings.liveTv' => 'Live TV',
 			'settings.player' => 'Player',
+			_ => null,
+		} ?? switch (path) {
 			'settings.videoAndDisplay' => 'Video & Display',
 			'settings.audio' => 'Audio',
 			'settings.quality' => 'Quality',
@@ -9322,8 +9389,6 @@ extension on Translations {
 			'settings.behavior' => 'Behavior',
 			'settings.gestures' => 'Gestures',
 			'settings.gestureBrightnessSwipe' => 'Brightness Swipe',
-			_ => null,
-		} ?? switch (path) {
 			'settings.gestureBrightnessSwipeDescription' => 'Swipe up or down on the left edge to adjust brightness',
 			'settings.gestureVolumeSwipe' => 'Volume Swipe',
 			'settings.gestureVolumeSwipeDescription' => 'Swipe up or down on the right edge to adjust volume',
@@ -9828,6 +9893,8 @@ extension on Translations {
 			'subtitlingStyling.positionTop' => 'Top',
 			'subtitlingStyling.positionBottom' => 'Bottom',
 			'subtitlingStyling.useMargins' => 'Use margins',
+			_ => null,
+		} ?? switch (path) {
 			'subtitlingStyling.useMarginsDescription' => 'Allow text subtitles in the space outside the video. Styled subtitles may keep their original placement.',
 			'subtitlingStyling.anchorToScreen' => 'Anchor to Screen',
 			'subtitlingStyling.anchorToScreenDescription' => 'Show text subtitles in the black bars below widescreen video',
@@ -9836,8 +9903,6 @@ extension on Translations {
 			'subtitlingStyling.renderResolution' => 'Render Resolution',
 			'subtitlingStyling.renderResolutionScreen' => 'Screen resolution',
 			'subtitlingStyling.renderResolutionVideo' => 'Video resolution',
-			_ => null,
-		} ?? switch (path) {
 			'mpvConfig.title' => 'mpv.conf',
 			'mpvConfig.description' => 'Advanced video player settings',
 			'mpvConfig.presets' => 'Presets',
@@ -9923,7 +9988,18 @@ extension on Translations {
 			'profiles.pinsDontMatch' => 'PINs don\'t match',
 			'profiles.tokenIdentityMismatch' => 'The Plex profile token resolved to an unexpected server',
 			'connections.sectionTitle' => 'Connections',
-			'connections.addConnection' => 'Add connection',
+			'connections.addConnection' => 'Add server or account',
+			'connections.anotherUser' => 'Sign in as another user',
+			'connections.currentBrowsingAccount' => 'Current browsing account',
+			'connections.useForBrowsing' => 'Use for browsing',
+			'connections.profileDefault' => 'Profile default',
+			'connections.serverAccountSummary' => ({required Object servers, required Object accounts}) => 'Servers (${servers}) · Accounts (${accounts})',
+			'connections.accountAdded' => 'Account added',
+			'connections.switchAfterSignIn' => ({required Object server, required Object user}) => 'Browse ${server} as ${user}?',
+			'connections.keepBrowsingAccount' => 'Keep current account',
+			'connections.switchAccountFailed' => 'Could not switch accounts. Try again.',
+			'connections.confirmExistingDevice' => ({required Object user}) => 'Approve this new code as ${user} to renew the saved device.',
+			'connections.accountChangedDuringRenewal' => 'The approving account changed. Start sign-in again.',
 			'connections.addConnectionSubtitleNoProfile' => 'Sign in with Plex or connect a Jellyfin or Emby server',
 			'connections.addConnectionSubtitleScoped' => ({required Object displayName}) => 'Add to ${displayName}: Plex, Jellyfin, Emby, or another profile connection',
 			'connections.sessionExpiredOne' => ({required Object name}) => 'Session expired for ${name}',
@@ -10331,6 +10407,8 @@ extension on Translations {
 			'explore.format.ova' => 'OVA',
 			'explore.format.ona' => 'ONA',
 			'explore.format.music' => 'Music',
+			_ => null,
+		} ?? switch (path) {
 			'explore.format.other' => 'Other',
 			'explore.sourceMaterial.original' => 'Original',
 			'explore.sourceMaterial.manga' => 'Manga',
@@ -10350,8 +10428,6 @@ extension on Translations {
 			'explore.relation.prequel' => 'Prequel',
 			'explore.relation.sequel' => 'Sequel',
 			'explore.relation.sideStory' => 'Side story',
-			_ => null,
-		} ?? switch (path) {
 			'explore.relation.spinOff' => 'Spin-off',
 			'explore.relation.alternativeVersion' => 'Alternative version',
 			'explore.relation.summary' => 'Summary',
@@ -10845,6 +10921,8 @@ extension on Translations {
 			'companionRemote.session.serverStoppedDescription' => 'Start the server to allow mobile devices to connect',
 			'companionRemote.session.usePhoneToControl' => 'Use your mobile device to control this app',
 			'companionRemote.session.startServer' => 'Start Server',
+			_ => null,
+		} ?? switch (path) {
 			'companionRemote.session.stopServer' => 'Stop Server',
 			'companionRemote.session.minimize' => 'Minimize',
 			'companionRemote.session.manualAddressHint' => 'Manual connection address:',
@@ -10864,8 +10942,6 @@ extension on Translations {
 			'companionRemote.pairing.authFailed' => 'Authentication failed. Both devices need the same Plex account.',
 			'companionRemote.pairing.failedToConnect' => ({required Object error}) => 'Failed to connect: ${error}',
 			'companionRemote.remote.disconnectConfirm' => 'Do you want to disconnect from the remote session?',
-			_ => null,
-		} ?? switch (path) {
 			'companionRemote.remote.reconnecting' => 'Reconnecting...',
 			'companionRemote.remote.attemptOf' => ({required Object current}) => 'Attempt ${current} of 5',
 			'companionRemote.remote.retryNow' => 'Retry Now',
@@ -11359,6 +11435,8 @@ extension on Translations {
 			'detailPlayback.unavailable' => 'Not available',
 			'detailPlayback.loadFailed' => 'Could not load playback options',
 			'routes.unreachable' => 'Could not connect to this route. Check the address and port.',
+			_ => null,
+		} ?? switch (path) {
 			'routes.identityMismatch' => 'This address belongs to a different server.',
 			'routes.authenticationFailed' => 'This route refused authentication. Check server access.',
 			'routes.title' => 'Routes',
@@ -11378,8 +11456,6 @@ extension on Translations {
 			'routes.port' => 'Port',
 			'routes.nameError' => 'Enter a name of 1–40 characters',
 			'routes.addressError' => 'Use HTTP(S) without credentials, path, query, fragment or port',
-			_ => null,
-		} ?? switch (path) {
 			'routes.portError' => 'Enter an integer from 1 to 65535',
 			'routes.identityNotice' => 'Saving verifies the server identity without sending your token. No speed test is performed.',
 			'routes.saveFailed' => 'Could not save the route. Verify the server address and access, then try again.',

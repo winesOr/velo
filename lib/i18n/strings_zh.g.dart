@@ -377,6 +377,14 @@ class Translations$settings$zh extends Translations$settings$en {
 	@override String get frostedGlass => '磨砂玻璃';
 	@override String get frostedGlassDescription => '调整背景模糊半径、底色通透度与微晶磨砂质感';
 	@override String frostedGlassSummary({required Object blur, required Object opacity}) => '模糊 ${blur} · 浓度 ${opacity}%';
+	@override String get frostedGlassMode => '玻璃品质';
+	@override String get frostedGlassModeOff => '关闭';
+	@override String get frostedGlassModeAuto => '自动';
+	@override String get frostedGlassModeMinimal => '轻量';
+	@override String get frostedGlassModeStandard => '标准';
+	@override String get frostedGlassModePremium => '高质量';
+	@override String get frostedGlassSummaryOff => '已关闭';
+	@override String get frostedGlassOffNotice => '玻璃效果已关闭，界面将使用纯色面板。';
 	@override String get frostedGlassPresets => '风格预设';
 	@override String get frostedGlassPresetCrystal => '通透流光';
 	@override String get frostedGlassPresetBalanced => '温润磨砂';
@@ -1337,7 +1345,18 @@ class Translations$connections$zh extends Translations$connections$en {
 
 	// Translations
 	@override String get sectionTitle => '连接';
-	@override String get addConnection => '添加连接';
+	@override String get addConnection => '添加服务器或账号';
+	@override String get anotherUser => '登录另一个用户';
+	@override String get currentBrowsingAccount => '本服当前浏览账号';
+	@override String get useForBrowsing => '切换为本服浏览账号';
+	@override String get profileDefault => '用户资料默认连接';
+	@override String serverAccountSummary({required Object servers, required Object accounts}) => '${servers} 台服务器 · ${accounts} 个账号';
+	@override String get accountAdded => '已添加账号';
+	@override String switchAfterSignIn({required Object user, required Object server}) => '现在以 ${user} 的身份浏览 ${server} 吗？';
+	@override String get keepBrowsingAccount => '保留当前账号';
+	@override String get switchAccountFailed => '账号切换失败，请重试。';
+	@override String confirmExistingDevice({required Object user}) => '请以 ${user} 的身份批准这个新验证码，以续签原设备会话。';
+	@override String get accountChangedDuringRenewal => '两次认证的账号不同，请重新登录。';
 	@override String get addConnectionSubtitleNoProfile => '使用 Plex 登录，或连接 Jellyfin 或 Emby 服务器';
 	@override String addConnectionSubtitleScoped({required Object displayName}) => '添加到 ${displayName}：Plex、Jellyfin、Emby，或其他用户资料的连接';
 	@override String sessionExpiredOne({required Object name}) => '${name} 的会话已过期';
@@ -3878,6 +3897,14 @@ extension on TranslationsZh {
 			'settings.frostedGlass' => '磨砂玻璃',
 			'settings.frostedGlassDescription' => '调整背景模糊半径、底色通透度与微晶磨砂质感',
 			'settings.frostedGlassSummary' => ({required Object blur, required Object opacity}) => '模糊 ${blur} · 浓度 ${opacity}%',
+			'settings.frostedGlassMode' => '玻璃品质',
+			'settings.frostedGlassModeOff' => '关闭',
+			'settings.frostedGlassModeAuto' => '自动',
+			'settings.frostedGlassModeMinimal' => '轻量',
+			'settings.frostedGlassModeStandard' => '标准',
+			'settings.frostedGlassModePremium' => '高质量',
+			'settings.frostedGlassSummaryOff' => '已关闭',
+			'settings.frostedGlassOffNotice' => '玻璃效果已关闭，界面将使用纯色面板。',
 			'settings.frostedGlassPresets' => '风格预设',
 			'settings.frostedGlassPresetCrystal' => '通透流光',
 			'settings.frostedGlassPresetBalanced' => '温润磨砂',
@@ -4143,6 +4170,8 @@ extension on TranslationsZh {
 			'settings.window' => '窗口',
 			'settings.liveTv' => '直播电视',
 			'settings.player' => '播放器',
+			_ => null,
+		} ?? switch (path) {
 			'settings.videoAndDisplay' => '视频与显示',
 			'settings.audio' => '音频',
 			'settings.quality' => '画质',
@@ -4151,8 +4180,6 @@ extension on TranslationsZh {
 			'settings.behavior' => '行为',
 			'settings.gestures' => '手势',
 			'settings.gestureBrightnessSwipe' => '亮度滑动',
-			_ => null,
-		} ?? switch (path) {
 			'settings.gestureBrightnessSwipeDescription' => '在屏幕左边缘上下滑动以调节亮度',
 			'settings.gestureVolumeSwipe' => '音量滑动',
 			'settings.gestureVolumeSwipeDescription' => '在屏幕右边缘上下滑动以调节音量',
@@ -4657,6 +4684,8 @@ extension on TranslationsZh {
 			'subtitlingStyling.positionTop' => '顶部',
 			'subtitlingStyling.positionBottom' => '底部',
 			'subtitlingStyling.useMargins' => '使用边距',
+			_ => null,
+		} ?? switch (path) {
 			'subtitlingStyling.useMarginsDescription' => '允许文字字幕显示在视频画面之外的区域。样式字幕可能保留其原始位置。',
 			'subtitlingStyling.anchorToScreen' => '锚定到屏幕',
 			'subtitlingStyling.anchorToScreenDescription' => '在宽屏视频下方的黑边中显示文本字幕',
@@ -4665,8 +4694,6 @@ extension on TranslationsZh {
 			'subtitlingStyling.renderResolution' => '渲染分辨率',
 			'subtitlingStyling.renderResolutionScreen' => '屏幕分辨率',
 			'subtitlingStyling.renderResolutionVideo' => '视频分辨率',
-			_ => null,
-		} ?? switch (path) {
 			'mpvConfig.title' => 'mpv 配置',
 			'mpvConfig.description' => '高级视频播放器设置',
 			'mpvConfig.presets' => '预设',
@@ -4752,7 +4779,18 @@ extension on TranslationsZh {
 			'profiles.pinsDontMatch' => 'PIN 不匹配',
 			'profiles.tokenIdentityMismatch' => 'Plex 用户资料令牌解析到了非预期服务器',
 			'connections.sectionTitle' => '连接',
-			'connections.addConnection' => '添加连接',
+			'connections.addConnection' => '添加服务器或账号',
+			'connections.anotherUser' => '登录另一个用户',
+			'connections.currentBrowsingAccount' => '本服当前浏览账号',
+			'connections.useForBrowsing' => '切换为本服浏览账号',
+			'connections.profileDefault' => '用户资料默认连接',
+			'connections.serverAccountSummary' => ({required Object servers, required Object accounts}) => '${servers} 台服务器 · ${accounts} 个账号',
+			'connections.accountAdded' => '已添加账号',
+			'connections.switchAfterSignIn' => ({required Object user, required Object server}) => '现在以 ${user} 的身份浏览 ${server} 吗？',
+			'connections.keepBrowsingAccount' => '保留当前账号',
+			'connections.switchAccountFailed' => '账号切换失败，请重试。',
+			'connections.confirmExistingDevice' => ({required Object user}) => '请以 ${user} 的身份批准这个新验证码，以续签原设备会话。',
+			'connections.accountChangedDuringRenewal' => '两次认证的账号不同，请重新登录。',
 			'connections.addConnectionSubtitleNoProfile' => '使用 Plex 登录，或连接 Jellyfin 或 Emby 服务器',
 			'connections.addConnectionSubtitleScoped' => ({required Object displayName}) => '添加到 ${displayName}：Plex、Jellyfin、Emby，或其他用户资料的连接',
 			'connections.sessionExpiredOne' => ({required Object name}) => '${name} 的会话已过期',
@@ -5160,6 +5198,8 @@ extension on TranslationsZh {
 			'explore.format.ova' => 'OVA',
 			'explore.format.ona' => 'ONA',
 			'explore.format.music' => '音乐',
+			_ => null,
+		} ?? switch (path) {
 			'explore.format.other' => '其他',
 			'explore.sourceMaterial.original' => '原创',
 			'explore.sourceMaterial.manga' => '漫画',
@@ -5179,8 +5219,6 @@ extension on TranslationsZh {
 			'explore.relation.prequel' => '前传',
 			'explore.relation.sequel' => '续集',
 			'explore.relation.sideStory' => '番外篇',
-			_ => null,
-		} ?? switch (path) {
 			'explore.relation.spinOff' => '衍生作品',
 			'explore.relation.alternativeVersion' => '另一版本',
 			'explore.relation.summary' => '总集篇',
@@ -5674,6 +5712,8 @@ extension on TranslationsZh {
 			'companionRemote.session.serverStoppedDescription' => '启动服务器以允许移动设备连接',
 			'companionRemote.session.usePhoneToControl' => '使用移动设备控制此应用',
 			'companionRemote.session.startServer' => '启动服务器',
+			_ => null,
+		} ?? switch (path) {
 			'companionRemote.session.stopServer' => '停止服务器',
 			'companionRemote.session.minimize' => '最小化',
 			'companionRemote.session.manualAddressHint' => '手动连接地址：',
@@ -5693,8 +5733,6 @@ extension on TranslationsZh {
 			'companionRemote.pairing.authFailed' => '认证失败。两台设备需要使用同一 Plex 账号。',
 			'companionRemote.pairing.failedToConnect' => ({required Object error}) => '连接失败：${error}',
 			'companionRemote.remote.disconnectConfirm' => '确定要断开遥控会话吗？',
-			_ => null,
-		} ?? switch (path) {
 			'companionRemote.remote.reconnecting' => '正在重新连接…',
 			'companionRemote.remote.attemptOf' => ({required Object current}) => '第 ${current} 次尝试，共 5 次',
 			'companionRemote.remote.retryNow' => '立即重试',
@@ -6188,6 +6226,8 @@ extension on TranslationsZh {
 			'detailPlayback.unavailable' => '暂无可用选项',
 			'detailPlayback.loadFailed' => '播放选项加载失败',
 			'routes.unreachable' => '无法连接此线路，请检查地址和端口。',
+			_ => null,
+		} ?? switch (path) {
 			'routes.identityMismatch' => '此地址属于其他服务器，请核对服务器身份。',
 			'routes.authenticationFailed' => '此线路认证失败，请检查服务器访问权限。',
 			'routes.title' => '线路',
@@ -6207,8 +6247,6 @@ extension on TranslationsZh {
 			'routes.port' => '端口',
 			'routes.nameError' => '请输入 1–40 字的线路名称',
 			'routes.addressError' => '请填写无凭据、路径、查询、片段或端口的 HTTP(S) 地址',
-			_ => null,
-		} ?? switch (path) {
 			'routes.portError' => '端口必须是 1–65535 的整数',
 			'routes.identityNotice' => '保存时会匿名验证服务器身份，不发送令牌，不进行测速。',
 			'routes.saveFailed' => '无法保存线路，请检查服务器地址和访问权限后重试。',

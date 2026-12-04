@@ -364,6 +364,14 @@ class _Translations$settings$zh_Hant extends Translations$settings$zh {
 	@override String get frostedGlass => '磨砂玻璃';
 	@override String get frostedGlassDescription => '調整背景模糊半徑、底色通透度與微晶磨砂質感';
 	@override String frostedGlassSummary({required Object blur, required Object opacity}) => '模糊 ${blur} · 濃度 ${opacity}%';
+	@override String get frostedGlassMode => '玻璃品質';
+	@override String get frostedGlassModeOff => '關閉';
+	@override String get frostedGlassModeAuto => '自動';
+	@override String get frostedGlassModeMinimal => '輕量';
+	@override String get frostedGlassModeStandard => '標準';
+	@override String get frostedGlassModePremium => '高品質';
+	@override String get frostedGlassSummaryOff => '已關閉';
+	@override String get frostedGlassOffNotice => '玻璃效果已關閉，介面將使用純色面板。';
 	@override String get frostedGlassPresets => '風格預設';
 	@override String get frostedGlassPresetCrystal => '通透流光';
 	@override String get frostedGlassPresetBalanced => '溫潤磨砂';
@@ -1300,7 +1308,18 @@ class _Translations$connections$zh_Hant extends Translations$connections$zh {
 
 	// Translations
 	@override String get sectionTitle => '連線';
-	@override String get addConnection => '新增連線';
+	@override String get addConnection => '新增伺服器或帳號';
+	@override String get anotherUser => '登入另一個使用者';
+	@override String get currentBrowsingAccount => '此伺服器目前的瀏覽帳號';
+	@override String get useForBrowsing => '切換為此伺服器的瀏覽帳號';
+	@override String get profileDefault => '設定檔預設連線';
+	@override String serverAccountSummary({required Object servers, required Object accounts}) => '${servers} 台伺服器 · ${accounts} 個帳號';
+	@override String get accountAdded => '已新增帳號';
+	@override String switchAfterSignIn({required Object user, required Object server}) => '現在以 ${user} 的身分瀏覽 ${server} 嗎？';
+	@override String get keepBrowsingAccount => '保留目前帳號';
+	@override String get switchAccountFailed => '帳號切換失敗，請重試。';
+	@override String confirmExistingDevice({required Object user}) => '請以 ${user} 的身分核准這組新驗證碼，以更新原裝置的工作階段。';
+	@override String get accountChangedDuringRenewal => '兩次驗證的帳號不同，請重新登入。';
 	@override String get addConnectionSubtitleNoProfile => '使用 Plex 登入或連線至 Jellyfin 或 Emby 伺服器';
 	@override String addConnectionSubtitleScoped({required Object displayName}) => '新增至 ${displayName}：Plex、Jellyfin、Emby 或其他設定檔連線';
 	@override String sessionExpiredOne({required Object name}) => '${name} 的工作階段已過期';
@@ -3757,6 +3776,14 @@ extension on TranslationsZhHant {
 			'settings.frostedGlass' => '磨砂玻璃',
 			'settings.frostedGlassDescription' => '調整背景模糊半徑、底色通透度與微晶磨砂質感',
 			'settings.frostedGlassSummary' => ({required Object blur, required Object opacity}) => '模糊 ${blur} · 濃度 ${opacity}%',
+			'settings.frostedGlassMode' => '玻璃品質',
+			'settings.frostedGlassModeOff' => '關閉',
+			'settings.frostedGlassModeAuto' => '自動',
+			'settings.frostedGlassModeMinimal' => '輕量',
+			'settings.frostedGlassModeStandard' => '標準',
+			'settings.frostedGlassModePremium' => '高品質',
+			'settings.frostedGlassSummaryOff' => '已關閉',
+			'settings.frostedGlassOffNotice' => '玻璃效果已關閉，介面將使用純色面板。',
 			'settings.frostedGlassPresets' => '風格預設',
 			'settings.frostedGlassPresetCrystal' => '通透流光',
 			'settings.frostedGlassPresetBalanced' => '溫潤磨砂',
@@ -4035,6 +4062,8 @@ extension on TranslationsZhHant {
 			'settings.scopePlaybackSpeed' => '播放速度',
 			'settings.scopeShaderPreset' => '著色器預設',
 			'settings.scopeAspectRatio' => '顯示比例',
+			_ => null,
+		} ?? switch (path) {
 			'settings.scopeSyncOffsets' => '音訊與字幕同步',
 			'settings.playerScopeOff' => '不要儲存',
 			'settings.playerScopeGlobal' => '全部',
@@ -4043,8 +4072,6 @@ extension on TranslationsZhHant {
 			'settings.exportDialogTitle' => '匯出 Velo 設定',
 			'settings.viewingExperience' => '觀看體驗',
 			'settings.personalization' => '個人化',
-			_ => null,
-		} ?? switch (path) {
 			'settings.resourcesServices' => '資源與服務',
 			'settings.serverSummary' => ({required Object count}) => '${count} 台伺服器',
 			'settings.gestureHorizontalSeek' => '滑動調整進度',
@@ -4549,6 +4576,8 @@ extension on TranslationsZhHant {
 			'profiles.signOut' => '登出',
 			'profiles.signOutPlexTitle' => '登出 Plex？',
 			'profiles.signOutPlexMessage' => ({required Object displayName}) => '確定要移除 ${displayName} 與所有 Plex Home 使用者嗎？您可以隨時重新登入。',
+			_ => null,
+		} ?? switch (path) {
 			'profiles.signOutPlexDeleteDownloads' => '同時刪除下載內容',
 			'profiles.signOutPlexDeleteDownloadsDescription' => '否則下載內容會保留在此裝置上，重新登入此帳戶後恢復。',
 			'profiles.signedOutPlex' => '已登出 Plex。',
@@ -4557,8 +4586,6 @@ extension on TranslationsZhHant {
 			'profiles.summarySingle' => '新增使用者設定檔，以同時管理託管使用者與本地身分',
 			'profiles.summaryMultipleWithActive' => ({required Object count, required Object activeName}) => '${count} 個設定檔 · 使用中：${activeName}',
 			'profiles.summaryMultiple' => ({required Object count}) => '${count} 個設定檔',
-			_ => null,
-		} ?? switch (path) {
 			'profiles.removeConnectionTitle' => '移除連線？',
 			'profiles.removeConnectionMessage' => ({required Object displayName, required Object connectionLabel}) => '將移除 ${displayName} 對 ${connectionLabel} 的存取權限。其他使用者設定檔仍可使用此連線。',
 			'profiles.deleteProfileTitle' => '刪除使用者設定檔？',
@@ -4607,7 +4634,18 @@ extension on TranslationsZhHant {
 			'profiles.pinsDontMatch' => 'PIN 碼不符合',
 			'profiles.tokenIdentityMismatch' => 'Plex 使用者設定檔權杖解析到非預期的伺服器',
 			'connections.sectionTitle' => '連線',
-			'connections.addConnection' => '新增連線',
+			'connections.addConnection' => '新增伺服器或帳號',
+			'connections.anotherUser' => '登入另一個使用者',
+			'connections.currentBrowsingAccount' => '此伺服器目前的瀏覽帳號',
+			'connections.useForBrowsing' => '切換為此伺服器的瀏覽帳號',
+			'connections.profileDefault' => '設定檔預設連線',
+			'connections.serverAccountSummary' => ({required Object servers, required Object accounts}) => '${servers} 台伺服器 · ${accounts} 個帳號',
+			'connections.accountAdded' => '已新增帳號',
+			'connections.switchAfterSignIn' => ({required Object user, required Object server}) => '現在以 ${user} 的身分瀏覽 ${server} 嗎？',
+			'connections.keepBrowsingAccount' => '保留目前帳號',
+			'connections.switchAccountFailed' => '帳號切換失敗，請重試。',
+			'connections.confirmExistingDevice' => ({required Object user}) => '請以 ${user} 的身分核准這組新驗證碼，以更新原裝置的工作階段。',
+			'connections.accountChangedDuringRenewal' => '兩次驗證的帳號不同，請重新登入。',
 			'connections.addConnectionSubtitleNoProfile' => '使用 Plex 登入或連線至 Jellyfin 或 Emby 伺服器',
 			'connections.addConnectionSubtitleScoped' => ({required Object displayName}) => '新增至 ${displayName}：Plex、Jellyfin、Emby 或其他設定檔連線',
 			'connections.sessionExpiredOne' => ({required Object name}) => '${name} 的工作階段已過期',
@@ -5052,6 +5090,8 @@ extension on TranslationsZhHant {
 			'explore.detail.originalTitle' => '原始標題',
 			'explore.detail.alsoKnownAs' => '又名',
 			'explore.detail.studios' => '製作公司',
+			_ => null,
+		} ?? switch (path) {
 			'explore.detail.country' => '國家',
 			'explore.detail.language' => '語言',
 			'explore.detail.released' => '發行日期',
@@ -5071,8 +5111,6 @@ extension on TranslationsZhHant {
 			'explore.detail.crew' => '幕後團隊',
 			'explore.detail.ratings' => '評分',
 			'explore.detail.schedule' => '播出時間',
-			_ => null,
-		} ?? switch (path) {
 			'explore.detail.recommendedByUsers' => ({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('zh'))(n, other: '${n} 位使用者推薦', ), 
 			'explore.detail.recommendedBy' => ({required Object who}) => '由 ${who} 推薦',
 			'explore.detail.favoritedBy' => ({required Object who}) => '由 ${who} 收藏',
@@ -5566,6 +5604,8 @@ extension on TranslationsZhHant {
 			'videoSettings.playbackSpeed' => '播放速度',
 			'videoSettings.normalSpeed' => '正常速度',
 			'videoSettings.sleepTimerActive' => ({required Object duration}) => '執行中（${duration}）',
+			_ => null,
+		} ?? switch (path) {
 			'videoSettings.zoom' => '縮放',
 			'videoSettings.sleepTimer' => '睡眠計時器',
 			'videoSettings.audioSync' => '音訊同步調整',
@@ -5585,8 +5625,6 @@ extension on TranslationsZhHant {
 			'videoSettings.audioOutputSurround' => '環繞聲',
 			'videoSettings.audioOutputSpatial' => '空間音訊',
 			'videoSettings.audioOutputStereo' => '立體聲',
-			_ => null,
-		} ?? switch (path) {
 			'videoSettings.audioNormalization' => '音量標準化',
 			'videoSettings.audioNormalizationDisablesPassthrough' => '將音訊解碼為 PCM；開啟時直通關閉',
 			'videoSettings.audioNormalizationStereoMix' => '將音訊解碼為立體聲混音；開啟時直通關閉',
