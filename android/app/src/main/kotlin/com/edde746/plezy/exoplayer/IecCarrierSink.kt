@@ -62,7 +62,8 @@ internal class IecCarrierSink(
   private var activePacker: IecCarrierPacker = matPacker
 
   private var active: AudioSink = defaultSink
-  private var carrierActive = false
+
+  @Volatile private var carrierActive = false
   private var loggedCoreStrip = false
 
   /** A burst the delegate refused; it must be placed before any further input is consumed. */
@@ -444,6 +445,8 @@ internal class IecCarrierSink(
   }
 
   override fun reset() {
+    carrierActive = false
+    active = defaultSink
     discardCarrierState()
     defaultSink.reset()
     carrierSink.reset()
@@ -458,6 +461,8 @@ internal class IecCarrierSink(
   }
 
   override fun release() {
+    carrierActive = false
+    active = defaultSink
     mediaGeneration.incrementAndGet()
     discardCarrierState()
     defaultSink.release()

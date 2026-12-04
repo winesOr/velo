@@ -156,6 +156,7 @@ class PlezyRenderersFactory(context: Context) : DefaultRenderersFactory(context)
   }
 
   private var iecCarrierSink: IecCarrierSink? = null
+  val isCarrierActive: Boolean get() = iecCarrierSink?.isCarrierActive == true
 
   /**
    * Clears per-stream carrier state that must survive renderer resets but not a new media item.
@@ -274,7 +275,8 @@ class PlezyRenderersFactory(context: Context) : DefaultRenderersFactory(context)
       // resampling because the carrier delegate routes playback parameters to the AudioTrack, and
       // the sink refuses the carrier outright at any speed other than 1.0x.
       .setAudioProcessorChain(EmptyAudioProcessorChain())
-      .setAudioOutputProvider(provider)
+      // Its public config looks like PCM. Account for releases, but always release the IEC track.
+      .setAudioOutputProvider(RawPositionOutputProvider(provider, AtomicLong(Long.MIN_VALUE), audioDiagnosticsLogger, allowCaching = false))
       .build()
   }
 }
@@ -688,7 +690,8 @@ internal class RawPositionOutputProvider(
   private val delegate: AudioOutputProvider,
   private val rawPositionUs: AtomicLong,
   private val log: ((String, String, String) -> Unit)?,
-  private val sdkInt: Int = Build.VERSION.SDK_INT
+  private val sdkInt: Int = Build.VERSION.SDK_INT,
+  private val allowCaching: Boolean = true
 ) : AudioOutputProvider {
 
   private var cachedOutput: RawPositionAudioOutput? = null
@@ -720,7 +723,7 @@ internal class RawPositionOutputProvider(
       delegate = realOutput,
       rawPositionUs = rawPositionUs,
       provider = this,
-      mayCache = AudioOutputCachePolicy.mayCache(config.encoding, config.isOffload, sdkInt),
+      mayCache = allowCaching && AudioOutputCachePolicy.mayCache(config.encoding, config.isOffload, sdkInt),
       log = log
     )
   }

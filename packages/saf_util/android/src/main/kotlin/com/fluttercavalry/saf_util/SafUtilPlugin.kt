@@ -62,6 +62,7 @@ class SafUtilPlugin :
 
   override fun onDetachedFromActivity() {
     detachFromActivityBinding()
+    takePendingResult()?.success(null)
   }
 
   override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
@@ -735,11 +736,15 @@ class SafUtilPlugin :
               }
 
             if (bitmap != null) {
-              File(dest).writeBitmap(
-                bitmap,
-                if (isPng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG,
-                quality
-              )
+              try {
+                File(dest).writeBitmap(
+                  bitmap,
+                  if (isPng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG,
+                  quality
+                )
+              } finally {
+                bitmap.recycle()
+              }
               launch(Dispatchers.Main) {
                 result.success(true)
               }

@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+import 'dart:io' show FileSystemException;
+
 import 'package:file/memory.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_linux/path_provider_linux.dart';
@@ -42,6 +44,56 @@ void main() {
     prefs.pathProvider = pathProvider;
     return prefs;
   }
+
+  test('file options isolate reads, writes and clears', () async {
+    final preferences = getPreferences();
+    const other = SharedPreferencesLinuxOptions(fileName: 'other');
+    const clear = ClearPreferencesParameters(filter: PreferencesFilters());
+    await preferences.setString(stringKey, 'default', emptyOptions);
+    expect(await preferences.getString(stringKey, other), isNull);
+    await preferences.setString(stringKey, 'elsewhere', other);
+    await preferences.clear(clear, emptyOptions);
+    await preferences.reload(other);
+    expect(await preferences.getString(stringKey, emptyOptions), isNull);
+    expect(await preferences.getString(stringKey, other), 'elsewhere');
+  });
+
+  test('legacy and async clients preserve concurrent updates to one path', () async {
+    final preferences = getPreferences();
+    final legacy = SharedPreferencesLinux()
+      ..fs = fs
+      ..pathProvider = pathProvider;
+    await preferences.setString('before', 'saved', emptyOptions);
+    await legacy.getAll();
+    await Future.wait([
+      preferences.setString('async', 'updated', emptyOptions),
+      legacy.setValue('String', 'flutter.legacy', 'updated'),
+    ]);
+    expect(await preferences.getString('flutter.legacy', emptyOptions), 'updated');
+    await preferences.reload(emptyOptions);
+    expect(await preferences.getString('async', emptyOptions), 'updated');
+    expect(await preferences.getString('flutter.legacy', emptyOptions), 'updated');
+  });
+
+  test('failed writes and clears retain committed values and allow a retry', () async {
+    final preferences = getPreferences();
+    await preferences.setString(stringKey, 'saved', emptyOptions);
+    final directory = (await pathProvider.getApplicationSupportPath())!;
+    final blocked = fs.directory(fs.path.join(directory, 'shared_preferences.json.tmp'))..createSync();
+    await expectLater(preferences.setString(stringKey, 'unsaved', emptyOptions), throwsA(isA<FileSystemException>()));
+    await expectLater(preferences.clear(const ClearPreferencesParameters(filter: PreferencesFilters()), emptyOptions),
+        throwsA(isA<FileSystemException>()));
+    expect(await preferences.getString(stringKey, emptyOptions), 'saved');
+    blocked.deleteSync();
+    await Future.wait([
+      preferences.setInt('a', 1, emptyOptions),
+      preferences.setInt('b', 2, emptyOptions),
+    ]);
+    await preferences.reload(emptyOptions);
+    expect(await preferences.getString(stringKey, emptyOptions), 'saved');
+    expect(await preferences.getInt('a', emptyOptions), 1);
+    expect(await preferences.getInt('b', emptyOptions), 2);
+  });
 
   test('set and get String', () async {
     final SharedPreferencesAsyncLinux preferences = getPreferences();

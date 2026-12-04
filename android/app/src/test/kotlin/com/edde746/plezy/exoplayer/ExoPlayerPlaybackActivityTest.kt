@@ -64,7 +64,50 @@ class ExoPlayerPlaybackActivityTest {
       analytics.onPlayWhenReadyChanged(eventTime(8), true, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
       assertEquals(listOf(true, false), delegate.events.map { it.second?.get("playWhenReady") })
       assertTrue(delegate.events.all { it.second?.get("sourceId") == 9L })
-      assertTrue(delegate.properties.isEmpty())
+      analytics.onIsPlayingChanged(eventTime(9), false)
+      assertEquals(listOf("pause" to false, "pause" to true), delegate.properties)
+    } finally {
+      core.dispose()
+    }
+  }
+
+  @Test
+  fun seekFromNaturalEofClearsCompletionForTheSameSource() {
+    val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    val core = ExoPlayerCore(activity)
+    val player = ExoPlayer.Builder(activity).build()
+    val delegate = RecordingDelegate()
+    core.delegate = delegate
+    setField(core, "exoPlayer", player)
+    setField(core, "currentMediaGeneration", 7)
+    player.setMediaItem(MediaItem.fromUri("https://example.invalid/video"))
+    player.playWhenReady = true
+    core.setForceSeekable(true)
+    val analytics = getField(core, "decoderHangListener") as AnalyticsListener
+    try {
+      analytics.onPlaybackStateChanged(eventTime(7), Player.STATE_ENDED)
+      assertEquals(true, delegate.events.last { it.first == "end-file" }.second?.get("canSeekAfterEof"))
+      analytics.onPlaybackStateChanged(eventTime(7), Player.STATE_BUFFERING)
+      assertEquals(listOf(true, false), delegate.properties.filter { it.first == "eof-reached" }.map { it.second })
+      assertEquals(listOf(true, false), delegate.properties.filter { it.first == "pause" }.map { it.second })
+    } finally {
+      core.dispose()
+    }
+  }
+
+  @Test
+  fun stopClearsPlayIntentEvenWhileAlreadyBuffering() {
+    val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    val core = ExoPlayerCore(activity)
+    val player = ExoPlayer.Builder(activity).build()
+    val delegate = RecordingDelegate()
+    core.delegate = delegate
+    setField(core, "exoPlayer", player)
+    try {
+      player.playWhenReady = true
+      core.stop()
+      assertEquals(false, player.playWhenReady)
+      assertTrue(delegate.properties.contains("pause" to true))
     } finally {
       core.dispose()
     }

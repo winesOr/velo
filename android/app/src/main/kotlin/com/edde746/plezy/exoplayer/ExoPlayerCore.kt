@@ -405,6 +405,7 @@ class ExoPlayerCore(private val activity: Activity) :
   private var currentMediaIsLive: Boolean = false
   private var currentMediaGeneration: Int = 0
   private var terminalErrorGeneration: Int? = null
+  private var seekableEofGeneration: Int? = null
   private var activeSourceGeneration: Int? = null
   private var currentVisible: Boolean = false
   private var selectedAudioTrackId: String? = null
@@ -490,7 +491,7 @@ class ExoPlayerCore(private val activity: Activity) :
     delegate?.onEvent(name, payload)
   }
 
-  /** A separate intent snapshot; legacy pause/isPlaying consumers stay unchanged. */
+  /** The playback phase and the user intent can change independently. */
   private fun emitPlaybackActivity(state: Int, playWhenReady: Boolean, mediaGeneration: Int) {
     if (mediaGeneration != currentMediaGeneration) return
     val phase = when (state) {
@@ -1227,7 +1228,6 @@ class ExoPlayerCore(private val activity: Activity) :
     frameWatchdogStartTime = System.currentTimeMillis()
     if (isPlaying) pendingPlayWhenReady = null
     if (isPlaying) armResumeStallWatchdog() else cancelResumeStallWatchdog()
-    emitGenerationProperty("pause", !isPlaying)
   }
 
   private fun handlePlaybackStateChanged(state: Int) {
@@ -1240,6 +1240,11 @@ class ExoPlayerCore(private val activity: Activity) :
     }
     emitLog("debug", "state", stateStr)
     emitCurrentSeekable()
+    if (seekableEofGeneration == currentMediaGeneration && (state == Player.STATE_READY || state == Player.STATE_BUFFERING)) {
+      seekableEofGeneration = null
+      emitGenerationProperty("eof-reached", false)
+      emitGenerationProperty("pause", exoPlayer?.playWhenReady != true)
+    }
 
     when (state) {
       Player.STATE_BUFFERING -> {
@@ -1286,7 +1291,10 @@ class ExoPlayerCore(private val activity: Activity) :
         cancelBufferingStallWatchdog()
         emitPlaybackActivity(state, exoPlayer?.playWhenReady ?: false, currentMediaGeneration)
         emitGenerationProperty("eof-reached", true)
-        emitGenerationEvent("end-file", mapOf("reason" to "eof"))
+        emitGenerationProperty("pause", true)
+        val canSeek = lastSeekable == true
+        seekableEofGeneration = if (canSeek) currentMediaGeneration else null
+        emitGenerationEvent("end-file", mapOf("reason" to "eof", "canSeekAfterEof" to canSeek))
       }
     }
     if (state != Player.STATE_ENDED) emitCurrentPlaybackActivity()
@@ -1821,6 +1829,7 @@ class ExoPlayerCore(private val activity: Activity) :
     Log.d(TAG, "onMediaItemTransition: ${mediaItem?.mediaId}, reason: $reason")
     establishSourceGeneration(mediaGeneration)
     emitCurrentPlaybackActivity()
+    exoPlayer?.let { emitGenerationProperty("pause", !(pendingPlayWhenReady ?: it.playWhenReady), mediaGeneration) }
     emitGenerationProperty("eof-reached", false, mediaGeneration)
     emitCurrentSeekable(force = true)
     // Re-calibrate the subtitle/video layer offset each play: tear down the converged calibrator
@@ -2972,6 +2981,7 @@ class ExoPlayerCore(private val activity: Activity) :
       if (mediaGeneration != currentMediaGeneration) return
       val player = exoPlayer ?: return
       emitPlaybackActivity(player.playbackState, playWhenReady, mediaGeneration)
+      emitGenerationProperty("pause", !playWhenReady || player.playbackState == Player.STATE_ENDED, mediaGeneration)
     }
 
     override fun onIsPlayingChanged(eventTime: AnalyticsListener.EventTime, isPlaying: Boolean) {
@@ -3555,6 +3565,7 @@ class ExoPlayerCore(private val activity: Activity) :
     loggedDecodedPcmTunnelingGuard = false
     updateAudioDecoderPolicy("open")
     currentMediaGeneration = mediaGeneration
+    seekableEofGeneration = null
     terminalErrorGeneration = null
     activeSourceGeneration = null
     currentMediaUri = uri
@@ -3687,13 +3698,12 @@ class ExoPlayerCore(private val activity: Activity) :
     val outputEncoding = lastAudioTrackConfig?.encoding
     val selectedMime = selectedAudioFormat()?.sampleMimeType
     // While downmix holds the output on decoded PCM the verdict cannot flip.
-    val needsBounce = !tunnelingWillFlip &&
-      !audioDownmixEnabled &&
+    val pcmPathMayChange = !audioDownmixEnabled &&
       outputEncoding != null &&
       selectedMime != null &&
       isEncodedAudioMimeType(selectedMime) &&
       (if (enabled) !isPcmEncoding(outputEncoding) else isPcmEncoding(outputEncoding))
-    if (needsBounce) {
+    if ((!tunnelingWillFlip && pcmPathMayChange) || (enabled && renderersFactory?.isCarrierActive == true)) {
       startAudioRendererBounce("audio-normalization")
     } else {
       updateTunnelingState("audio-normalization")
@@ -3715,7 +3725,7 @@ class ExoPlayerCore(private val activity: Activity) :
       selectedMime != null &&
       isPassthroughAudioMimeType(selectedMime) &&
       (if (enabled) isPcmEncoding(outputEncoding) else !isPcmEncoding(outputEncoding))
-    if (needsBounce) {
+    if (needsBounce || (!enabled && renderersFactory?.isCarrierActive == true)) {
       startAudioRendererBounce("audio-passthrough")
     } else {
       updateTunnelingState("audio-passthrough")
@@ -3783,7 +3793,15 @@ class ExoPlayerCore(private val activity: Activity) :
     if (pendingAudioRendererBounce) return
     pendingAudioRendererBounce = true
     emitLog("info", "audio", "Bouncing audio renderer to re-evaluate output path (reason=$reason)")
-    applyTrackSelectorPolicy(reason = "$reason (audio renderer off)", audioDisabled = true)
+    // Re-evaluating IEC support can change the automatic language/codec selection. Keep the
+    // active audio track across the bounce, retaining any explicit override already on the selector.
+    val preserveCarrierTrack = renderersFactory?.isCarrierActive == true &&
+      trackSelector?.parameters?.overrides?.keys?.none { it.type == C.TRACK_TYPE_AUDIO } == true
+    val selected = if (preserveCarrierTrack) exoPlayer?.currentTracks?.groups?.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected } else null
+    val audioOverride = selected?.let { group ->
+      selectedTrackIndex(group)?.let { index -> TrackSelectionOverride(group.mediaTrackGroup, index) }
+    }
+    applyTrackSelectorPolicy(reason = "$reason (audio renderer off)", audioDisabled = true, audioOverride = audioOverride)
     handler.postDelayed(audioBounceTimeout, AUDIO_BOUNCE_TIMEOUT_MS)
   }
 
@@ -3916,7 +3934,10 @@ class ExoPlayerCore(private val activity: Activity) :
     cancelDecoderHangCheck()
     cancelResumeStallWatchdog()
     cancelBufferingStallWatchdog()
+    pendingPlayWhenReady = null
+    exoPlayer?.playWhenReady = false
     exoPlayer?.stop()
+    emitGenerationProperty("pause", true)
     emitSeekable(false, force = true)
     setVisible(false)
   }

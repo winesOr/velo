@@ -258,6 +258,65 @@ class PgsCompositionParserTest {
   }
 
   @Test
+  fun rejectsOutOfRangePlanesAndObjectAreas() {
+    for ((planeWidth, planeHeight, width, height) in listOf(
+      listOf(4097, 1080, 4, 2),
+      listOf(1920, 4097, 4, 2),
+      listOf(4096, 4096, 4096, 2161)
+    )) {
+      val sample = displaySet(
+        pcs(planeWidth, planeHeight, STATE_EPOCH_START, objectRef(1, 0, 0)),
+        pds(WHITE_ENTRY),
+        ods(1, width, height, byteArrayOf(1)),
+        end()
+      )
+      assertTrue(parseCues(PgsCompositionParser(), sample).isEmpty())
+    }
+  }
+
+  @Test
+  fun preflightsCombinedBitmapAreaAndCountsRepeatedCompositions() {
+    val sample = twoObjectEpochStart() // 8 + 18 pixels.
+    assertTrue(parseCues(PgsCompositionParser(samplePixelLimit = 25), sample).isEmpty())
+    assertEquals(2, parseCues(PgsCompositionParser(samplePixelLimit = 26), sample + end()).size)
+  }
+
+  @Test
+  fun enforcesRleBudgetAcrossCachedObjectsAndRestoresItOnEpochStart() {
+    val parser = PgsCompositionParser(rleByteLimit = 18)
+    // The second object's 18 bytes cannot coexist with the first object's 8.
+    assertEquals(1, parseCues(parser, twoObjectEpochStart()).size)
+    val second = displaySet(
+      pcs(1920, 1080, STATE_NORMAL, objectRef(2, 0, 0)),
+      ods(2, 6, 3, solidRle(6, 3, 1)),
+      end()
+    )
+    assertTrue(parseCues(parser, second).isEmpty())
+    assertEquals(
+      1,
+      parseCues(
+        parser,
+        displaySet(
+          pcs(1920, 1080, STATE_EPOCH_START, objectRef(2, 0, 0)),
+          pds(WHITE_ENTRY),
+          ods(2, 6, 3, solidRle(6, 3, 1)),
+          end()
+        )
+      ).size
+    )
+  }
+
+  @Test
+  fun compressedSampleRespectsExactOutputLimit() {
+    val sample = twoObjectEpochStart()
+    val output = ByteArrayOutputStream()
+    java.util.zip.DeflaterOutputStream(output).use { it.write(sample) }
+    val compressed = output.toByteArray()
+    assertTrue(parseCues(PgsCompositionParser(sampleByteLimit = sample.size - 1), compressed).isEmpty())
+    assertEquals(2, parseCues(PgsCompositionParser(sampleByteLimit = sample.size), compressed).size)
+  }
+
+  @Test
   fun zlibCompressedSampleParses() {
     val deflater = Deflater()
     deflater.setInput(twoObjectEpochStart())

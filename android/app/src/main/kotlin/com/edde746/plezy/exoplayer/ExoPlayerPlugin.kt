@@ -101,18 +101,30 @@ class ExoPlayerPlugin :
     val signals: MutableList<PendingMpvSignal> = mutableListOf()
   )
 
+  // ExoPlayer uses non-negative media generations. mpv starts numbering its
+  // playlist from one on every core, including replacement fallback cores.
+  private var nextFallbackSourceId = -1L
+
   private inner class MpvDelegate(private val core: MpvPlayerCore) : PlayerDelegate {
+    private val sourceIds = mutableMapOf<Long, Long>()
+
+    private fun sourceIdFor(entryId: Long): Long = sourceIds.getOrPut(entryId) { nextFallbackSourceId-- }
+
     override fun onPropertyChange(name: String, value: Any?) {
       runOnMain { forwardMpvProperty(core, name, value, null) }
     }
 
     override fun onPropertyChange(name: String, value: Any?, sourceId: Long?) {
-      runOnMain { forwardMpvProperty(core, name, value, sourceId) }
+      runOnMain { forwardMpvProperty(core, name, value, sourceId?.let(::sourceIdFor)) }
     }
 
     override fun onEvent(name: String, data: Map<String, Any>?) {
       val snapshot = data?.toMap()
-      runOnMain { forwardMpvEvent(core, name, snapshot) }
+      runOnMain {
+        val entryId = snapshot?.get("sourceId") as? Number
+        val tagged = if (snapshot != null && entryId != null) snapshot + ("sourceId" to sourceIdFor(entryId.toLong())) else snapshot
+        forwardMpvEvent(core, name, tagged)
+      }
     }
   }
 
@@ -672,9 +684,9 @@ class ExoPlayerPlugin :
           mpvCoreNeedsReplacement = false
           val next = pendingOpen
           pendingOpen = null
-          if (next == null) return@runOnMain
-          replacementCore.setPauseIntentForLoad(paused = !next.autoPlay)
+          replacementCore.setPauseIntentForLoad(paused = next?.autoPlay != true)
           prepareMpvFallback(replacementCore)
+          if (next == null) return@runOnMain
           dispatchMpvOpen(next, replacementCore, act, generation)
         }
       }
@@ -779,6 +791,8 @@ class ExoPlayerPlugin :
       }
 
       core.setPauseIntentForLoad(paused = !request.autoPlay)
+      core.setVisible(true)
+      core.requestAudioFocus()
       mpvForwardGeneration = request.mediaGeneration
       mpvSignalGate = MpvSignalGate(core, request.mediaGeneration)
       loadMpvMedia(
@@ -878,6 +892,11 @@ class ExoPlayerPlugin :
     // A backend handover leaves nothing to command: record the intent on the queued open instead,
     // so the replacement starts the way the caller last asked.
     pendingOpen?.autoPlay = true
+    inFlightOpen?.autoPlay = true
+    if (fallbackInProgress) {
+      result.success(null)
+      return
+    }
     if (usingMpvFallback) {
       handleFallbackMpvProperty("pause", "no", result)
       return
@@ -893,6 +912,11 @@ class ExoPlayerPlugin :
     // queued open that still carried autoPlay would start playing anyway — on a car, that is
     // playback after the vehicle said no.
     pendingOpen?.autoPlay = false
+    inFlightOpen?.autoPlay = false
+    if (fallbackInProgress) {
+      result.success(null)
+      return
+    }
     if (usingMpvFallback) {
       handleFallbackMpvProperty("pause", "yes", result)
       return
@@ -905,6 +929,16 @@ class ExoPlayerPlugin :
 
   private fun handleStop(result: MethodChannel.Result) {
     activity?.runOnUiThread {
+      if (!usingMpvFallback || pendingOpen != null || inFlightOpen != null || fallbackInProgress) {
+        // Invalidate future loads and late Exo errors. A settled mpv source still owns its
+        // generation until its stop/end-file is delivered.
+        ++mediaGeneration
+        pendingOpen?.error("OPEN_SUPERSEDED", "Playback stopped before opening media")
+        pendingOpen = null
+        inFlightOpen?.error("OPEN_SUPERSEDED", "Playback stopped while opening media")
+        mpvSignalGate = null
+        mpvForwardGeneration = null
+      }
       if (usingMpvFallback) {
         mpvCore?.command(arrayOf("stop"))
         mpvCore?.setVisible(false)
@@ -1438,8 +1472,6 @@ class ExoPlayerPlugin :
       }
     }
 
-    core.setVisible(true)
-
     Thread {
       val peakDetection = core.getProperty("hdr-compute-peak")
       if (peakDetection == "no") {
@@ -1449,8 +1481,6 @@ class ExoPlayerPlugin :
         core.setProperty("tone-mapping-mode", "luma")
       }
     }.start()
-
-    core.requestAudioFocus()
   }
 
   private fun emitFallbackErrorOnce(mediaGeneration: Int, message: String) {
@@ -1504,7 +1534,7 @@ class ExoPlayerPlugin :
     }
 
     val currentActivity = activity ?: return false
-    val fallbackRequest = MediaOpenRequest(
+    pendingOpen = MediaOpenRequest(
       mediaGeneration = mediaGeneration,
       uri = uri,
       headers = headers,
@@ -1533,7 +1563,7 @@ class ExoPlayerPlugin :
     }
 
     onPropertyChange("paused-for-cache", true)
-    onPropertyChange("pause", true)
+    onPropertyChange("pause", !playWhenReady)
 
     currentActivity.runOnUiThread {
       try {
@@ -1583,13 +1613,15 @@ class ExoPlayerPlugin :
                 fallbackInProgress = false
                 fallbackMediaGeneration = null
                 backendSwitchPending = true
-                val request = pendingOpen?.also { pendingOpen = null } ?: fallbackRequest
+                val request = pendingOpen
+                pendingOpen = null
+                core.setPauseIntentForLoad(paused = request?.autoPlay != true)
+                prepareMpvFallback(core)
+                if (request == null) return@onInitialized
                 if (request.mediaGeneration != this.mediaGeneration) {
                   completeSupersededOpen(request)
                   return@onInitialized
                 }
-                core.setPauseIntentForLoad(paused = !request.autoPlay)
-                prepareMpvFallback(core)
                 dispatchMpvOpen(request, core, act, generation)
               }
             } catch (e: Exception) {

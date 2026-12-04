@@ -52,6 +52,18 @@ class RawPositionAudioOutputTest {
     return output to listener
   }
 
+  @Test
+  fun pcmShapedCarrierReleasesImmediatelyAndSettlesExactlyOnceOnTeardown() {
+    val delegate = FakeOutputProvider()
+    val provider = RawPositionOutputProvider(delegate, rawPositionUs, null, sdkInt = 34, allowCaching = false)
+    val (output, listener) = acquire(provider, config())
+    output.release()
+    assertTrue(delegate.outputs.single().released)
+    provider.release()
+    delegate.outputs.single().confirmReleased()
+    assertEquals(1, listener.releasedCount)
+  }
+
   /**
    * A parked track is never going to release, so its flush has to be answered at once. Deferring
    * until the eviction would hold `DefaultAudioSink`'s process-wide pending-release count above

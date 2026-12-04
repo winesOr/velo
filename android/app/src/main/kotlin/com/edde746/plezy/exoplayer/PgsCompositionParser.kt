@@ -8,9 +8,9 @@ import androidx.media3.common.text.Cue
 import androidx.media3.common.util.Consumer
 import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.common.util.Util
 import androidx.media3.extractor.text.CuesWithTiming
 import androidx.media3.extractor.text.SubtitleParser
+import java.util.zip.DataFormatException
 import java.util.zip.Inflater
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -44,7 +44,14 @@ class PgsSubtitleParserFactory(private val delegate: SubtitleParser.Factory) : S
  * BT.709 for HD planes and BT.601 otherwise, matching FFmpeg output.
  */
 @UnstableApi
-class PgsCompositionParser : SubtitleParser {
+class PgsCompositionParser internal constructor(
+  private val samplePixelLimit: Long = MAX_SAMPLE_PIXELS,
+  private val sampleByteLimit: Int = MAX_SAMPLE_BYTES,
+  private val rleByteLimit: Int = MAX_RLE_BYTES
+) : SubtitleParser {
+  init {
+    require(samplePixelLimit in 1..MAX_SAMPLE_PIXELS && sampleByteLimit in 1..MAX_SAMPLE_BYTES && rleByteLimit in 1..MAX_RLE_BYTES)
+  }
 
   companion object {
     private const val SECTION_TYPE_PALETTE = 0x14
@@ -57,9 +64,12 @@ class PgsCompositionParser : SubtitleParser {
     private const val MAX_EPOCH_OBJECTS = 64
     private const val MAX_EPOCH_PALETTES = 8
 
-    // Bounds object dimensions when a damaged stream declares them before any
-    // presentation section has established the composition plane.
     private const val MAX_PLANE_DIMENSION = 4096
+    private const val MAX_OBJECT_PIXELS = 4096L * 2160
+    private const val MAX_SAMPLE_PIXELS = MAX_OBJECT_PIXELS
+    private const val MAX_RLE_BYTES = 8 * 1024 * 1024
+    private const val MAX_SAMPLE_BYTES = 16 * 1024 * 1024
+    private const val MAX_SAMPLE_CUES = 64
   }
 
   private class PgsObject {
@@ -68,6 +78,9 @@ class PgsCompositionParser : SubtitleParser {
     var rle = ByteArray(0)
     var received = 0
 
+    val pixelCount: Long
+      get() = width.toLong() * height
+
     val complete: Boolean
       get() = rle.isNotEmpty() && received == rle.size
   }
@@ -75,7 +88,9 @@ class PgsCompositionParser : SubtitleParser {
   private class ObjectRef(val objectId: Int, val x: Int, val y: Int)
 
   private val buffer = ParsableByteArray()
-  private val inflatedBuffer = ParsableByteArray()
+  private var inflated = ByteArray(0)
+  private var samplePixelsRemaining = 0L
+  private var sampleRleRemaining = 0
   private var inflater: Inflater? = null
 
   // Epoch state: objects and palettes persist across display sets until a
@@ -107,15 +122,18 @@ class PgsCompositionParser : SubtitleParser {
     outputOptions: SubtitleParser.OutputOptions,
     output: Consumer<CuesWithTiming>
   ) {
-    buffer.reset(data, offset + length)
-    buffer.setPosition(offset)
-    val inflater = this.inflater ?: Inflater().also { this.inflater = it }
-    if (Util.maybeInflate(buffer, inflatedBuffer, inflater)) {
-      buffer.reset(inflatedBuffer.data, inflatedBuffer.limit())
-    }
     val cues = ArrayList<Cue>()
-    while (buffer.bytesLeft() >= 3) {
-      readNextSection(cues)
+    samplePixelsRemaining = samplePixelLimit
+    sampleRleRemaining = rleByteLimit
+    if (length in 1..MAX_SAMPLE_BYTES && offset >= 0 && offset <= data.size - length) {
+      buffer.reset(data, offset + length)
+      buffer.setPosition(offset)
+      val valid = if (buffer.peekUnsignedByte() == 0x78) inflateSample(data, offset, length) else length <= sampleByteLimit
+      if (valid) {
+        while (buffer.bytesLeft() >= 3) {
+          readNextSection(cues)
+        }
+      }
     }
     output.accept(
       CuesWithTiming(
@@ -124,6 +142,33 @@ class PgsCompositionParser : SubtitleParser {
         C.TIME_UNSET // durationUs
       )
     )
+  }
+
+  private fun inflateSample(data: ByteArray, offset: Int, length: Int): Boolean {
+    val decoder = inflater ?: Inflater().also { inflater = it }
+    decoder.reset()
+    decoder.setInput(data, offset, length)
+    if (inflated.isEmpty()) inflated = ByteArray(min(8192, sampleByteLimit + 1))
+    var size = 0
+    try {
+      while (!decoder.finished()) {
+        if (size == inflated.size) {
+          // One sentinel byte distinguishes exactly-at-limit output from overflow.
+          if (size > sampleByteLimit) return false
+          inflated = inflated.copyOf(min(inflated.size * 2 + 1, sampleByteLimit + 1))
+        }
+        val count = decoder.inflate(inflated, size, inflated.size - size)
+        if (count == 0 && !decoder.finished()) return false
+        size += count
+        if (size > sampleByteLimit) return false
+      }
+    } catch (_: DataFormatException) {
+      return false
+    } finally {
+      decoder.reset()
+    }
+    buffer.reset(inflated, size)
+    return true
   }
 
   private fun readNextSection(cues: MutableList<Cue>) {
@@ -145,6 +190,7 @@ class PgsCompositionParser : SubtitleParser {
   }
 
   private fun parsePresentation(sectionLength: Int) {
+    objectRefs = emptyList()
     if (sectionLength < 11) return
     planeWidth = buffer.readUnsignedShort()
     planeHeight = buffer.readUnsignedShort()
@@ -155,6 +201,11 @@ class PgsCompositionParser : SubtitleParser {
       // epoch objects and palettes are released.
       objects.clear()
       palettes.clear()
+    }
+    if (planeWidth !in 1..MAX_PLANE_DIMENSION || planeHeight !in 1..MAX_PLANE_DIMENSION) {
+      planeWidth = -1
+      planeHeight = -1
+      return
     }
     buffer.skipBytes(1) // Palette update flag.
     paletteId = buffer.readUnsignedByte()
@@ -213,13 +264,19 @@ class PgsCompositionParser : SubtitleParser {
       val width = buffer.readUnsignedShort()
       val height = buffer.readUnsignedShort()
       remaining -= 7
-      val maxWidth = if (planeWidth > 0) planeWidth else MAX_PLANE_DIMENSION
-      val maxHeight = if (planeHeight > 0) planeHeight else MAX_PLANE_DIMENSION
-      if (rleLength <= 0 || width !in 1..maxWidth || height !in 1..maxHeight) {
-        obj.rle = ByteArray(0)
-        obj.received = 0
+      val maxWidth = if (planeWidth == 0) MAX_PLANE_DIMENSION else planeWidth
+      val maxHeight = if (planeHeight == 0) MAX_PLANE_DIMENSION else planeHeight
+      val pixels = width.toLong() * height
+      val otherRleBytes = objects.values.sumOf { it.rle.size } - obj.rle.size
+      if (width !in 1..maxWidth ||
+        height !in 1..maxHeight ||
+        pixels > MAX_OBJECT_PIXELS ||
+        rleLength !in 1..min(sampleRleRemaining, rleByteLimit - otherRleBytes)
+      ) {
+        objects.remove(id)
         return
       }
+      sampleRleRemaining -= rleLength
       obj.width = width
       obj.height = height
       obj.rle = ByteArray(rleLength)
@@ -235,11 +292,14 @@ class PgsCompositionParser : SubtitleParser {
   private fun composeCues(cues: MutableList<Cue>) {
     if (planeWidth <= 0 || planeHeight <= 0) return
     val palette = palettes[paletteId] ?: return
-    for (ref in objectRefs) {
-      // Skip references to missing or incomplete objects (damaged stream, or a
-      // post-seek Normal set whose epoch data was never observed).
-      val obj = objects[ref.objectId] ?: continue
-      if (!obj.complete) continue
+    val visible = objectRefs.mapNotNull { ref ->
+      val obj = objects[ref.objectId]
+      if (obj == null || !obj.complete || obj.width > planeWidth || obj.height > planeHeight) null else ref to obj
+    }
+    val pixels = visible.sumOf { (_, obj) -> obj.pixelCount }
+    if (pixels > samplePixelsRemaining || cues.size + visible.size > MAX_SAMPLE_CUES) return
+    samplePixelsRemaining -= pixels
+    for ((ref, obj) in visible) {
       cues.add(
         Cue.Builder()
           .setBitmap(decodeBitmap(obj, palette))
@@ -255,7 +315,7 @@ class PgsCompositionParser : SubtitleParser {
   }
 
   private fun decodeBitmap(obj: PgsObject, palette: IntArray): Bitmap {
-    val pixels = IntArray(obj.width * obj.height)
+    val pixels = IntArray(obj.pixelCount.toInt())
     val rle = obj.rle
     var input = 0
     var output = 0

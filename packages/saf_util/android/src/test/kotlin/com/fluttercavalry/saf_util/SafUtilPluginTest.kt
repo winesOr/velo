@@ -120,6 +120,39 @@ internal class SafUtilPluginTest {
   }
 
   @Test
+  fun permanentDetach_cancelsPickerAndAllowsAnotherPick() {
+    val plugin = SafUtilPlugin()
+    val binding = mock(ActivityPluginBinding::class.java)
+    val activity = RecordingActivity()
+    `when`(binding.activity).thenReturn(activity)
+    plugin.onAttachedToActivity(binding)
+    val pending = mock(MethodChannel.Result::class.java)
+    plugin.onMethodCall(MethodCall("pickDirectory", null), pending)
+    plugin.onDetachedFromActivity()
+    verify(pending).success(null)
+    plugin.onAttachedToActivity(binding)
+    val next = mock(MethodChannel.Result::class.java)
+    plugin.onMethodCall(MethodCall("pickDirectory", null), next)
+    verifyNoInteractions(next)
+    assertEquals(listOf(1001, 1001), activity.startedRequestCodes)
+  }
+
+  @Test
+  @Config(sdk = [26])
+  fun legacyVideoFrame_fitsBothBoundsAndRecyclesSource() {
+    val retriever = mock(MediaMetadataRetriever::class.java)
+    val source = Bitmap.createBitmap(360, 640, Bitmap.Config.ARGB_8888)
+    `when`(retriever.frameAtTime).thenReturn(source)
+    val thumbnail = extractVideoFrame(mock(Context::class.java), mock(Uri::class.java), 320, 160, retriever)!!
+    assertEquals(90, thumbnail.width)
+    assertEquals(160, thumbnail.height)
+    assertTrue(source.isRecycled)
+    assertFalse(thumbnail.isRecycled)
+    thumbnail.recycle()
+    verify(retriever).release()
+  }
+
+  @Test
   fun extractVideoFrame_releasesRetrieverAfterSuccess() {
     val context = mock(Context::class.java)
     val uri = mock(Uri::class.java)

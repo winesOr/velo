@@ -8,7 +8,6 @@ import 'dart:convert' show json;
 import 'package:file/file.dart';
 import 'package:file/local.dart';
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
-import 'package:path/path.dart' as path;
 import 'package:path_provider_windows/path_provider_windows.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
@@ -18,10 +17,59 @@ const String _defaultFileName = 'shared_preferences';
 
 const String _defaultPrefix = 'flutter.';
 
+// Resolve the file before starting a synchronous read/modify/write. There is
+// no async gap between taking the snapshot, replacing the file and publishing
+// its cache, so concurrent operations on the same path cannot lose updates.
+mixin _FilePreferences {
+  // Legacy and async clients may use the same file. A fresh client still
+  // rereads it once to pick up external changes and clean up stale staging.
+  static final _byFileSystem = Expando<Map<String, Map<String, Object>>>();
+  final Set<String> _opened = <String>{};
+  Map<String, Map<String, Object>> get _cachedPreferences => _byFileSystem[fs] ??= <String, Map<String, Object>>{};
+
+  @visibleForTesting
+  FileSystem fs = const LocalFileSystem();
+
+  @visibleForTesting
+  PathProviderWindows pathProvider = PathProviderWindows();
+
+  Future<File?> _file(String fileName) async {
+    final String? directory = await pathProvider.getApplicationSupportPath();
+    if (directory == null) return null;
+    return fs.file(fs.path.normalize(fs.path.absolute(directory, '$fileName.json')));
+  }
+
+  Map<String, Object> _contents(File file, {bool reload = false}) {
+    final String key = fs.path.canonicalize(file.path);
+    if (reload || !_opened.contains(key) || !_cachedPreferences.containsKey(key)) {
+      _cachedPreferences[key] = _readFromFile(file);
+      _opened.add(key);
+    }
+    return _cachedPreferences[key]!;
+  }
+
+  Future<Map<String, Object>> _readPreferences(String fileName) async {
+    final File? file = await _file(fileName);
+    return file == null ? <String, Object>{} : _contents(file);
+  }
+
+  Future<bool> _updatePreferences(String fileName, void Function(Map<String, Object>) update) async {
+    final File? file = await _file(fileName);
+    if (file == null) throw StateError('Unable to resolve preferences file: $fileName');
+    final Map<String, Object> snapshot = Map<String, Object>.of(_contents(file));
+    update(snapshot);
+    if (!_writePreferences(snapshot, file)) {
+      throw FileSystemException('Failed to save preferences', file.path);
+    }
+    _cachedPreferences[fs.path.canonicalize(file.path)] = snapshot;
+    return true;
+  }
+}
+
 /// The Windows implementation of [SharedPreferencesStorePlatform].
 ///
 /// This class implements the `package:shared_preferences` functionality for Windows.
-class SharedPreferencesWindows extends SharedPreferencesStorePlatform {
+class SharedPreferencesWindows extends SharedPreferencesStorePlatform with _FilePreferences {
   /// Deprecated instance of [SharedPreferencesWindows].
   /// Use [SharedPreferencesStorePlatform.instance] instead.
   @Deprecated('Use `SharedPreferencesStorePlatform.instance` instead.')
@@ -32,28 +80,6 @@ class SharedPreferencesWindows extends SharedPreferencesStorePlatform {
     SharedPreferencesStorePlatform.instance = SharedPreferencesWindows();
     // A temporary work-around for having two plugins contained in a single package.
     SharedPreferencesAsyncWindows.registerWith();
-  }
-
-  /// Local copy of preferences
-  Map<String, Object>? _cachedPreferences;
-
-  /// File system used to store to disk. Exposed for testing only.
-  @visibleForTesting
-  FileSystem fs = const LocalFileSystem();
-
-  /// The path_provider_windows instance used to find the support directory.
-  @visibleForTesting
-  PathProviderWindows pathProvider = PathProviderWindows();
-
-  /// Checks for cached preferences and returns them or loads preferences from
-  /// file and returns and caches them.
-  Future<Map<String, Object>> _readPreferences() async {
-    _cachedPreferences ??= await _readFromFile(
-      _defaultFileName,
-      fs: fs,
-      pathProvider: pathProvider,
-    );
-    return _cachedPreferences!;
   }
 
   @override
@@ -74,15 +100,10 @@ class SharedPreferencesWindows extends SharedPreferencesStorePlatform {
   Future<bool> clearWithParameters(ClearParameters parameters) async {
     final PreferencesFilter filter = parameters.filter;
 
-    final Map<String, Object> preferences = await _readPreferences();
-    preferences.removeWhere((String key, _) =>
+    return _updatePreferences(_defaultFileName, (preferences) {
+      preferences.removeWhere((String key, _) =>
         key.startsWith(filter.prefix) && (filter.allowList == null || filter.allowList!.contains(key)));
-    return _writePreferences(
-      preferences,
-      _defaultFileName,
-      fs: fs,
-      pathProvider: pathProvider,
-    );
+    });
   }
 
   @override
@@ -102,7 +123,7 @@ class SharedPreferencesWindows extends SharedPreferencesStorePlatform {
   @override
   Future<Map<String, Object>> getAllWithParameters(GetAllParameters parameters) async {
     final PreferencesFilter filter = parameters.filter;
-    final Map<String, Object> withPrefix = Map<String, Object>.from(await _readPreferences());
+    final Map<String, Object> withPrefix = Map<String, Object>.from(await _readPreferences(_defaultFileName));
     withPrefix
         .removeWhere((String key, _) => !(key.startsWith(filter.prefix) && (filter.allowList?.contains(key) ?? true)));
     return withPrefix;
@@ -110,48 +131,27 @@ class SharedPreferencesWindows extends SharedPreferencesStorePlatform {
 
   @override
   Future<bool> remove(String key) async {
-    final Map<String, Object> preferences = await _readPreferences();
-    preferences.remove(key);
-    return _writePreferences(
-      preferences,
-      _defaultFileName,
-      fs: fs,
-      pathProvider: pathProvider,
-    );
+    return _updatePreferences(_defaultFileName, (preferences) {
+      preferences.remove(key);
+    });
   }
 
   @override
   Future<bool> setValue(String valueType, String key, Object value) async {
-    final Map<String, Object> preferences = await _readPreferences();
-    preferences[key] = value;
-    return _writePreferences(
-      preferences,
-      _defaultFileName,
-      fs: fs,
-      pathProvider: pathProvider,
-    );
+    return _updatePreferences(_defaultFileName, (preferences) {
+      preferences[key] = value;
+    });
   }
 }
 
 /// The Windows implementation of [SharedPreferencesAsyncPlatform].
 ///
 /// This class implements the `package:shared_preferences` functionality for Windows.
-base class SharedPreferencesAsyncWindows extends SharedPreferencesAsyncPlatform {
+base class SharedPreferencesAsyncWindows extends SharedPreferencesAsyncPlatform with _FilePreferences {
   /// Registers the Windows implementation.
   static void registerWith() {
     SharedPreferencesAsyncPlatform.instance = SharedPreferencesAsyncWindows();
   }
-
-  /// Local copy of preferences
-  Map<String, Object>? _cachedPreferences;
-
-  /// File system used to store to disk. Exposed for testing only.
-  @visibleForTesting
-  FileSystem fs = const LocalFileSystem();
-
-  /// The path_provider_windows instance used to find the support directory.
-  @visibleForTesting
-  PathProviderWindows pathProvider = PathProviderWindows();
 
   @override
   Future<Set<String>> getKeys(
@@ -251,14 +251,9 @@ base class SharedPreferencesAsyncWindows extends SharedPreferencesAsyncPlatform 
     final SharedPreferencesWindowsOptions windowsOptions =
         SharedPreferencesWindowsOptions.fromSharedPreferencesOptions(options);
     final PreferencesFilters filter = parameters.filter;
-    final Map<String, Object> preferences = await _readPreferences(windowsOptions.fileName);
-    preferences.removeWhere((String key, _) => filter.allowList == null || filter.allowList!.contains(key));
-    await _writePreferences(
-      preferences,
-      windowsOptions.fileName,
-      fs: fs,
-      pathProvider: pathProvider,
-    );
+    await _updatePreferences(windowsOptions.fileName, (preferences) {
+      preferences.removeWhere((String key, _) => filter.allowList == null || filter.allowList!.contains(key));
+    });
   }
 
   @override
@@ -274,7 +269,8 @@ base class SharedPreferencesAsyncWindows extends SharedPreferencesAsyncPlatform 
   Future<void> reload(
     SharedPreferencesWindowsOptions options,
   ) async {
-    _cachedPreferences = await _readFromFile(options.fileName);
+    final File? file = await _file(options.fileName);
+    if (file != null) _contents(file, reload: true);
   }
 
   Future<Map<String, Object>> _readAll(
@@ -297,41 +293,10 @@ base class SharedPreferencesAsyncWindows extends SharedPreferencesAsyncPlatform 
   Future<void> _setValue(String key, Object value, SharedPreferencesOptions options) async {
     final SharedPreferencesWindowsOptions windowsOptions =
         SharedPreferencesWindowsOptions.fromSharedPreferencesOptions(options);
-    final Map<String, Object> preferences = await _readPreferences(windowsOptions.fileName);
-    preferences[key] = value;
-    await _writePreferences(
-      preferences,
-      windowsOptions.fileName,
-      fs: fs,
-      pathProvider: pathProvider,
-    );
+    await _updatePreferences(windowsOptions.fileName, (preferences) {
+      preferences[key] = value is List<String> ? List<String>.of(value) : value;
+    });
   }
-
-  /// Checks for cached preferences and returns them or loads preferences from
-  /// file and returns and caches them.
-  Future<Map<String, Object>> _readPreferences(String fileName) async {
-    _cachedPreferences ??= await _readFromFile(
-      fileName,
-      fs: fs,
-      pathProvider: pathProvider,
-    );
-    return _cachedPreferences!;
-  }
-}
-
-/// Gets the file where the preferences are stored.
-Future<File?> _getLocalDataFile(
-  String fileName, {
-  FileSystem fs = const LocalFileSystem(),
-  PathProviderWindows? pathProvider,
-}) async {
-  pathProvider = pathProvider ?? PathProviderWindows();
-  final String? directory = await pathProvider.getApplicationSupportPath();
-  if (directory == null) {
-    return null;
-  }
-  final String fileLocation = path.join(directory, '$fileName.json');
-  return fs.file(fileLocation);
 }
 
 /// Suffix of the staging file used by the atomic write below.
@@ -343,18 +308,9 @@ Future<File?> _getLocalDataFile(
 const String _stagingSuffix = '.tmp';
 
 /// Gets the preferences from the stored file.
-Future<Map<String, Object>> _readFromFile(
-  String fileName, {
-  FileSystem fs = const LocalFileSystem(),
-  PathProviderWindows? pathProvider,
-}) async {
+Map<String, Object> _readFromFile(File localDataFile) {
   Map<String, Object> preferences = <String, Object>{};
-  final File? localDataFile = await _getLocalDataFile(
-    fileName,
-    fs: fs,
-    pathProvider: pathProvider,
-  );
-  if (localDataFile != null && localDataFile.existsSync()) {
+  if (localDataFile.existsSync()) {
     final String stringMap = localDataFile.readAsStringSync();
     if (stringMap.isNotEmpty) {
       final Object? data = json.decode(stringMap);
@@ -387,22 +343,8 @@ void _removeStagingFile(File localDataFile) {
 
 /// Writes the cached preferences to disk. Returns [true] if the operation
 /// succeeded.
-Future<bool> _writePreferences(
-  Map<String, Object> preferences,
-  String fileName, {
-  FileSystem fs = const LocalFileSystem(),
-  PathProviderWindows? pathProvider,
-}) async {
+bool _writePreferences(Map<String, Object> preferences, File localDataFile) {
   try {
-    final File? localDataFile = await _getLocalDataFile(
-      fileName,
-      fs: fs,
-      pathProvider: pathProvider,
-    );
-    if (localDataFile == null) {
-      debugPrint('Unable to determine where to write preferences.');
-      return false;
-    }
     final String stringMap = json.encode(preferences);
 
     // PLEZY DELTA: stage, flush, then rename over the target.

@@ -3,6 +3,7 @@ package com.edde746.plezy.mpv
 import android.app.Activity
 import android.app.ActivityManager
 import android.content.ComponentCallbacks2
+import android.content.ContentResolver
 import android.content.Context
 import android.content.res.Configuration
 import android.net.Uri
@@ -11,6 +12,7 @@ import android.util.Log
 import com.edde746.plezy.exoplayer.supportedMpvSpdifCodecs
 import com.edde746.plezy.shared.PlayerChannelBinding
 import com.edde746.plezy.shared.PlayerDebugLog
+import com.edde746.plezy.shared.PlayerDelegate
 import com.edde746.plezy.shared.applyPlayerPropertyBatch
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
@@ -68,6 +70,47 @@ open class MpvPlayerPlugin(
   private val nameToId = mutableMapOf<String, Int>()
   private var sessionGeneration = 0
   private var subtitleGeneration: Long? = null
+  private var replacementRequest = 0L
+
+  // The plugin owns each SAF descriptor; fd:// only borrows it. A cancelled
+  // command may still be in JNI, so mpv must never share close ownership.
+  private class ContentFiles {
+    val entries = mutableMapOf<ParcelFileDescriptor, Long?>()
+    private var retiredThrough = 0L
+
+    fun accepted(file: ParcelFileDescriptor, entryId: Long?) {
+      if (!entries.containsKey(file)) return
+      entries[file] = entryId
+      if (entryId != null && entryId <= retiredThrough) release(file)
+    }
+
+    fun retireThrough(entryId: Long) {
+      retiredThrough = maxOf(retiredThrough, entryId)
+      entries.filterValues { it != null && it <= retiredThrough }.keys.forEach(::release)
+    }
+
+    fun release(file: ParcelFileDescriptor) {
+      if (entries.containsKey(file)) {
+        entries.remove(file)
+        file.close()
+      }
+    }
+
+    fun close() {
+      entries.keys.toList().forEach(::release)
+    }
+  }
+
+  private val contentFiles = mutableMapOf<MpvPlayerCore, ContentFiles>()
+  internal var openContentFile: (ContentResolver, String, (Result<ParcelFileDescriptor>) -> Unit) -> Unit =
+    { resolver, uri, callback ->
+      Thread {
+        val file = runCatching {
+          checkNotNull(resolver.openFileDescriptor(Uri.parse(uri), "r")) { "Content provider returned no file" }
+        }
+        runOnMain { callback(file) }
+      }.start()
+    }
 
   // The Dart instanceId that created the current core. A `dispose` carrying a
   // different token lost the ownership race to a successor and must not tear
@@ -174,7 +217,15 @@ open class MpvPlayerPlugin(
   private fun disposeCoreForTeardown() {
     // Activity/engine detach never reaches Dart's clearVideoFrameRate, so
     // the display mode is restored here or not at all.
-    takeCoreForTeardown()?.dispose(preserveDisplayMode = false)
+    takeCoreForTeardown()?.let { disposeCore(it) }
+  }
+
+  private fun disposeCore(core: MpvPlayerCore, preserveDisplayMode: Boolean = false, onComplete: () -> Unit = {}) {
+    val files = contentFiles.remove(core)
+    core.dispose(preserveDisplayMode) {
+      files?.close()
+      onComplete()
+    }
   }
 
   override fun onAttachedToActivity(binding: ActivityPluginBinding) {
@@ -342,13 +393,27 @@ open class MpvPlayerPlugin(
         // above. We never tear down a core that's mid-initialization.
         if (playerCore != null && playerCore?.isInitialized != true) {
           Log.w(tag, "Discarding stale uninitialized core before re-init")
-          playerCore?.dispose()
+          playerCore?.let { disposeCore(it) }
           playerCore = null
         }
 
         gen = ++sessionGeneration
         core = createCore(coreContext, hardwareDecoding, subtitleRenderScale, logLevel).apply {
-          delegate = this@MpvPlayerPlugin
+          val owner = this
+          delegate = object : PlayerDelegate by this@MpvPlayerPlugin {
+            override fun onEvent(name: String, data: Map<String, Any>?) {
+              runOnMain {
+                val id = (data?.get("sourceId") as? Number)?.toLong()
+                if (id != null) {
+                  when (name) {
+                    "start-file" -> contentFiles[owner]?.retireThrough(id - 1)
+                    "end-file" -> contentFiles[owner]?.retireThrough(id)
+                  }
+                }
+                this@MpvPlayerPlugin.onEvent(name, data)
+              }
+            }
+          }
         }
         playerCore = core
         coreInstanceId = call.argument<Number>("instanceId")?.toLong()
@@ -378,7 +443,7 @@ open class MpvPlayerPlugin(
             playerCore = null
             coreInstanceId = null
           }
-          core.dispose()
+          disposeCore(core)
           if (stale) {
             PlayerDebugLog.d(tag) { "Stale init callback (gen=$gen, current=$sessionGeneration)" }
           } else {
@@ -467,7 +532,7 @@ open class MpvPlayerPlugin(
       channels.mainHandler.postDelayed({
         completeOnce("Dispose watchdog fired after ${disposeWatchdogMs}ms; teardown continues in background")
       }, disposeWatchdogMs)
-      core.dispose(preserveDisplayMode) { completeOnce("Disposed") }
+      disposeCore(core, preserveDisplayMode) { completeOnce("Disposed") }
     }
   }
 
@@ -570,7 +635,9 @@ open class MpvPlayerPlugin(
       result.error("STALE_SOURCE", "Subtitle source was replaced", null)
       return
     }
-    if (args.firstOrNull() == "loadfile" && args.getOrNull(2) == "replace") {
+    val replaces = args.firstOrNull() == "loadfile" && args.getOrNull(2) == "replace"
+    if (replaces || args.firstOrNull() == "stop") ++replacementRequest
+    if (replaces) {
       subtitleGeneration = call.argument<Number>("subtitleGeneration")?.toLong()
     }
 
@@ -582,16 +649,62 @@ open class MpvPlayerPlugin(
     // `loadfile` answers with the playlist entry it created so Dart can tie
     // the load to that source's start-file/playback-restart/end-file events;
     // every other command answers null.
-    core.commandForSource(args.toTypedArray()) { outcome ->
-      outcome.fold(
-        onSuccess = { playlistEntryId ->
-          result.success(playlistEntryId?.let { mapOf("playlistEntryId" to it) })
-        },
-        onFailure = { error ->
-          result.error("COMMAND_FAILED", error.message ?: "mpv command failed", args)
+    if (replaces && args[1].startsWith("content://")) {
+      val resolver = (if (audioOnly) applicationContext else activity)?.contentResolver
+      if (resolver == null) {
+        result.error("NO_CONTEXT", "Content resolver unavailable", null)
+        return
+      }
+      val request = replacementRequest
+      openContentFile(resolver, args[1]) { opened ->
+        val file = opened.getOrElse {
+          result.error("OPEN_FAILED", it.message, null)
+          return@openContentFile
         }
-      )
+        if (playerCore !== core || !core.isInitialized || request != replacementRequest) {
+          file.close()
+          result.error("OPEN_SUPERSEDED", "Player stopped or source replaced", null)
+          return@openContentFile
+        }
+        val files = contentFiles.getOrPut(core) { ContentFiles() }
+        files.entries[file] = null
+        val borrowed = args.toTypedArray().apply { this[1] = "fd://${file.fd}" }
+        core.commandForSource(borrowed) { outcome ->
+          outcome.onSuccess { files.accepted(file, it) }.onFailure {
+            // A condemned writer may report failure while JNI is still using
+            // the fd. A successful no-op on that writer proves it drained.
+            // Otherwise keep the borrow until the core finishes teardown.
+            core.commandForSource(arrayOf("expand-text", "")) { barrier ->
+              if (barrier.isSuccess) files.release(file)
+            }
+          }
+          completeCommand(result, outcome, args)
+        }
+      }
+      return
     }
+    val request = replacementRequest
+    core.commandForSource(args.toTypedArray()) { outcome ->
+      if (args.firstOrNull() == "stop" && outcome.isSuccess && contentFiles.containsKey(core)) {
+        // An accepted playlist entry removed before start-file never has an
+        // end-file. Once idle is confirmed this core has no live fd borrows.
+        core.getPropertyAsync("idle-active") { idle ->
+          if (idle == "yes" && playerCore === core && request == replacementRequest) contentFiles[core]?.close()
+        }
+      }
+      completeCommand(result, outcome, args)
+    }
+  }
+
+  private fun completeCommand(result: MethodChannel.Result, outcome: Result<Long?>, args: List<String>) {
+    outcome.fold(
+      onSuccess = { playlistEntryId ->
+        result.success(playlistEntryId?.let { mapOf("playlistEntryId" to it) })
+      },
+      onFailure = { error ->
+        result.error("COMMAND_FAILED", error.message ?: "mpv command failed", args)
+      }
+    )
   }
 
   private fun handleSetLogLevel(call: MethodCall, result: MethodChannel.Result) {

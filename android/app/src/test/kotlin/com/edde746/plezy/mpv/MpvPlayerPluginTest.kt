@@ -8,6 +8,7 @@ import android.graphics.SurfaceTexture
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.view.Display
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -50,6 +51,62 @@ import org.robolectric.shadows.ShadowDisplayManager
 
 @RunWith(RobolectricTestRunner::class)
 class MpvPlayerPluginTest {
+
+  @Test
+  fun safReplacementClosesLateOrRejectedDescriptorsAndBorrowsAcceptedOnes() {
+    for (action in listOf("dispose", "stop", "reject", "accept", "accept-then-dispose")) {
+      val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+      val plugin = MpvPlayerPlugin()
+      val loads = ConcurrentLinkedQueue<String>()
+      val core = MpvPlayerCore(activity, true, { _, _ -> Unit }) { args ->
+        if (args.first() == "loadfile") {
+          loads.add(args[1])
+          check(action != "reject")
+          1L
+        } else {
+          null
+        }
+      }
+      setPluginField(plugin, "activity", activity)
+      plugin.createCore = { _, _, _, _ -> core }
+      plugin.initializeCore = { _, done -> done(true) }
+      plugin.onMethodCall(MethodCall("initialize", mapOf("instanceId" to 1)), RecordingResult())
+      lateinit var resolved: (Result<ParcelFileDescriptor>) -> Unit
+      plugin.openContentFile = { _, _, callback -> resolved = callback }
+      val load = RecordingResult()
+      plugin.onMethodCall(MethodCall("command", mapOf("args" to listOf("loadfile", "content://media/1", "replace"))), load)
+      if (action == "dispose") plugin.onMethodCall(MethodCall("dispose", null), RecordingResult())
+      if (action == "stop") {
+        val stop = RecordingResult()
+        plugin.onMethodCall(MethodCall("command", mapOf("args" to listOf("stop"))), stop)
+        awaitCompletion(stop)
+      }
+      val (reader, writer) = ParcelFileDescriptor.createPipe()
+      writer.use {
+        val rawFd = reader.fileDescriptor
+        val borrowedUri = "fd://${reader.fd}"
+        resolved(Result.success(reader))
+        awaitCompletion(load)
+        if (action == "accept" || action == "accept-then-dispose") {
+          assertEquals(mapOf("playlistEntryId" to 1L), load.successValue)
+          assertEquals(listOf(borrowedUri), loads.toList())
+          assertTrue(rawFd.valid())
+          if (action == "accept") {
+            core.delegate!!.onEvent("end-file", mapOf("sourceId" to 1L))
+          } else {
+            val dispose = RecordingResult()
+            plugin.onMethodCall(MethodCall("dispose", null), dispose)
+            awaitCompletion(dispose)
+          }
+        } else {
+          assertEquals(if (action == "reject") "COMMAND_FAILED" else "OPEN_SUPERSEDED", load.errorCode)
+          assertEquals(if (action == "reject") listOf(borrowedUri) else emptyList<String>(), loads.toList())
+        }
+        awaitCondition { !rawFd.valid() }
+      }
+      plugin.onMethodCall(MethodCall("dispose", null), RecordingResult())
+    }
+  }
 
   @Test
   fun commandWithoutCoreReportsNotInitialized() {

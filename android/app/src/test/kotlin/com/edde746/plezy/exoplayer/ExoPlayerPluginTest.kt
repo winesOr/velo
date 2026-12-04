@@ -233,6 +233,42 @@ class ExoPlayerPluginTest {
   }
 
   @Test
+  fun pauseAndStopApplyToTheOriginalAutomaticFallbackRequest() {
+    for (command in listOf("pause", "stop")) {
+      val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+      val loads = ConcurrentLinkedQueue<List<String>>()
+      val core = MpvPlayerCore(activity, true, { _, _ -> Unit }, recordingLoads(loads))
+      val plugin = ExoPlayerPlugin()
+      setField(plugin, "activity", activity)
+      plugin.createMpvCore = { core }
+      lateinit var finishInit: (Boolean) -> Unit
+      plugin.initializeMpvCore = { _, callback -> finishInit = callback }
+      assertTrue(plugin.onFormatUnsupported(0, "https://example.invalid/first", null, 0, true, "unsupported"))
+      shadowOf(Looper.getMainLooper()).idle()
+      val result = RecordingResult()
+      plugin.onMethodCall(MethodCall(command, null), result)
+      awaitCompletion(result)
+      assertNull(result.errorCode)
+      val resolved = mutableListOf<String>()
+      val resolve = plugin.resolveMpvUri
+      plugin.resolveMpvUri = { uri, act, callback ->
+        resolved.add(uri)
+        resolve(uri, act, callback)
+      }
+      finishInit(true)
+      shadowOf(Looper.getMainLooper()).idle()
+      if (command == "stop") {
+        assertTrue(resolved.isEmpty())
+        assertTrue(loads.isEmpty())
+      } else {
+        repeat(100) { if (loads.isEmpty()) Thread.sleep(10) }
+        assertEquals("pause=yes", loads.single()[4].split(",")[1])
+      }
+      core.dispose()
+    }
+  }
+
+  @Test
   fun openDuringFallbackDispatchesOnlyTheNewestMediaGeneration() {
     val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
     val exoCore = ExoPlayerCore(activity)
@@ -1074,6 +1110,48 @@ class ExoPlayerPluginTest {
       completionCount++
       completed.countDown()
     }
+  }
+
+  @Test
+  fun reusedPlaylistIdsHaveDistinctIdentitiesOnEachFallbackCore() {
+    val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    val plugin = ExoPlayerPlugin()
+    val sink = RecordingEventSink()
+    val loads = ConcurrentLinkedQueue<List<String>>()
+    val cores = mutableListOf<MpvPlayerCore>()
+    setField(plugin, "activity", activity)
+    setField(plugin, "playerCore", ExoPlayerCore(activity))
+    plugin.onListen(null, sink)
+    plugin.onMethodCall(MethodCall("observeProperty", mapOf("name" to "time-pos", "id" to 8)), RecordingResult())
+    plugin.createMpvCore = { MpvPlayerCore(activity, true, { _, _ -> Unit }, recordingLoads(loads)).also(cores::add) }
+    plugin.initializeMpvCore = { _, callback -> callback(true) }
+    assertTrue(plugin.onFormatUnsupported(0, "https://example.test/one", null, 0, true, "unsupported"))
+    repeat(100) {
+      shadowOf(Looper.getMainLooper()).idle()
+      if ("backend-switched" !in sink.eventNames) Thread.sleep(10)
+    }
+    assertTrue("backend-switched" in sink.eventNames)
+
+    fun publishAndReadId(core: MpvPlayerCore): Long {
+      core.delegate!!.onEvent("start-file", mapOf("sourceId" to 1L))
+      core.delegate!!.onPropertyChange("time-pos", 10.0, 1L)
+      shadowOf(Looper.getMainLooper()).idle()
+      val tagged = sink.successValues.filterIsInstance<Map<*, *>>().last { it["name"] == "start-file" }
+      val id = (tagged["data"] as Map<*, *>)["sourceId"] as Long
+      assertEquals(listOf(8, 10.0, id), sink.successValues.last())
+      assertTrue(id < 0L)
+      return id
+    }
+
+    val firstId = publishAndReadId(cores.single())
+    setField(plugin, "mpvCoreNeedsReplacement", true)
+    val open = RecordingResult()
+    plugin.onMethodCall(MethodCall("open", mapOf("uri" to "https://example.test/two")), open)
+    awaitCompletion(open)
+    assertEquals(null, open.errorCode)
+    assertEquals(2, cores.size)
+    assertTrue(publishAndReadId(cores.last()) != firstId)
+    plugin.onMethodCall(MethodCall("dispose", null), RecordingResult())
   }
 
   private class RecordingEventSink : EventChannel.EventSink {

@@ -1,32 +1,5 @@
 /*! Based On NoSleep.js v0.12.0 - git.io/vfn01 - Rich Tibbett - MIT license */
 
-class PromiseCompleter {
-  _promise;
-  _resolve;
-  _reject;
-  constructor() {
-    this._promise = new Promise((resolve, reject) => {
-      this._resolve = resolve;
-      this._reject = reject;
-    });
-  }
-
-  isCompleted = false;
-
-  get future() {
-    return this._promise;
-  }
-
-  complete(value) {
-    this.isCompleted = true;
-    this._resolve(value);
-  }
-
-  completeError(error) {
-    this._reject(error);
-  }
-}
-
 var webm =
   'data:video/webm;base64,GkXfo0AgQoaBAUL3gQFC8oEEQvOBCEKCQAR3ZWJtQoeBAkKFgQIYU4BnQI0VSalmQCgq17FAAw9CQE2AQAZ3aGFtbXlXQUAGd2hhbW15RIlACECPQAAAAAAAFlSua0AxrkAu14EBY8WBAZyBACK1nEADdW5khkAFVl9WUDglhohAA1ZQOIOBAeBABrCBCLqBCB9DtnVAIueBAKNAHIEAAIAwAQCdASoIAAgAAUAmJaQAA3AA/vz0AAA='
 var mp4 =
@@ -59,8 +32,6 @@ function _classCallCheck(instance, Constructor) {
 var nativeWakeLock = 'wakeLock' in navigator
 
 var NoSleep = (function () {
-  var _playVideoCompleter;
-
   function NoSleep() {
     var _this = this
 
@@ -82,6 +53,7 @@ var NoSleep = (function () {
       document.addEventListener('visibilitychange', handleVisibilityChange)
       document.addEventListener('fullscreenchange', handleVisibilityChange)
     } else {
+      this._playRequest = null
       // Set up no sleep video element
       this.noSleepVideo = document.createElement('video')
 
@@ -237,19 +209,16 @@ var NoSleep = (function () {
           this._nativeRequested = true
           return this._requestNativeWakeLock()
         } else {
-          if (_playVideoCompleter == null) {
-            _playVideoCompleter = new PromiseCompleter()
+          if (this._playRequest !== null) return this._playRequest
+          var video = this.noSleepVideo
+          this._playRequest = video.play().catch(function (err) {
+            throw err.name + ', ' + err.message
+          })
+          try {
+            await this._playRequest
+          } finally {
+            this._playRequest = null
           }
-          var playPromise = this.noSleepVideo.play()
-          playPromise.then(function (res) {
-            _playVideoCompleter.complete()
-            _playVideoCompleter = null
-          }).catch(function (err) {
-            var errorMessage = err.name + ', ' + err.message
-            _playVideoCompleter.completeError(errorMessage)
-            _playVideoCompleter = null
-          });
-          return _playVideoCompleter.future
         }
       },
     },
@@ -277,8 +246,8 @@ var NoSleep = (function () {
             await this._requestNativeWakeLock()
           }
         } else {
-          if (_playVideoCompleter != null) {
-            await _playVideoCompleter.future
+          if (this._playRequest !== null) {
+            await this._playRequest
           }
           this.noSleepVideo.pause()
         }
@@ -299,8 +268,8 @@ var NoSleep = (function () {
           }
           return this.nativeEnabled
         } else {
-          if (_playVideoCompleter != null) {
-            await _playVideoCompleter.future
+          if (this._playRequest !== null) {
+            await this._playRequest
           }
           if (this.noSleepVideo == undefined) {
             return false
