@@ -13,7 +13,9 @@ TextStyle? settingsOptionTitleStyle(BuildContext context) => SettingsPresentatio
 class SettingsSectionHeader extends StatelessWidget {
   final String title;
 
-  const SettingsSectionHeader(this.title, {super.key});
+  final String? description;
+
+  const SettingsSectionHeader(this.title, {super.key, this.description});
 
   @override
   Widget build(BuildContext context) {
@@ -27,7 +29,14 @@ class SettingsSectionHeader extends StatelessWidget {
               11,
             )
           : const EdgeInsets.fromLTRB(16, 18, 16, 7),
-      child: Text(title, style: SettingsPresentation.section(context)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 4,
+        children: [
+          Text(title, style: SettingsPresentation.section(context)),
+          if (description != null) Text(description!, style: SettingsPresentation.rowDescription(context)),
+        ],
+      ),
     );
   }
 }
@@ -48,15 +57,17 @@ class SettingsSectionHeader extends StatelessWidget {
 /// its interactive siblings instead of standing 11px taller.
 class SettingsGroup extends StatelessWidget {
   final String? title;
+  final String? description;
   final List<Widget> children;
   final EdgeInsetsGeometry margin;
 
   const SettingsGroup({
     super.key,
     this.title,
+    this.description,
     required this.children,
     this.margin = const EdgeInsets.symmetric(horizontal: 16),
-  });
+  }) : assert(description == null || title != null);
 
   @override
   Widget build(BuildContext context) {
@@ -64,7 +75,7 @@ class SettingsGroup extends StatelessWidget {
     return Column(
       crossAxisAlignment: .start,
       children: [
-        if (title != null) SettingsSectionHeader(title!),
+        if (title != null) SettingsSectionHeader(title!, description: description),
         Padding(
           padding: margin == EdgeInsets.zero && tv
               ? EdgeInsets.symmetric(horizontal: SettingsPresentation.rowHorizontalPadding)

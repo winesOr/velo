@@ -12,6 +12,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:plezy/media/ids.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:plezy/theme/settings_presentation.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/connection/connection.dart';
@@ -955,6 +956,24 @@ void main() {
     expect(anchor, bounds);
     expect(find.byTooltip(t.discover.homeOptions), findsOneWidget);
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('returning from light settings restores status icons over the home artwork', (tester) async {
+    await _pumpDiscoverShell(tester, isTv: false, dark: false, size: const Size(390, 844));
+    Brightness? statusIcons() => tester.binding.renderViews.single.debugLayer!
+        .find<SystemUiOverlayStyle>(Offset(tester.view.physicalSize.width / 2, 1))
+        ?.statusBarIconBrightness;
+    expect(statusIcons(), Brightness.light);
+    final navigator = Navigator.of(tester.element(find.byType(DiscoverScreen)));
+    unawaited(
+      navigator.push<void>(MaterialPageRoute(builder: (_) => const SettingsAppearance(child: SizedBox.expand()))),
+    );
+    await tester.pumpAndSettle();
+    expect(statusIcons(), Brightness.dark);
+    navigator.pop();
+    await tester.pumpAndSettle();
+    expect(statusIcons(), Brightness.light);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

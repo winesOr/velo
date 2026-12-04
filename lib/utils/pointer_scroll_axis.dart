@@ -1,5 +1,9 @@
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+
+import 'android_system_bars_stub.dart' if (dart.library.ffi) 'android_system_bars.dart' as system_bars;
+import 'system_bar_messenger.dart';
 
 import 'semantics_tree_gate.dart';
 
@@ -57,6 +61,21 @@ mixin PointerScrollAxisLock on GestureBinding {
 /// The app's binding: installs [PointerScrollAxisLock] and [SemanticsTreeGate].
 class PlezyWidgetsBinding extends WidgetsFlutterBinding with PointerScrollAxisLock, SemanticsTreeGate {
   static bool _initialized = false;
+
+  @override
+  BinaryMessenger createBinaryMessenger() {
+    final messenger = super.createBinaryMessenger();
+    return system_bars.isAndroid ? SystemBarMessenger(messenger, system_bars.applyAppearance) : messenger;
+  }
+
+  @override
+  void handleAppLifecycleStateChanged(AppLifecycleState state) {
+    super.handleAppLifecycleStateChanged(state);
+    final messenger = defaultBinaryMessenger;
+    if (state == AppLifecycleState.resumed && messenger is SystemBarMessenger) {
+      messenger.restoreAppearance();
+    }
+  }
 
   /// Creates the binding on first call and returns it afterwards, mirroring
   /// [WidgetsFlutterBinding.ensureInitialized].

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../utils/platform_detector.dart';
 import 'velo_brand.dart';
@@ -54,6 +55,8 @@ abstract final class SettingsPresentation {
     fontVariations: const [FontVariation('wght', 400)],
   );
 
+  static TextStyle rowDescription(BuildContext context) => description(context).copyWith(fontSize: 13, height: 1.45);
+
   static TextStyle value(BuildContext context) =>
       description(context).copyWith(fontSize: PlatformDetector.isTV() ? 14 : 12, color: muted(context));
   static TextStyle section(BuildContext context) => title(context).copyWith(
@@ -82,12 +85,17 @@ class SettingsAppearance extends StatelessWidget {
     // Respect an explicitly requested OLED black page.
     final oled = dark && theme.colorScheme.surface == VeloPalette.oledSurface;
     final background = oled ? VeloPalette.oledBackground : VeloPalette.background(theme.brightness);
+    final overlay = SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+      statusBarBrightness: theme.brightness,
+    );
     final tv = PlatformDetector.isTV();
     final themed = _SettingsAppearanceScope(
       child: Theme(
         data: theme.copyWith(
           scaffoldBackgroundColor: Colors.transparent,
-          appBarTheme: theme.appBarTheme.copyWith(backgroundColor: Colors.transparent),
+          appBarTheme: theme.appBarTheme.copyWith(backgroundColor: Colors.transparent, systemOverlayStyle: overlay),
           splashFactory: InkRipple.splashFactory,
           splashColor: VeloBrand.foreground(theme.brightness).withValues(alpha: .16),
           highlightColor: VeloBrand.foreground(theme.brightness).withValues(alpha: .08),
@@ -136,9 +144,9 @@ class SettingsAppearance extends StatelessWidget {
       ),
     );
     if (nested) return themed;
-    return DecoratedBox(
-      decoration: BoxDecoration(color: background),
-      child: themed,
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: overlay,
+      child: ColoredBox(color: background, child: themed),
     );
   }
 }

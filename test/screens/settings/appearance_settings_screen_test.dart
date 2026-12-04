@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/i18n/strings.g.dart';
 import 'package:plezy/providers/theme_provider.dart';
@@ -16,6 +17,40 @@ void main() {
     await SettingsService.getInstance();
     LocaleSettings.setLocaleSync(AppLocale.en);
   });
+
+  for (final (width, scale) in [(480.0, 1.0), (320.0, 2.0)]) {
+    testWidgets('Chinese glass explanation wraps without an isolated last character at ${width}dp', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 1000);
+      addTearDown(tester.view.reset);
+      await tester.runAsync(() => LocaleSettings.setLocale(AppLocale.zh));
+      final theme = ThemeProvider();
+      addTearDown(theme.dispose);
+      await tester.pumpWidget(
+        ChangeNotifierProvider<ThemeProvider>.value(
+          value: theme,
+          child: MaterialApp(
+            theme: monoTheme(dark: false),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
+              child: child!,
+            ),
+            home: const AppearanceSettingsScreen(),
+          ),
+        ),
+      );
+      final description = t.settings.frostedGlassDescription;
+      final paragraph = tester.renderObject<RenderParagraph>(find.text(description));
+      final ending = paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: description.length - 2, extentOffset: description.length),
+      );
+      expect(paragraph.didExceedMaxLines, isFalse);
+      // Both final characters are visible on the same line.
+      expect(ending, hasLength(1));
+      expect(ending.single.bottom, lessThanOrEqualTo(paragraph.size.height));
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('appearance screen renders every reorganized group', (tester) async {
     tester.view.devicePixelRatio = 1;

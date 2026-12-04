@@ -42,17 +42,19 @@ void main() {
       final referenceSubtitle = _subtitleFontSize(tester, 'Clear cached data');
       final referenceHeight = tester.getSize(find.byKey(const ValueKey('reference'))).height;
 
-      // The settings prototype uses 15px titles and 12px secondary text.
+      // Secondary copy gets its own readable size and breathing room.
       expect(referenceTitle, 15);
       expect(referenceSubtitle, 12);
 
       for (final title in ['View Logs', 'Enable Thing', 'View Mode', 'Account']) {
         expect(_titleFontSize(tester, title), referenceTitle, reason: '$title title size');
       }
-      for (final subtitle in ['View application logs', 'Toggles the thing', 'signed in']) {
+      expect(_subtitleFontSize(tester, 'View application logs'), 13);
+      for (final subtitle in ['Toggles the thing', 'signed in']) {
         expect(_subtitleFontSize(tester, subtitle), referenceSubtitle, reason: '$subtitle subtitle size');
       }
-      for (final key in ['navigation', 'switch', 'plain']) {
+      expect(tester.getSize(find.byKey(const ValueKey('navigation'))).height, greaterThan(referenceHeight));
+      for (final key in ['switch', 'plain']) {
         expect(tester.getSize(find.byKey(ValueKey(key))).height, referenceHeight, reason: '$key row height');
       }
     });

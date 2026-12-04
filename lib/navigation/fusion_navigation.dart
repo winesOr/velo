@@ -136,7 +136,26 @@ class FusionNavigation extends StatelessWidget {
     final brightness = _brightness(context);
     final dark = brightness == Brightness.dark;
     final selectedColor = VeloBrand.foreground(brightness);
-    final unselectedColor = MonoPresentation.navigationForeground(brightness);
+    final glass = AppGlassController.buildSettings(
+      config: config,
+      tintColor: tint,
+      alpha: config.resolveSurfaceAlpha(brightness),
+      baseBlurSigma: OverlayTokens.blurSigma,
+      thickness: 24,
+      refractiveIndex: 1.24,
+      chromaticAberration: 0.012,
+      lightIntensity: 0.62,
+      ambientRim: 0.16,
+    );
+    final backdrop = selectedTab == NavigationTabId.discover
+        ? HomeThemeScope.colorOf(context)
+        : Theme.of(context).scaffoldBackgroundColor;
+    final capsule = Color.alphaBlend(glass.glassColor, backdrop);
+    // A light theme can still place this translucent bar over a dark poster.
+    final luminance = capsule.computeLuminance();
+    final darkInkContrast = (luminance + .05) / (VeloPalette.lightText.computeLuminance() + .05);
+    final lightInkContrast = (VeloPalette.darkText.computeLuminance() + .05) / (luminance + .05);
+    final unselectedColor = darkInkContrast >= lightInkContrast ? VeloPalette.lightText : VeloPalette.darkText;
     final indicatorTint = VeloBrand.selection(brightness);
     const labelStyle = TextStyle(fontSize: 10, fontWeight: FontWeight.w500, height: 1.2);
     return SafeArea(
@@ -179,17 +198,7 @@ class FusionNavigation extends StatelessWidget {
               indicatorPinchStrength: 0.55,
               magnification: 1.04,
               pressScale: 1.025,
-              settings: AppGlassController.buildSettings(
-                config: config,
-                tintColor: tint,
-                alpha: config.resolveSurfaceAlpha(brightness),
-                baseBlurSigma: OverlayTokens.blurSigma,
-                thickness: 24,
-                refractiveIndex: 1.24,
-                chromaticAberration: 0.012,
-                lightIntensity: 0.62,
-                ambientRim: 0.16,
-              ),
+              settings: glass,
               indicatorColor: indicatorTint.withValues(alpha: dark ? 0.45 : 0.65),
               indicatorSettings: AppGlassController.buildSettings(
                 config: config,

@@ -199,6 +199,7 @@ class PlaybackSettingsScreen extends StatelessWidget {
 
   Widget _rememberPlayerChangesGroup() => SettingsGroup(
     title: t.settings.rememberPlayerChanges,
+    description: t.settings.rememberPlayerChangesDescription,
     children: [
       _playerScopeTile(
         pref: SettingsService.playbackSpeedScope,
@@ -231,7 +232,7 @@ class PlaybackSettingsScreen extends StatelessWidget {
     pref: pref,
     icon: icon,
     title: title,
-    subtitleBuilder: (scope) => '${_playerScopeLabel(scope)} · ${t.settings.rememberPlayerChangesDescription}',
+    subtitleBuilder: _playerScopeLabel,
     options: PlayerSettingScope.values.map((s) => DialogOption(value: s, title: _playerScopeLabel(s))).toList(),
   );
 
@@ -273,7 +274,8 @@ class PlaybackSettingsScreen extends StatelessWidget {
         pref: SettingsService.specialsOrdering,
         icon: Symbols.low_priority_rounded,
         title: t.settings.specialsOrdering,
-        subtitleBuilder: (mode) => '${_specialsOrderingLabel(mode)} · ${t.settings.specialsOrderingDescription}',
+        subtitle: t.settings.specialsOrderingDescription,
+        subtitleBuilder: _specialsOrderingLabel,
         options: SpecialsOrdering.values.map((m) => DialogOption(value: m, title: _specialsOrderingLabel(m))).toList(),
       ),
       if (!isMobile)
@@ -331,14 +333,16 @@ class PlaybackSettingsScreen extends StatelessWidget {
         pref: SettingsService.skipIntroMode,
         icon: Symbols.fast_forward_rounded,
         title: t.settings.skipIntroMode,
-        subtitleBuilder: (mode) => '${_skipMarkerModeLabel(mode)} · ${_skipIntroModeDescription(mode)}',
+        descriptionBuilder: _skipIntroModeDescription,
+        subtitleBuilder: _skipMarkerModeLabel,
         options: SkipMarkerMode.values.map((m) => DialogOption(value: m, title: _skipMarkerModeLabel(m))).toList(),
       ),
       SettingSelectionTile<SkipMarkerMode>(
         pref: SettingsService.skipCreditsMode,
         icon: Symbols.skip_next_rounded,
         title: t.settings.skipCreditsMode,
-        subtitleBuilder: (mode) => '${_skipMarkerModeLabel(mode)} · ${_skipCreditsModeDescription(mode)}',
+        descriptionBuilder: _skipCreditsModeDescription,
+        subtitleBuilder: _skipMarkerModeLabel,
         options: SkipMarkerMode.values.map((m) => DialogOption(value: m, title: _skipMarkerModeLabel(m))).toList(),
       ),
       SettingSwitchTile(
@@ -351,7 +355,8 @@ class PlaybackSettingsScreen extends StatelessWidget {
         pref: SettingsService.autoSkipDelay,
         icon: Symbols.timer_rounded,
         title: t.settings.autoSkipDelay,
-        subtitleBuilder: (v) => t.settings.autoSkipDelayDescription(seconds: v.toString()),
+        descriptionBuilder: (v) => t.settings.autoSkipDelayDescription(seconds: v.toString()),
+        subtitleBuilder: (v) => t.settings.secondsUnit(seconds: v.toString()),
         labelText: t.settings.secondsLabel,
         suffixText: t.settings.secondsShort,
       ),
@@ -359,8 +364,8 @@ class PlaybackSettingsScreen extends StatelessWidget {
         pref: SettingsService.customSkipIntroSeconds,
         icon: Symbols.fast_forward_rounded,
         title: t.settings.customSkipIntroSeconds,
-        subtitleBuilder: (v) =>
-            '${v == 0 ? t.settings.skipSecondsOff : t.settings.secondsUnit(seconds: v.toString())} · ${t.videoControls.skipSettings.globalDescription}',
+        subtitle: t.videoControls.skipSettings.globalDescription,
+        subtitleBuilder: (v) => v == 0 ? t.settings.skipSecondsOff : t.settings.secondsUnit(seconds: v.toString()),
         labelText: t.settings.secondsLabel,
         suffixText: t.settings.secondsShort,
       ),
@@ -368,8 +373,8 @@ class PlaybackSettingsScreen extends StatelessWidget {
         pref: SettingsService.customSkipEndSeconds,
         icon: Symbols.skip_next_rounded,
         title: t.settings.customSkipEndSeconds,
-        subtitleBuilder: (v) =>
-            '${v == 0 ? t.settings.skipSecondsOff : t.settings.secondsUnit(seconds: v.toString())} · ${t.videoControls.skipSettings.globalDescription}',
+        subtitle: t.videoControls.skipSettings.globalDescription,
+        subtitleBuilder: (v) => v == 0 ? t.settings.skipSecondsOff : t.settings.secondsUnit(seconds: v.toString()),
         labelText: t.settings.secondsLabel,
         suffixText: t.settings.secondsShort,
       ),
@@ -558,8 +563,8 @@ class PlaybackSettingsScreen extends StatelessWidget {
     pref: SettingsService.audioChannelLimit,
     icon: Symbols.speaker_group_rounded,
     title: t.settings.audioChannelLimit,
-    subtitleBuilder: (limit) =>
-        '${audioChannelLimitLabel(exoActive ? limit.onExoPlayer : limit)} · ${t.settings.audioChannelLimitDescription}',
+    subtitle: t.settings.audioChannelLimitDescription,
+    subtitleBuilder: (limit) => audioChannelLimitLabel(exoActive ? limit.onExoPlayer : limit),
     options: [
       for (final limit in AudioChannelLimit.available(exoPlayer: exoActive))
         DialogOption(value: limit, title: audioChannelLimitLabel(limit), subtitle: audioChannelLimitDescription(limit)),
@@ -620,7 +625,8 @@ class PlaybackSettingsScreen extends StatelessWidget {
     pref: SettingsService.dvConversionMode,
     icon: Symbols.hdr_strong_rounded,
     title: t.settings.dvConversionMode,
-    subtitleBuilder: (mode) => '${_dvConversionModeLabel(mode)} · ${t.settings.dvConversionModeDescription}',
+    subtitle: t.settings.dvConversionModeDescription,
+    subtitleBuilder: _dvConversionModeLabel,
     options: DvConversionModePreference.values
         .map((m) => DialogOption(value: m, title: _dvConversionModeLabel(m)))
         .toList(),
@@ -637,7 +643,8 @@ class PlaybackSettingsScreen extends StatelessWidget {
     pref: SettingsService.hdrSdrConversion,
     icon: Symbols.tonality_rounded,
     title: t.settings.hdrSdrConversion,
-    subtitleBuilder: (mode) => '${_hdrSdrConversionLabel(mode)} · ${t.settings.hdrSdrConversionDescription}',
+    subtitle: t.settings.hdrSdrConversionDescription,
+    subtitleBuilder: _hdrSdrConversionLabel,
     options: [
       DialogOption(
         value: HdrSdrConversion.auto,
@@ -667,7 +674,8 @@ class PlaybackSettingsScreen extends StatelessWidget {
     pref: SettingsService.playbackBufferTier,
     icon: Symbols.hourglass_top_rounded,
     title: t.settings.playbackBuffer,
-    subtitleBuilder: (tier) => '${_playbackBufferLabel(tier)} · ${t.settings.playbackBufferDescription}',
+    subtitle: t.settings.playbackBufferDescription,
+    subtitleBuilder: _playbackBufferLabel,
     options: PlaybackBufferTier.values
         .map((tier) => DialogOption(value: tier, title: _playbackBufferLabel(tier)))
         .toList(),

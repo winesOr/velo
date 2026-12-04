@@ -7,6 +7,7 @@ import 'package:plezy/screens/settings/settings_utils.dart';
 import 'package:plezy/services/settings_service.dart';
 import 'package:plezy/utils/quality_preset_labels.dart';
 import 'package:plezy/widgets/setting_tile.dart';
+import 'package:plezy/widgets/settings_section.dart';
 
 import '../test_helpers/prefs.dart';
 
@@ -18,6 +19,53 @@ void main() {
     SettingsService.resetForTesting();
     await SettingsService.getInstance();
   });
+
+  for (final width in [480.0, 320.0]) {
+    testWidgets('selection separates description and current value at ${width}dp', (tester) async {
+      const title = '片头模式';
+      const description = '按所选模式决定片头开始时如何处理当前剧集。';
+      const value = '显示按钮';
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MediaQuery(
+              data: MediaQueryData(textScaler: TextScaler.linear(width == 320 ? 2 : 1)),
+              child: SizedBox(
+                width: width,
+                child: SettingsGroup(
+                  children: [
+                    SettingSelectionTile<TranscodeQualityPreset?>(
+                      pref: SettingsService.cellularQualityPreset,
+                      icon: Icons.tune,
+                      title: title,
+                      descriptionBuilder: (_) => description,
+                      subtitleBuilder: (_) => value,
+                      options: const [],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final heading = tester.getRect(find.text(title));
+      final detail = tester.getRect(find.text(description));
+      final current = tester.getRect(find.text(value));
+      expect(detail.left, heading.left);
+      expect(detail.top, greaterThanOrEqualTo(heading.bottom + 4));
+      if (width == 480) {
+        expect(current.left, greaterThan(heading.left));
+        expect(current.center.dy, closeTo(heading.center.dy, 1));
+        expect(detail.right, greaterThanOrEqualTo(current.right));
+      } else {
+        expect(current.left, detail.left);
+        expect(current.top, greaterThanOrEqualTo(detail.bottom + 4));
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   // The regression this defends: showSelectionDialog pops the picked
   // DialogOption rather than its raw value, so choosing a null-valued option

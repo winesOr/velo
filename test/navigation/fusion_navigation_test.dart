@@ -67,6 +67,42 @@ void main() {
     expect(bar.settings!.glassColor.withValues(alpha: 1).computeLuminance(), greaterThan(.7));
   });
 
+  for (final (tab, dark, backdrop) in [
+    (NavigationTabId.discover, false, const Color(0xff101323)),
+    (NavigationTabId.discover, true, const Color(0xff101323)),
+    (NavigationTabId.settings, false, VeloPalette.lightBackground),
+  ]) {
+    testWidgets('unselected glass tabs contrast with the capsule on ${tab.name}, dark=$dark', (tester) async {
+      final controller = HomeThemeController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: monoTheme(dark: dark),
+          home: HomeThemeScope(
+            controller: controller,
+            fallbackColor: backdrop,
+            child: Scaffold(
+              backgroundColor: backdrop,
+              bottomNavigationBar: FusionNavigation(
+                tabs: NavigationTab.getVisibleTabs(isOffline: false),
+                selectedTab: tab,
+                onSelected: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      final bar = tester.widget<GlassTabBar>(find.byType(GlassTabBar));
+      final surface = Color.alphaBlend(bar.settings!.glassColor, backdrop);
+      final background = surface.computeLuminance();
+      for (final ink in [bar.unselectedLabelColor!, bar.unselectedIconColor!]) {
+        final foreground = Color.alphaBlend(ink, surface).computeLuminance();
+        final ratio = (foreground + .05) / (background + .05);
+        expect(ratio < 1 ? 1 / ratio : ratio, greaterThanOrEqualTo(4.5));
+      }
+    });
+  }
+
   testWidgets('bottom tabs update all three glass parameters on the mounted bar', (tester) async {
     NavigationTabId? selected;
     await tester.pumpWidget(

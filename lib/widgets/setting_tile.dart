@@ -40,6 +40,13 @@ Future<void> _writeAndNotify<T>(
   if (onAfterWrite != null) await onAfterWrite(value);
 }
 
+/// Apply the extra breathing room only where a setting has explanatory copy.
+Widget _withDescriptionStyle(BuildContext context, Widget tile) => ListTileTheme.merge(
+  minVerticalPadding: 12,
+  subtitleTextStyle: SettingsPresentation.rowDescription(context),
+  child: tile,
+);
+
 /// Shared scaffold for the tiles that render a tappable settings row: same
 /// leading icon, title style and row density everywhere. [trailing] defaults
 /// to the chevron used by every row that opens a dialog.
@@ -70,38 +77,34 @@ class _SettingRow extends StatelessWidget {
             constraints.maxWidth < 350 || MediaQuery.textScalerOf(context).scale(SettingsPresentation.rowFontSize) > 20;
         final valueText = value == null
             ? null
-            : DefaultTextStyle(
-                style: SettingsPresentation.value(context),
-                maxLines: stacked ? null : 2,
-                overflow: stacked ? TextOverflow.visible : TextOverflow.ellipsis,
-                child: value!,
-              );
-        return FocusableListTile(
+            : DefaultTextStyle(style: SettingsPresentation.value(context), child: value!);
+        final details = stacked && valueText != null
+            ? Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 4, children: [?subtitle, valueText])
+            : subtitle;
+        final tile = FocusableListTile(
           focusNode: focusNode,
           leading: SettingsIcon(icon),
-          title: Text(title),
-          subtitle: stacked && valueText != null
-              ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [?subtitle, valueText])
-              : subtitle,
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (!stacked && valueText != null) ...[
-                ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: constraints.maxWidth * .36),
-                  child: valueText,
-                ),
-                const SizedBox(width: 7),
-              ],
-              IconTheme.merge(
-                data: IconThemeData(size: 13, color: SettingsPresentation.muted(context)),
-                child: trailing ?? const AppIcon(Symbols.chevron_right_rounded),
-              ),
-            ],
+          title: !stacked && valueText != null
+              ? Row(
+                  spacing: 8,
+                  children: [
+                    Expanded(child: Text(title)),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: constraints.maxWidth * .36),
+                      child: valueText,
+                    ),
+                  ],
+                )
+              : Text(title),
+          subtitle: details == null ? null : Padding(padding: const EdgeInsets.only(top: 4), child: details),
+          trailing: IconTheme.merge(
+            data: IconThemeData(size: 13, color: SettingsPresentation.muted(context)),
+            child: trailing ?? const AppIcon(Symbols.chevron_right_rounded),
           ),
           onTap: onTap,
           enabled: onTap != null,
         );
+        return subtitle == null ? tile : _withDescriptionStyle(context, tile);
       },
     );
   }
@@ -132,15 +135,18 @@ class SettingSwitchTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return ValueListenableBuilder<bool>(
       valueListenable: SettingsService.instance.listenable(pref),
-      builder: (_, value, _) => FocusableSwitchListTile(
-        focusNode: focusNode,
-        secondary: SettingsIcon(icon),
-        title: Text(title),
-        subtitle: subtitle != null ? Text(subtitle!) : null,
-        value: value,
-        // The switch tile owns feedback, including its whole-row activation.
-        onChanged: enabled ? (v) => _writeAndNotify(context, pref, v, onAfterWrite, feedback: false) : null,
-      ),
+      builder: (context, value, _) {
+        final tile = FocusableSwitchListTile(
+          focusNode: focusNode,
+          secondary: SettingsIcon(icon),
+          title: Text(title),
+          subtitle: subtitle == null ? null : Padding(padding: const EdgeInsets.only(top: 4), child: Text(subtitle!)),
+          value: value,
+          // The switch tile owns feedback, including its whole-row activation.
+          onChanged: enabled ? (v) => _writeAndNotify(context, pref, v, onAfterWrite, feedback: false) : null,
+        );
+        return subtitle == null ? tile : _withDescriptionStyle(context, tile);
+      },
     );
   }
 }
@@ -195,7 +201,11 @@ class SettingNumberTile extends StatelessWidget {
   final Pref<int> pref;
   final IconData icon;
   final String title;
+
+  /// Short current value displayed beside the title.
   final String Function(int) subtitleBuilder;
+  final String? subtitle;
+  final String Function(int)? descriptionBuilder;
   final String labelText;
   final String suffixText;
   final FutureOr<void> Function(int)? onAfterWrite;
@@ -206,10 +216,12 @@ class SettingNumberTile extends StatelessWidget {
     required this.icon,
     required this.title,
     required this.subtitleBuilder,
+    this.subtitle,
+    this.descriptionBuilder,
     required this.labelText,
     required this.suffixText,
     this.onAfterWrite,
-  });
+  }) : assert(subtitle == null || descriptionBuilder == null);
 
   @override
   Widget build(BuildContext context) {
@@ -220,6 +232,10 @@ class SettingNumberTile extends StatelessWidget {
       builder: (_, value, _) => _SettingRow(
         icon: icon,
         title: title,
+        subtitle: switch (descriptionBuilder?.call(value) ?? subtitle) {
+          final description? => Text(description),
+          null => null,
+        },
         value: Text(subtitleBuilder(value)),
         onTap: () => showNumericInputDialog(
           context: context,
@@ -241,7 +257,11 @@ class SettingSelectionTile<T> extends StatelessWidget {
   final Pref<T> pref;
   final IconData icon;
   final String title;
+
+  /// Short current value displayed beside the title.
   final String Function(T) subtitleBuilder;
+  final String? subtitle;
+  final String Function(T)? descriptionBuilder;
   final List<DialogOption<T>> options;
   final FutureOr<void> Function(T)? onAfterWrite;
 
@@ -251,9 +271,11 @@ class SettingSelectionTile<T> extends StatelessWidget {
     required this.icon,
     required this.title,
     required this.subtitleBuilder,
+    this.subtitle,
+    this.descriptionBuilder,
     required this.options,
     this.onAfterWrite,
-  });
+  }) : assert(subtitle == null || descriptionBuilder == null);
 
   @override
   Widget build(BuildContext context) {
@@ -262,6 +284,10 @@ class SettingSelectionTile<T> extends StatelessWidget {
       builder: (_, value, _) => _SettingRow(
         icon: icon,
         title: title,
+        subtitle: switch (descriptionBuilder?.call(value) ?? subtitle) {
+          final description? => Text(description),
+          null => null,
+        },
         value: Text(subtitleBuilder(value)),
         onTap: () async {
           final picked = await showSelectionDialog<T>(

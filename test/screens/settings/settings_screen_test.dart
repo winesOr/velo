@@ -363,6 +363,25 @@ void main() {
     expect(find.text(counts), findsOneWidget);
   });
 
+  for (final dark in [false, true]) {
+    testWidgets('settings overview and subpage use readable status icons, dark=$dark', (tester) async {
+      final harness = await _pumpSettingsScreen(tester, size: const Size(480, 850), dark: dark);
+      addTearDown(() => harness.dispose(tester));
+      void expectStatusBar() {
+        final view = tester.binding.renderViews.single;
+        final overlay = view.debugLayer!.find<SystemUiOverlayStyle>(Offset(tester.view.physicalSize.width / 2, 1));
+        expect(overlay?.statusBarIconBrightness, dark ? Brightness.light : Brightness.dark);
+        expect(overlay?.statusBarBrightness, dark ? Brightness.dark : Brightness.light);
+      }
+
+      expectStatusBar();
+      await tester.tap(find.text(t.settings.subtitles));
+      await _pumpUi(tester);
+      expect(find.byType(SubtitleStylingScreen), findsOneWidget);
+      expectStatusBar();
+    });
+  }
+
   testWidgets('narrow light settings keeps compact title and large text rows reachable', (tester) async {
     final harness = await _pumpSettingsScreen(
       tester,

@@ -95,7 +95,11 @@ void main() {
     await tester.pumpAndSettle();
 
     final tile = find.widgetWithText(ListTile, 'Shader Preset');
-    expect(find.descendant(of: tile, matching: find.textContaining('Everywhere')), findsOneWidget);
+    final sharedDescription = find.text(t.settings.rememberPlayerChangesDescription);
+    expect(sharedDescription, findsOneWidget);
+    expect(tester.getBottomLeft(sharedDescription).dy, lessThan(tester.getTopLeft(title).dy));
+    expect(find.descendant(of: tile, matching: sharedDescription), findsNothing);
+    expect(find.descendant(of: tile, matching: find.text('Everywhere')), findsOneWidget);
 
     await tester.tap(title);
     await tester.pumpAndSettle();
@@ -105,7 +109,28 @@ void main() {
     final settings = SettingsService.instance;
     expect(settings.read(SettingsService.shaderPresetScope), PlayerSettingScope.library);
     expect(settings.prefs.getString(SettingsService.shaderPresetScope.key), 'library');
-    expect(find.descendant(of: tile, matching: find.textContaining('Per library')), findsOneWidget);
+    expect(find.descendant(of: tile, matching: find.text('Per library')), findsOneWidget);
+  });
+
+  testWidgets('skip intro shows a short value and updates its separate explanation', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(480, 850);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(MaterialApp(theme: monoTheme(dark: false), home: const PlaybackSettingsScreen()));
+    final title = find.text(t.settings.skipIntroMode);
+    await tester.scrollUntilVisible(title, 500, scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(title);
+    final tile = find.widgetWithText(ListTile, t.settings.skipIntroMode);
+    Finder inRow(String text) => find.descendant(of: tile, matching: find.text(text));
+    expect(inRow(t.settings.skipMarkerModeButton), findsOneWidget);
+    expect(inRow(t.settings.skipIntroModeButtonDescription), findsOneWidget);
+
+    await SettingsService.instance.write(SettingsService.skipIntroMode, SkipMarkerMode.auto);
+    await tester.pumpAndSettle();
+    expect(inRow(t.settings.skipMarkerModeAuto), findsOneWidget);
+    expect(inRow(t.settings.skipIntroModeAutoDescription), findsOneWidget);
+    expect(inRow(t.settings.skipIntroModeButtonDescription), findsNothing);
   });
 
   testWidgets('changes the play next countdown and labels zero as immediate', (tester) async {
