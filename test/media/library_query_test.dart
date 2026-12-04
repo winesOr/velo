@@ -1,7 +1,15 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:plezy/media/library_filter_selection.dart';
 import 'package:plezy/media/library_query.dart';
 
 void main() {
+  test('restores surrounding filter clauses when one values field is malformed', () {
+    final restored = decodeLibraryFilterSelection(
+      '[{"field":"year","values":["2024"]},{"field":"genre","values":"bad"},{"field":"label","values":["family"]}]',
+    );
+    expect(restored.map((filter) => filter.field), ['year', 'label']);
+  });
+
   test('fallbackPageTotal adds a has-more sentinel only for full pages', () {
     expect(fallbackPageTotal(offset: 20, itemCount: 10, requestedSize: 10), 31);
     expect(fallbackPageTotal(offset: 20, itemCount: 11, requestedSize: 10), 32);

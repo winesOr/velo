@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_widgets/widgets/shared/animated_glass_indicator.dart';
 import 'package:plezy/focus/input_mode_tracker.dart';
 import 'package:plezy/i18n/strings.g.dart';
 import 'package:plezy/media/media_kind.dart';
@@ -14,6 +15,7 @@ import 'package:plezy/navigation/fusion_navigation.dart';
 import 'package:plezy/navigation/navigation_tabs.dart';
 import 'package:plezy/services/device_performance.dart';
 import 'package:plezy/services/settings_service.dart';
+import 'package:plezy/theme/glass_policy.dart';
 import 'package:plezy/theme/mono_presentation.dart';
 import 'package:plezy/theme/mono_theme.dart';
 import 'package:plezy/widgets/fusion_home_hero.dart';
@@ -68,35 +70,45 @@ void main() {
     });
   }
 
-  testWidgets('four phone destinations keep cancelled navigation inactive', (tester) async {
-    var selected = 0;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: monoTheme(dark: true),
-        home: Scaffold(
-          bottomNavigationBar: FusionNavigation(
-            tabs: NavigationTab.getVisibleTabs(isOffline: false),
-            selectedTab: NavigationTabId.discover,
-            onSelected: (_) => selected++,
+  for (final mode in [GlassRenderMode.auto, GlassRenderMode.off]) {
+    testWidgets('four phone destinations cancel a press and accept the next tap in ${mode.name} mode', (tester) async {
+      await SettingsService.instance.write(SettingsService.glassMode, mode);
+      final selections = <NavigationTabId>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: monoTheme(dark: true),
+          home: Scaffold(
+            bottomNavigationBar: FusionNavigation(
+              tabs: NavigationTab.getVisibleTabs(isOffline: false),
+              selectedTab: NavigationTabId.discover,
+              onSelected: selections.add,
+            ),
           ),
         ),
-      ),
-    );
-    expect(find.byTooltip(t.common.options), findsNothing);
-    final target = find.text(t.watchTogether.title);
-    final gesture = await tester.startGesture(tester.getCenter(target));
-    await tester.pump(const Duration(milliseconds: 150));
-    expect(
-      tester.widgetList<PressFeedback>(find.byType(PressFeedback)).where((feedback) => feedback.pressed),
-      isNotEmpty,
-    );
-    await gesture.cancel();
-    await tester.pumpAndSettle();
-    expect(selected, 0);
-    await tester.tap(target);
-    await tester.pumpAndSettle();
-    expect(selected, 1);
-  });
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip(t.common.options), findsNothing);
+      bool showsPress() => mode == GlassRenderMode.off
+          ? tester.widgetList<PressFeedback>(find.byType(PressFeedback)).any((feedback) => feedback.pressed)
+          : tester
+                .widgetList<AnimatedGlassIndicator>(find.byType(AnimatedGlassIndicator))
+                .any((indicator) => indicator.thickness > 0.05);
+      expect(showsPress(), isFalse);
+      final target = find.text(t.watchTogether.title).hitTestable().first;
+      final gesture = await tester.startGesture(tester.getCenter(target));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(showsPress(), isTrue);
+      expect(selections, isEmpty);
+      await gesture.cancel();
+      await tester.pumpAndSettle();
+      expect(showsPress(), isFalse);
+      expect(selections, isEmpty);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+      expect(selections, [NavigationTabId.together]);
+    });
+  }
 
   testWidgets('TV confirmation ignores key repeats and emits no haptic', (tester) async {
     final node = FocusNode();

@@ -274,6 +274,7 @@ void main() {
     const profileToken = 'legacy-plaintext-profile-token';
     final legacyConfig = jsonEncode({
       'baseUrl': 'https://legacy.invalid',
+      'serverMachineId': 'legacy-machine',
       'accessToken': connectionToken,
       'userId': 'legacy-user',
     });
@@ -340,6 +341,7 @@ void main() {
     expect(await CredentialVault.reveal(protectedConnectionToken), connectionToken);
     final joinRow = await restored.database.select(restored.database.profileConnections).getSingle();
     expect(CredentialVault.isProtected(joinRow.userToken), isTrue);
+    expect(joinRow.selectedServerKey, 'jellyfin/legacy-machine');
     expect(await CredentialVault.reveal(joinRow.userToken), profileToken);
 
     final replacementIdentity = prefs.getString(TvosDatabaseRecoveryStore.identityKey)!;
@@ -356,6 +358,34 @@ void main() {
         jsonDecode(prefs.getString(TvosDatabaseRecoveryStore.manifestKey)!) as Map<String, dynamic>;
     expect(replacementManifest['state'], 'committed');
     expect(replacementManifest['identityDigest'], sha256.convert(utf8.encode(replacementIdentity)).toString());
+  });
+
+  test('restoring after a same-server switch and unlink keeps the selection and exact pending scopes', () async {
+    await open();
+    await _seedCriticalRows(database!);
+    await ConnectionRegistry(
+      database!,
+    ).upsert(_connection('server-1/other').copyWith(serverMachineId: 'server-1', userId: 'other'));
+    final registry = ProfileConnectionRegistry(database!);
+    await registry.upsert(
+      const ProfileConnection(profileId: 'local-1', connectionId: 'server-1/other', userIdentifier: 'other'),
+    );
+    await registry.selectMediaBrowserAccount('local-1', 'server-1/other');
+    await recoverCriticalRows();
+    expect((await ProfileConnectionRegistry(database!).get('local-1', 'server-1/other'))!.isSelectedForServer, isTrue);
+
+    // The seeded bare connection id differs from its canonical machine/user scope.
+    final owner = await ConnectionRegistry(database!).get('server-1') as JellyfinConnection;
+    await database!.insertWatchAction(
+      profileId: 'local-1',
+      serverId: ServerId('server-1'),
+      ratingKey: 'owned',
+      clientScopeId: '${owner.serverMachineId}/${owner.userId}',
+      actionType: OfflineActionType.watched.id,
+    );
+    await ProfileConnectionRegistry(database!).remove('local-1', 'server-1');
+    expect((await database!.getPendingWatchActions()).map((row) => row.ratingKey), isNot(contains('owned')));
+    await recoverCriticalRows();
   });
 
   test('rejects unreleased generation-bearing recovery payloads', () async {
@@ -467,6 +497,19 @@ void main() {
     final restored = await open();
     expect(restored.recoveryOutcome, TvosDatabaseRecoveryOutcome.restored);
     expect(await _hasProfile(restored.database, 'survives-large-settings'), isTrue);
+  });
+
+  test('a stale connection refresh keeps the committed credential recoverable', () async {
+    final first = await open();
+    final registry = ConnectionRegistry(first.database);
+    final original = _connection('server-1');
+    await registry.upsert(original);
+    final replacement = original.copyWith(accessToken: 'reauthenticated');
+    await registry.upsert(replacement);
+    await expectLater(registry.upsert(original, expected: original), throwsStateError);
+    await recoverCriticalRows();
+    final restored = await ConnectionRegistry(database!).get(original.id) as JellyfinConnection;
+    expect(restored.accessToken, replacement.accessToken);
   });
 
   group('startup classification', () {

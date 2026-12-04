@@ -87,6 +87,10 @@ Future<T?> showScopedDialog<T>({
   required WidgetBuilder builder,
   bool barrierDismissible = true,
 }) {
+  return _pushScopedDialog<T>(context, builder, barrierDismissible).popped;
+}
+
+AppDialogRoute<T> _pushScopedDialog<T>(BuildContext context, WidgetBuilder builder, bool barrierDismissible) {
   assert(debugCheckHasMaterialLocalizations(context));
   final navigator = Navigator.of(context);
   final owner = ModalRoute.of(context);
@@ -103,7 +107,8 @@ Future<T?> showScopedDialog<T>({
     // completes first and its registration is removed.
     _dialogOwners[route] = {owner, ...?_dialogOwners[owner]};
   }
-  return navigator.push(route).whenComplete(() => _dialogOwners.remove(route));
+  unawaited(navigator.push(route).whenComplete(() => _dialogOwners.remove(route)));
+  return route;
 }
 
 /// Cancels only scoped dialogs opened by [owner], including nested dialogs.
@@ -209,19 +214,14 @@ void showLoadingDialog(BuildContext context) {
 /// whose owner may finish its work before the dialog's first frame renders.
 ///
 /// [show] schedules the dialog without awaiting it, so callers can start
-/// network work concurrently with the dialog's first frame. [dismiss] waits
-/// for the dialog to actually mount (or its route to be disposed) before
-/// popping, and only pops while the dialog is still the current route — a
-/// player route pushed on top is never popped by accident. [dismiss] is
-/// idempotent, so a dismiss-before-navigate plus a `finally` safety net pop
-/// the dialog exactly once. Create a fresh controller per dialog.
+/// network work concurrently with the dialog's first frame. [dismiss] removes
+/// that exact route, even if another page already covers it.
 class ScopedLoadingDialogController {
-  BuildContext? _dialogContext;
-  bool _visible = false;
+  AppDialogRoute<void>? _route;
   Completer<void>? _ready;
 
   /// True from [show] until the dialog is dismissed or its route disposed.
-  bool get isVisible => _visible;
+  bool get isVisible => _route?.isActive ?? false;
 
   /// Completes once the dialog's first frame has built or its route has been
   /// disposed, whichever comes first. Null before [show].
@@ -232,43 +232,27 @@ class ScopedLoadingDialogController {
   /// programmatic pop, back navigation, or scoped route disposal.
   void show(BuildContext context, {required WidgetBuilder builder, VoidCallback? onDisposed}) {
     final ready = Completer<void>();
-    _visible = true;
     _ready = ready;
+    final route = _pushScopedDialog<void>(context, (dialogContext) {
+      if (!ready.isCompleted) ready.complete();
+      return builder(dialogContext);
+    }, false);
+    _route = route;
     unawaited(
-      showScopedDialog<void>(
-        context: context,
-        barrierDismissible: false,
-        builder: (dialogContext) {
-          _dialogContext = dialogContext;
-          if (!ready.isCompleted) ready.complete();
-          return builder(dialogContext);
-        },
-      ).whenComplete(() {
-        _visible = false;
+      route.popped.whenComplete(() {
+        if (identical(_route, route)) _route = null;
         if (!ready.isCompleted) ready.complete();
         onDisposed?.call();
       }),
     );
   }
 
-  /// Dismiss the dialog. Safe to call before the first frame: waits for the
-  /// dialog to mount so the pop cannot land on another route.
+  /// Removes the loading route even before its builder runs.
   Future<void> dismiss() async {
-    if (!_visible) return;
-    await _ready?.future;
-    if (!_visible) return;
-    final dialogContext = _dialogContext;
-    if (dialogContext == null || !dialogContext.mounted) {
-      _visible = false;
-      return;
+    final route = _route;
+    if (route != null && route.isActive) {
+      route.navigator!.removeRoute(route);
     }
-    // Only pop while the dialog is still the current route to avoid
-    // accidentally popping the player or the initiating screen.
-    final route = ModalRoute.of(dialogContext);
-    if (route?.isCurrent ?? false) {
-      Navigator.of(dialogContext).pop();
-    }
-    _visible = false;
   }
 }
 

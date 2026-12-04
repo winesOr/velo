@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/models/livetv_channel.dart';
+import 'package:plezy/models/livetv_dvr.dart';
+import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/screens/video_player/live_tv_session_args.dart';
 import 'package:plezy/utils/live_tv_deep_link.dart';
 
@@ -33,6 +35,30 @@ void main() {
       expect(LiveTvDeepLink.tryParse('plezy://live?channel='), isNull);
       expect(LiveTvDeepLink.tryParse('plezy://live?channel=4&start=sideways'), isNull);
     });
+  });
+
+  test('matches the enabled channel from its own DVR before checking ambiguity', () {
+    final dvrs = [
+      LiveTvDvr(
+        key: 'one',
+        channelMappings: [ChannelMapping(channelKey: 'a', enabled: true)],
+      ),
+      LiveTvDvr(
+        key: 'two',
+        channelMappings: [ChannelMapping(channelKey: 'b', enabled: false)],
+      ),
+    ];
+    final rows = [_channel('a', number: '4'), _channel('b', number: '4')];
+    final channels = [
+      for (final dvr in dvrs)
+        ...LiveTvDeepLink.channelsForDvr(LiveTvServerInfo(serverId: 's', dvrKey: dvr.key, dvrs: dvrs), rows),
+    ];
+    final match = const LiveTvDeepLink(channel: '4').selectChannel(channels);
+    expect(match?.key, 'a');
+    expect(match?.liveDvrKey, 'one');
+    expect(match?.serverId, 's');
+    final unfiltered = LiveTvDeepLink.channelsForDvr(LiveTvServerInfo(serverId: 's', dvrKey: 'fallback'), rows);
+    expect(unfiltered.map((c) => c.key), ['a', 'b']);
   });
 
   group('LiveTvDeepLink.selectChannel', () {

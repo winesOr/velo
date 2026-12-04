@@ -298,6 +298,38 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('TV navigation scrolls a previously built detached poster back into the focus tree', (tester) async {
+    String id(int index) => index.toString().padLeft(3, '0');
+    Finder card(int index) => find.byKey(ValueKey('wall/plex/server-a:${id(index)}'), skipOffstage: false);
+    await pumpGrouped(tester, (library, _, _) async {
+      if (library != libraryA) return const LibraryPage(items: [], totalCount: 0);
+      return LibraryPage(
+        items: [
+          for (var index = 0; index < 100; index++)
+            MediaItem(
+              id: id(index),
+              title: id(index),
+              backend: library.backend,
+              serverId: library.serverId,
+              kind: MediaKind.movie,
+            ),
+        ],
+        totalCount: 100,
+      );
+    }, tv: true);
+    final old = tester.widget<FocusableMediaCard>(card(0)).focusNode!;
+    final wall = find.byKey(const PageStorageKey('all_sources_merged_wall'));
+    final scroll = tester.widget<CustomScrollView>(wall).controller!;
+    while (old.parent != null && scroll.offset < scroll.position.maxScrollExtent) {
+      scroll.jumpTo((scroll.offset + 50).clamp(0.0, scroll.position.maxScrollExtent));
+      await tester.pump();
+    }
+    expect(old.parent, isNull);
+    tester.widget<FocusableMediaCard>(card(7)).onNavigateUp!();
+    await tester.pumpAndSettle();
+    expect(tester.widget<FocusableMediaCard>(card(0)).focusNode!.hasPrimaryFocus, isTrue);
+  });
+
   for (final reset in ['none', 'query', 'facet', 'refresh', 'leave-search']) {
     testWidgets('TV delayed wall paging preserves focus across twenty frames with $reset reset', (tester) async {
       final persistentSearch = reset == 'leave-search' ? FocusNode(debugLabel: 'all_sources_search') : null;

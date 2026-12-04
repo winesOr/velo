@@ -4,6 +4,7 @@ import '../media/media_item.dart';
 import '../media/media_kind.dart';
 import '../media/media_server_client.dart';
 import '../media/media_version.dart';
+import '../media/media_version_preference.dart';
 import '../media/episode_collection.dart';
 import '../utils/app_logger.dart';
 import '../utils/dialogs.dart';
@@ -13,24 +14,24 @@ import '../i18n/strings.g.dart';
 /// Configuration for download version selection, threaded through the queue pipeline.
 class DownloadVersionConfig {
   final int mediaIndex;
+  final MediaVersionPreference? preference;
   final Set<String> acceptedSignatures;
   final Future<int?> Function(MediaItem episode, List<MediaVersion> versions)? onVersionMismatch;
 
-  DownloadVersionConfig({this.mediaIndex = 0, Set<String>? acceptedSignatures, this.onVersionMismatch})
+  DownloadVersionConfig({this.mediaIndex = 0, this.preference, Set<String>? acceptedSignatures, this.onVersionMismatch})
     : acceptedSignatures = acceptedSignatures ?? {};
 
-  /// Create from a selected version's signature.
-  factory DownloadVersionConfig.fromSignature(
-    String signature, {
-    int mediaIndex = 0,
+  /// Capture the same edition for the immediate queue and later sync runs.
+  factory DownloadVersionConfig.forVersion(
+    MediaVersion version,
+    int index, {
     Future<int?> Function(MediaItem, List<MediaVersion>)? onVersionMismatch,
-  }) {
-    return DownloadVersionConfig(
-      mediaIndex: mediaIndex,
-      acceptedSignatures: {signature},
-      onVersionMismatch: onVersionMismatch,
-    );
-  }
+  }) => DownloadVersionConfig(
+    mediaIndex: index,
+    acceptedSignatures: {version.signature},
+    preference: MediaVersionPreference.forVersion(version, index),
+    onVersionMismatch: onVersionMismatch,
+  );
 }
 
 /// Resolve version selection for a download. Shows picker if needed.
@@ -56,13 +57,16 @@ Future<DownloadVersionConfig?> resolveDownloadVersion(
 
   if (kind == MediaKind.show || kind == MediaKind.season) {
     final versions = await fetchRepresentativeVersions(client, metadata);
+    if (versions?.length == 1) {
+      return DownloadVersionConfig.forVersion(versions!.single, 0);
+    }
     if (versions != null && versions.length > 1) {
       if (!context.mounted) return null;
       final selectedIndex = await showVersionPickerDialog(context, versions, t.downloads.selectVersion);
       if (selectedIndex == null || !context.mounted) return null;
-      return DownloadVersionConfig.fromSignature(
-        versions[selectedIndex].signature,
-        mediaIndex: selectedIndex,
+      return DownloadVersionConfig.forVersion(
+        versions[selectedIndex],
+        selectedIndex,
         onVersionMismatch: (episode, episodeVersions) async {
           if (!context.mounted) return null;
           return showVersionPickerDialog(

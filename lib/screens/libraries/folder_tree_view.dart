@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import '../../media/ids.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -97,18 +99,19 @@ class FolderTreeViewState extends State<FolderTreeView> {
 
   /// Invalidate in-flight loads (epoch bump) and drop their partial results
   /// so superseded pagination can't leave truncated listings behind.
-  int _supersedeInFlightLoads() {
-    final epoch = ++_loadEpoch;
+  void _supersedeInFlightLoads() {
+    ++_loadEpoch;
     for (final id in _loadingFolders) {
       _childrenCache.remove(id);
       _expandedFolders.remove(id);
     }
     _loadingFolders.clear();
-    return epoch;
   }
 
   Future<bool> _loadRootFolders() async {
-    final epoch = _supersedeInFlightLoads();
+    final epoch = ++_loadEpoch;
+    _childrenCache.clear();
+    _loadingFolders.clear();
     setState(() {
       _isLoadingRoot = true;
       _errorMessage = null;
@@ -134,6 +137,7 @@ class FolderTreeViewState extends State<FolderTreeView> {
         _isLoadingRoot = false;
       });
 
+      _loadExpandedChildren(folders);
       appLogger.d('Loaded ${folders.length} root folders');
       return true;
     } catch (e, stackTrace) {
@@ -148,31 +152,19 @@ class FolderTreeViewState extends State<FolderTreeView> {
     }
   }
 
+  void _loadExpandedChildren(List<MediaItem> items) {
+    for (final item in items) {
+      if (_expandedFolders.contains(_folderIdentity(item))) unawaited(_loadFolderChildren(item));
+    }
+  }
+
   Future<void> _loadFolderChildren(MediaItem folder) async {
     final folderIdentity = _folderIdentity(folder);
     if (folderIdentity == null) return;
 
-    // Already loading this folder — re-expand if partial pages are showing
-    // (the user collapsed and re-expanded mid-pagination).
-    if (_loadingFolders.contains(folderIdentity)) {
-      if (_childrenCache.containsKey(folderIdentity)) {
-        setState(() {
-          _expandedFolders.add(folderIdentity);
-        });
-      }
-      return;
-    }
-
-    // Already loaded and cached
-    if (_childrenCache.containsKey(folderIdentity)) {
-      setState(() {
-        _expandedFolders.add(folderIdentity);
-      });
-      return;
-    }
+    if (_loadingFolders.contains(folderIdentity) || _childrenCache.containsKey(folderIdentity)) return;
 
     final epoch = _loadEpoch;
-    var pageDelivered = false;
     setState(() {
       _loadingFolders.add(folderIdentity);
     });
@@ -184,10 +176,8 @@ class FolderTreeViewState extends State<FolderTreeView> {
         folder,
         onPage: (items) {
           if (!mounted || epoch != _loadEpoch) return;
-          pageDelivered = true;
           setState(() {
             _childrenCache[folderIdentity] = items;
-            _expandedFolders.add(folderIdentity);
           });
         },
       );
@@ -196,11 +186,10 @@ class FolderTreeViewState extends State<FolderTreeView> {
 
       setState(() {
         _childrenCache[folderIdentity] = children;
-        // Pages already expanded the folder; don't override a mid-load collapse.
-        if (!pageDelivered) _expandedFolders.add(folderIdentity);
         _loadingFolders.remove(folderIdentity);
       });
 
+      if (_expandedFolders.contains(folderIdentity)) _loadExpandedChildren(children);
       appLogger.d('Loaded ${children.length} children for folder: ${folder.title}');
     } catch (e, stackTrace) {
       if (!mounted || epoch != _loadEpoch) return;
@@ -228,7 +217,15 @@ class FolderTreeViewState extends State<FolderTreeView> {
         _expandedFolders.remove(folderIdentity);
       });
     } else {
-      _loadFolderChildren(folder);
+      setState(() {
+        _expandedFolders.add(folderIdentity);
+      });
+      final cached = _childrenCache[folderIdentity];
+      if (cached == null) {
+        unawaited(_loadFolderChildren(folder));
+      } else {
+        _loadExpandedChildren(cached);
+      }
     }
   }
 
@@ -239,11 +236,13 @@ class FolderTreeViewState extends State<FolderTreeView> {
       _loadRootFolders();
       return;
     }
-    _supersedeInFlightLoads();
     final folderIdentity = _folderIdentity(parent);
+    final wasExpanded = _expandedFolders.contains(folderIdentity);
+    _supersedeInFlightLoads();
     if (folderIdentity != null) {
       setState(() {
         _childrenCache.remove(folderIdentity);
+        if (wasExpanded) _expandedFolders.add(folderIdentity);
       });
     }
     _loadFolderChildren(parent);

@@ -75,6 +75,20 @@ class LiveTvDeepLink {
     return null;
   }
 
+  /// Apply the guide's DVR mapping before matching or passing channels to the player.
+  /// A lineup without mappings (including Jellyfin) is already filtered by the server.
+  static Iterable<LiveTvChannel> channelsForDvr(LiveTvServerInfo source, List<LiveTvChannel> rows) {
+    final matching = source.dvrs.where((dvr) => dvr.key == source.dvrKey);
+    final mappings = (matching.isEmpty ? source.dvrs : matching).expand((dvr) => dvr.channelMappings).toList();
+    final enabled = {
+      for (final mapping in mappings)
+        if (mapping.enabled == true) mapping.channelKey,
+    };
+    return rows
+        .where((channel) => mappings.isEmpty || enabled.contains(channel.key))
+        .map((channel) => channel.copyWith(serverId: source.serverId, liveDvrKey: source.dvrKey));
+  }
+
   /// How many times [launch] re-checks Live TV availability before giving up.
   static const coldStartAttempts = 5;
   static const coldStartRetryDelay = Duration(seconds: 2);
@@ -105,7 +119,7 @@ class LiveTvDeepLink {
       if (client == null) continue;
       try {
         final rows = await client.liveTv.fetchChannels(lineup: source.lineup);
-        channels.addAll(rows.map((c) => c.copyWith(serverId: source.serverId, liveDvrKey: source.dvrKey)));
+        channels.addAll(channelsForDvr(source, rows));
       } catch (e) {
         appLogger.w('Live TV deep link: failed to fetch channels from ${source.serverId}', error: e);
       }

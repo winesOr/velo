@@ -5,7 +5,6 @@ import '../media/media_item.dart';
 import '../media/media_playlist.dart';
 import '../media/media_server_client.dart';
 import '../providers/download_provider.dart';
-import '../providers/multi_server_provider.dart';
 import '../utils/provider_extensions.dart';
 import '../services/media_list_playback_launcher.dart';
 import '../widgets/loading_indicator_box.dart';
@@ -14,7 +13,6 @@ import '../utils/error_message_utils.dart';
 import '../utils/snackbar_helper.dart';
 import '../mixins/refreshable.dart';
 import '../mixins/item_updatable.dart';
-import '../i18n/strings.g.dart';
 import 'libraries/content_state_builder.dart';
 
 /// Abstract base class for screens displaying media lists (collections/playlists)
@@ -26,7 +24,7 @@ abstract class BaseMediaListDetailScreen<T extends StatefulWidget> extends State
   String? errorMessage;
 
   /// Backend-neutral client for the media item's server.
-  MediaServerClient get mediaClient => _getMediaClientForMediaItem();
+  MediaServerClient get mediaClient => context.getMediaClientWithFallback(serverIdOrNull(_mediaItemServerId));
 
   /// The media item being displayed (collection or playlist) — either a
   /// [MediaItem] or a [MediaPlaylist].
@@ -62,21 +60,6 @@ abstract class BaseMediaListDetailScreen<T extends StatefulWidget> extends State
       id,
       serverId: ServerId(_mediaItemServerId ?? client.serverId),
     );
-  }
-
-  String? _resolveMediaItemServerId() {
-    final serverId = _mediaItemServerId;
-    if (serverId != null) return serverId;
-    final multiServerProvider = Provider.of<MultiServerProvider>(context, listen: false);
-    return multiServerProvider.onlineServerIds.firstOrNull;
-  }
-
-  MediaServerClient _getMediaClientForMediaItem() {
-    final serverId = _resolveMediaItemServerId();
-    if (serverId == null) {
-      throw Exception(t.errors.noClientAvailable);
-    }
-    return context.getMediaClientWithFallback(ServerId(serverId));
   }
 
   @override

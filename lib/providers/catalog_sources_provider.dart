@@ -49,7 +49,6 @@ Future<PlexDiscoverSession?> resolvePlexDiscoverSession({
     activeProfile: activeProfile,
     connections: connections,
     profileConnections: profileConnections,
-    allowAccountTokenForHomeUser: true,
   );
   if (resolved == null) return null;
 

@@ -564,6 +564,40 @@ void main() {
     _expectFocusedChannel(tester, 'B');
   });
 
+  testWidgets('filtering out a search target while its window loads leaves the remaining channel focused', (
+    tester,
+  ) async {
+    final harness = _GuideHarness.twoServers();
+    addTearDown(harness.dispose);
+    final visible = ValueNotifier(harness.channels);
+    addTearDown(visible.dispose);
+    await harness.pump(tester, visible: visible);
+    await harness.completeInitial(tester);
+    await _focusGrid(tester);
+    final begin =
+        harness.serverA.schedule.requests.single.from.add(const Duration(hours: 8)).millisecondsSinceEpoch ~/ 1000;
+    final jump = tester
+        .state<GuideTabState>(find.byType(GuideTab))
+        .jumpToProgram(
+          harness.channels.last,
+          LiveTvProgram(
+            title: 'Hidden airing',
+            beginsAt: begin,
+            endsAt: begin + 1800,
+            channelIdentifier: 'station-b',
+            serverId: 'server-b',
+          ),
+        );
+    visible.value = [harness.channels.first];
+    await tester.pump();
+    harness.serverA.schedule.completeEmpty(1);
+    await tester.pump();
+    harness.serverB!.schedule.completeEmpty(1);
+    await tester.pumpAndSettle();
+    await jump;
+    _expectFocusedChannel(tester, 'A');
+  });
+
   testWidgets('jumpToProgram shifts the guide window to the airing and lands focus on its block', (tester) async {
     final harness = _GuideHarness.oneServer();
     addTearDown(harness.dispose);
@@ -700,7 +734,11 @@ final class _GuideHarness {
   final MultiServerProvider provider;
   final List<LiveTvChannel> channels;
 
-  Future<void> pump(WidgetTester tester, {void Function(LiveTvChannel)? onToggleFavorite}) async {
+  Future<void> pump(
+    WidgetTester tester, {
+    void Function(LiveTvChannel)? onToggleFavorite,
+    ValueNotifier<List<LiveTvChannel>>? visible,
+  }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1280, 720);
     addTearDown(() {
@@ -716,7 +754,12 @@ final class _GuideHarness {
             child: MaterialApp(
               theme: monoTheme(dark: true),
               home: Scaffold(
-                body: GuideTab(channels: channels, onToggleFavorite: onToggleFavorite),
+                body: visible == null
+                    ? GuideTab(channels: channels, onToggleFavorite: onToggleFavorite)
+                    : ValueListenableBuilder<List<LiveTvChannel>>(
+                        valueListenable: visible,
+                        builder: (_, current, _) => GuideTab(channels: current, onToggleFavorite: onToggleFavorite),
+                      ),
               ),
             ),
           ),

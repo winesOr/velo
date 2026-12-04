@@ -37,6 +37,7 @@ import 'tabs/recordings_tab.dart';
 import 'tabs/whats_on_tab.dart';
 
 typedef _FavoriteScope = ({String source, String storeKey, FavoriteChannelPersistenceMode mode});
+typedef _ChannelSource = ({String serverId, String dvrKey, String? lineup, MediaServerClient? client});
 
 enum LiveTvTab { guide, whatsOn, recordings }
 
@@ -92,6 +93,8 @@ class _LiveTvScreenState extends State<LiveTvScreen>
   /// servers sharing an account-scoped store.
   final Map<String, String> _favoriteStoreBySource = {};
   Future<void>? _channelsLoadFuture;
+  Set<_ChannelSource>? _channelSources;
+  int _channelSourceGeneration = 0;
   int _favoritesLoadGeneration = 0;
   Future<void>? _favoritesLoadFuture;
   final SerialFutureQueue _favoritesMutationQueue = SerialFutureQueue();
@@ -150,7 +153,39 @@ class _LiveTvScreenState extends State<LiveTvScreen>
     _visibleTabs = initialTabs.tabs;
     _canProcessRules = initialTabs.canProcessRules;
     initTabNavigation();
-    _loadChannels();
+  }
+
+  Set<_ChannelSource> _sourcesFor(MultiServerProvider multiServer) => {
+    for (final server in multiServer.liveTvServers)
+      (
+        serverId: server.serverId,
+        dvrKey: server.dvrKey,
+        lineup: server.lineup,
+        client: multiServer.getClientForServer(ServerId(server.serverId)),
+      ),
+  };
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final multiServer = context.watch<MultiServerProvider>();
+    final sources = _sourcesFor(multiServer);
+    if (setEquals(_channelSources, sources)) return;
+    _channelSources = sources;
+    _channelSourceGeneration++;
+    _favoritesLoadGeneration++;
+    _channelsLoadFuture = null;
+    _favoritesLoadFuture = null;
+    _channels = [];
+    _favoriteChannels = [];
+    _favoriteKeys.clear();
+    _favoriteScopeByLiveServer.clear();
+    _liveServerKeyByChannel.clear();
+    _favoriteStoreBySource.clear();
+    _favoritesLoaded = false;
+    _favoritesWritable = false;
+    _refreshVisibleTabs(multiServer);
+    unawaited(_loadChannels());
   }
 
   @override
@@ -203,12 +238,14 @@ class _LiveTvScreenState extends State<LiveTvScreen>
       await _recordingsTabKey.currentState?.reload();
       return;
     }
+    final sourceGeneration = _channelSourceGeneration;
     await _broadcastToDvrs(
       actionLabel: 'Reload guide',
       successMessage: t.liveTv.guideReloadRequested,
       failureMessage: t.liveTv.guideReloadFailed,
       action: (dvr, serverInfo) => dvr.reloadGuide(serverInfo.dvrKey),
     );
+    if (!mounted || sourceGeneration != _channelSourceGeneration) return;
     await _loadChannels();
   }
 
@@ -227,6 +264,7 @@ class _LiveTvScreenState extends State<LiveTvScreen>
     required Future<void> Function(LiveTvDvrSupport dvr, LiveTvServerInfo serverInfo) action,
   }) async {
     final multiServer = context.read<MultiServerProvider>();
+    final sourceGeneration = _channelSourceGeneration;
     var failed = 0;
     var adminBlocked = 0;
     Future<void> runSafely(LiveTvDvrSupport dvr, LiveTvServerInfo serverInfo) async {
@@ -247,7 +285,7 @@ class _LiveTvScreenState extends State<LiveTvScreen>
     }
     if (futures.isEmpty) return false;
     await Future.wait(futures);
-    if (!mounted) return false;
+    if (!mounted || sourceGeneration != _channelSourceGeneration) return false;
     if (failed == 0) {
       showSnackBar(context, successMessage);
     } else {
@@ -341,15 +379,16 @@ class _LiveTvScreenState extends State<LiveTvScreen>
     final inFlight = _channelsLoadFuture;
     if (inFlight != null) return inFlight;
     late final Future<void> load;
-    load = _loadChannelsOnce().whenComplete(() {
+    load = _loadChannelsOnce(_channelSourceGeneration).whenComplete(() {
       if (identical(_channelsLoadFuture, load)) _channelsLoadFuture = null;
     });
     _channelsLoadFuture = load;
     return load;
   }
 
-  Future<void> _loadChannelsOnce() async {
+  Future<void> _loadChannelsOnce(int sourceGeneration) async {
     if (!mounted) return;
+    bool isCurrent() => mounted && sourceGeneration == _channelSourceGeneration;
     setState(() {
       _isLoading = true;
       _error = null;
@@ -395,6 +434,7 @@ class _LiveTvScreenState extends State<LiveTvScreen>
         multiServer,
         resolveClient: multiServer.getClientForServer,
         dedupeByServerId: false,
+        isCurrent: isCurrent,
         body: (genericClient, serverInfo) async {
           serversTried++;
           final liveTv = genericClient.liveTv;
@@ -438,9 +478,14 @@ class _LiveTvScreenState extends State<LiveTvScreen>
         },
       );
 
+      // A provider notification may precede the frame that updates our dependencies.
+      if (!mounted ||
+          sourceGeneration != _channelSourceGeneration ||
+          !setEquals(_channelSources, _sourcesFor(multiServer))) {
+        return;
+      }
       final failure = firstFailure;
       if (failure != null && serversFailed == serversTried) {
-        if (!mounted) return;
         // Every server failed, so there is nothing to replace the loaded
         // channels with: keep them and report the failure, or show the error
         // state when there were none (not an empty "no channels" guide).
@@ -459,8 +504,6 @@ class _LiveTvScreenState extends State<LiveTvScreen>
         final bNum = double.tryParse(b.number ?? '') ?? 999999;
         return aNum.compareTo(bNum);
       });
-
-      if (!mounted) return;
 
       appLogger.d('Live TV: loaded ${allChannels.length} channels');
 
@@ -493,12 +536,12 @@ class _LiveTvScreenState extends State<LiveTvScreen>
 
       if (allChannels.isNotEmpty && PlatformDetector.shouldUseSideNavigation(context)) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _focusCurrentTab();
+          if (isCurrent()) _focusCurrentTab();
         });
       }
     } catch (e, stackTrace) {
       final message = localizedLoadErrorMessage(e, stackTrace, context: t.liveTv.title);
-      if (mounted) {
+      if (isCurrent()) {
         setState(() {
           _isLoading = false;
           _error = message;
@@ -524,6 +567,7 @@ class _LiveTvScreenState extends State<LiveTvScreen>
       multiServer,
       resolveClient: multiServer.getClientForServer,
       dedupeByServerId: false,
+      isCurrent: () => mounted && loadGeneration == _favoritesLoadGeneration,
       body: (client, serverInfo) async {
         final liveTv = client.liveTv;
         final storeKey = liveTv.favoriteStoreKey;
@@ -559,7 +603,11 @@ class _LiveTvScreenState extends State<LiveTvScreen>
       }
     }
 
-    if (!mounted || loadGeneration != _favoritesLoadGeneration) return;
+    if (!mounted ||
+        loadGeneration != _favoritesLoadGeneration ||
+        !setEquals(_channelSources, _sourcesFor(multiServer))) {
+      return;
+    }
     setState(() {
       _favoriteScopeByLiveServer
         ..clear()
@@ -615,12 +663,13 @@ class _LiveTvScreenState extends State<LiveTvScreen>
   }
 
   void _enqueueFavoriteMutation(VoidCallback mutation) {
+    final sourceGeneration = _channelSourceGeneration;
     final pendingLoad = _favoritesLoadFuture;
     unawaited(
       _favoritesMutationQueue
           .run(() async {
             if (pendingLoad != null) await pendingLoad;
-            if (!mounted) return;
+            if (!mounted || sourceGeneration != _channelSourceGeneration) return;
             if (!_favoritesWritable) {
               showErrorSnackBar(context, t.liveTv.favoritesLoadFailed);
               return;
@@ -630,7 +679,7 @@ class _LiveTvScreenState extends State<LiveTvScreen>
           })
           .catchError((Object error, StackTrace stackTrace) {
             appLogger.e('Failed to mutate favorite channels', error: error, stackTrace: stackTrace);
-            if (mounted) {
+            if (mounted && sourceGeneration == _channelSourceGeneration) {
               showErrorSnackBar(context, t.liveTv.favoritesUpdateFailed);
             }
           }),

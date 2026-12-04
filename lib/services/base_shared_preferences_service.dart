@@ -8,6 +8,120 @@ import '../utils/app_logger.dart';
 import 'prefs_recovery.dart';
 import 'sensitive_prefs.dart';
 
+/// Pending writes remain visible to synchronous readers (including migrations).
+/// Notifiers use committed values so a later optimistic write cannot leak into
+/// the notification for an earlier, successful write.
+class _PreferenceCacheState {
+  final Map<String, Object?> persisted = {};
+  final Map<String, Object?> visible = {};
+  final _pending = <void Function(Map<String, Object?>)>[];
+  Future<void>? _inFlight;
+  bool _readingPersisted = false;
+
+  Map<String, Object?> get readable => _readingPersisted ? persisted : visible;
+
+  T readPersisted<T>(T Function() read) {
+    if (_pending.isEmpty) return read();
+    final previous = _readingPersisted;
+    _readingPersisted = true;
+    try {
+      return read();
+    } finally {
+      _readingPersisted = previous;
+    }
+  }
+
+  // An idle cache has no Future tied to a previous caller's microtask queue.
+  // Only operations that actually overlap wait for their predecessor.
+  Future<void> run(Future<void> Function() operation) async {
+    final previous = _inFlight;
+    final done = Completer<void>();
+    _inFlight = done.future;
+    try {
+      if (previous != null) await previous;
+      await operation();
+    } finally {
+      if (identical(_inFlight, done.future)) _inFlight = null;
+      done.complete();
+    }
+  }
+
+  void rebuildVisible() {
+    visible
+      ..clear()
+      ..addAll(persisted);
+    for (final update in _pending) {
+      update(visible);
+    }
+  }
+
+  Future<void> mutate(Future<void> Function() persist, void Function(Map<String, Object?>) update) {
+    update(visible);
+    _pending.add(update);
+    return run(() async {
+      try {
+        await persist();
+      } catch (_) {
+        _pending.removeAt(0);
+        rebuildVisible();
+        rethrow;
+      }
+      update(persisted);
+      _pending.removeAt(0);
+    });
+  }
+}
+
+class _PersistedPreferences implements SharedPreferencesWithCache {
+  final _platform = SharedPreferencesAsync();
+  final _state = _PreferenceCacheState();
+
+  @override
+  Future<void> reloadCache() => _state.run(() async {
+    final values = await _platform.getAll();
+    _state.persisted
+      ..clear()
+      ..addAll(values);
+    _state.rebuildVisible();
+  });
+
+  @override
+  bool containsKey(String key) => _state.readable.containsKey(key);
+  @override
+  Set<String> get keys => _state.readable.keys.toSet();
+  @override
+  Object? get(String key) => _state.readable[key];
+  @override
+  bool? getBool(String key) => get(key) as bool?;
+  @override
+  int? getInt(String key) => get(key) as int?;
+  @override
+  double? getDouble(String key) => get(key) as double?;
+  @override
+  String? getString(String key) => get(key) as String?;
+  @override
+  List<String>? getStringList(String key) => (get(key) as List<Object?>?)?.cast<String>().toList();
+
+  Future<void> _set<T extends Object>(String key, T value, Future<void> Function(String, T) persist) =>
+      _state.mutate(() => persist(key, value), (values) => values[key] = value);
+
+  @override
+  Future<void> setBool(String key, bool value) => _set(key, value, _platform.setBool);
+  @override
+  Future<void> setInt(String key, int value) => _set(key, value, _platform.setInt);
+  @override
+  Future<void> setDouble(String key, double value) => _set(key, value, _platform.setDouble);
+  @override
+  Future<void> setString(String key, String value) => _set(key, value, _platform.setString);
+  @override
+  Future<void> setStringList(String key, List<String> value) =>
+      _set(key, List<String>.of(value), _platform.setStringList);
+  @override
+  Future<void> remove(String key) => _state.mutate(() => _platform.remove(key), (values) => values.remove(key));
+  @override
+  Future<void> clear() => _state.mutate(_platform.clear, (values) => values.clear());
+}
+
 /// Base class for services that use SharedPreferences singleton pattern.
 ///
 /// This class handles the boilerplate for singleton initialization and
@@ -116,7 +230,9 @@ abstract class BaseSharedPreferencesService {
       sharedPreferencesAsyncOptions: const SharedPreferencesOptions(),
       migrationCompletedKey: 'plezy_legacy_prefs_migrated_v1',
     );
-    return SharedPreferencesWithCache.create(cacheOptions: const SharedPreferencesWithCacheOptions());
+    final cache = _PersistedPreferences();
+    await cache.reloadCache();
+    return cache;
   }
 
   /// Quarantines an *unparseable* store, opens a fresh one and reseeds every
@@ -318,8 +434,7 @@ abstract class BaseSharedPreferencesService {
     checkCurrent?.call();
     await pref.writeTo(this, value);
     checkCurrent?.call();
-    final n = _listenables[pref.key];
-    if (n != null) (n as ValueNotifier<T>).value = read(pref);
+    pref.refreshListenable(this);
   }
 
   /// Remove only this override, then publish its resolved default. Migration
@@ -328,6 +443,11 @@ abstract class BaseSharedPreferencesService {
     await pref.removeFrom(this, checkCurrent: checkCurrent);
     checkCurrent?.call();
     pref.refreshListenable(this);
+  }
+
+  T _readForNotification<T>(Pref<T> pref) {
+    final cache = _cache;
+    return cache is _PersistedPreferences ? cache._state.readPersisted(() => read(pref)) : read(pref);
   }
 
   /// Lazy per-key [ValueNotifier]. Use with [ValueListenableBuilder] to rebuild
@@ -401,7 +521,7 @@ abstract class Pref<T> {
     final existing = svc._listenables[key];
     svc._listenablePrefs[key] = this;
     if (existing != null) return existing as ValueNotifier<T>;
-    final notifier = ValueNotifier<T>(readFrom(svc));
+    final notifier = ValueNotifier<T>(svc._readForNotification(this));
     svc._listenables[key] = notifier;
     return notifier;
   }
@@ -411,7 +531,7 @@ abstract class Pref<T> {
   /// No-op when no listener has been registered.
   void refreshListenable(BaseSharedPreferencesService svc) {
     final n = svc._listenables[key];
-    if (n != null) (n as ValueNotifier<T>).value = readFrom(svc);
+    if (n != null) (n as ValueNotifier<T>).value = svc._readForNotification(this);
   }
 }
 

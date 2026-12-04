@@ -61,6 +61,26 @@ void main() {
     expect(ModalRoute.of(hostContext)!.isCurrent, isTrue);
   });
 
+  testWidgets('dismiss removes a covered loading route without closing the player', (tester) async {
+    final host = await _pumpHost(tester);
+    final controller = ScopedLoadingDialogController();
+    controller.show(host, builder: (_) => const Text('Loading'));
+    await tester.pumpAndSettle();
+    final navigator = Navigator.of(host);
+    final player = MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('Player')));
+    navigator.push(player);
+    await tester.pumpAndSettle();
+
+    await controller.dismiss();
+    await controller.dismiss();
+    await tester.pumpAndSettle();
+    expect(player.isCurrent, isTrue);
+    navigator.pop();
+    await tester.pumpAndSettle();
+    expect(ModalRoute.of(host)!.isCurrent, isTrue);
+    expect(controller.isVisible, isFalse);
+  });
+
   testWidgets('owner cancellation includes nested dialogs', (tester) async {
     final hostContext = await _pumpHost(tester);
     late BuildContext outerContext;

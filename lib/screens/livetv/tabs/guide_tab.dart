@@ -244,7 +244,9 @@ class GuideTabState extends State<GuideTab>
     });
     if (InputModeTracker.isKeyboardMode(context)) _guideFocusNode.requestFocus();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _scrollToChannel(index);
+      if (!mounted) return;
+      final currentIndex = _channelIndexFor(channel);
+      if (currentIndex != null) _scrollToChannel(currentIndex);
     });
   }
 
@@ -256,13 +258,11 @@ class GuideTabState extends State<GuideTab>
       _pendingJumpProgram = program;
       return;
     }
-    final index = _channelIndexFor(channel);
-    if (index == null) return;
-
     final begin = program.startTime;
     final end = program.endTime ?? begin;
     final intersectsWindow = begin != null && end != null && begin.isBefore(_gridEnd) && end.isAfter(_gridStart);
     if (begin != null && !intersectsWindow) {
+      if (_channelIndexFor(channel) == null) return;
       // Same window mechanics as the day/time-slot picker: anchor a fresh
       // 6-hour window one slot before the program and reload.
       var start = DateTime(begin.year, begin.month, begin.day, begin.hour, begin.minute >= 30 ? 30 : 0);
@@ -274,10 +274,12 @@ class GuideTabState extends State<GuideTab>
       });
       _pendingJumpChannel = channel;
       _pendingJumpProgram = program;
-      await _loadPrograms();
-      if (!mounted || _errorMessage != null) return;
+      // The load replays the latest pending jump against the then-visible channels.
+      return _loadPrograms();
     }
 
+    final index = _channelIndexFor(channel);
+    if (index == null) return;
     // Re-resolve against the loaded list — the search sheet's program objects
     // come from its own fetch and never match _programs by identity.
     final target = _getProgramsForChannel(
@@ -293,7 +295,9 @@ class GuideTabState extends State<GuideTab>
     if (InputModeTracker.isKeyboardMode(context)) _guideFocusNode.requestFocus();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _scrollToChannel(index);
+      final currentIndex = _channelIndexFor(channel);
+      if (currentIndex == null) return;
+      _scrollToChannel(currentIndex);
       if (target != null) _scrollToProgramTime(target);
     });
   }

@@ -36,7 +36,7 @@ class PlexMatchScreen extends StatefulWidget {
 }
 
 class _PlexMatchScreenState extends State<PlexMatchScreen> with ControllerDisposerMixin {
-  late final PlexClient _client;
+  PlexClient get _client => context.getPlexClientWithFallback(serverIdOrNull(widget.metadata.serverId));
   late final TextEditingController _nameController = createTextEditingController(text: widget.metadata.title);
   late final TextEditingController _yearController = createTextEditingController(
     text: widget.metadata.year?.toString() ?? '',
@@ -61,7 +61,6 @@ class _PlexMatchScreenState extends State<PlexMatchScreen> with ControllerDispos
   @override
   void initState() {
     super.initState();
-    _client = context.getPlexClientWithFallback(serverIdOrNull(widget.metadata.serverId));
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (InputModeTracker.isKeyboardMode(context)) {
@@ -235,7 +234,7 @@ class _PlexMatchScreenState extends State<PlexMatchScreen> with ControllerDispos
           child: ClipRRect(
             borderRadius: BorderRadius.circular(4),
             child: OptimizedMediaImage(
-              client: _client,
+              client: context.tryGetMediaClientWithFallback(serverIdOrNull(widget.metadata.serverId)),
               imagePath: result.thumb,
               fit: BoxFit.cover,
               fallbackIcon: Symbols.movie_rounded,

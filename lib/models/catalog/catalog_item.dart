@@ -399,6 +399,9 @@ class CatalogItem {
     source: source,
     kind: kind,
     title: detail.title.isNotEmpty ? detail.title : title,
+    season: season == null && detail.season == null
+        ? null
+        : ExternalSeasonRef(tvdb: season?.tvdb ?? detail.season?.tvdb, tmdb: season?.tmdb ?? detail.season?.tmdb),
     year: detail.year ?? year,
     overview: detail.overview ?? overview,
     runtimeMinutes: detail.runtimeMinutes ?? runtimeMinutes,
@@ -488,7 +491,7 @@ class CatalogItem {
   /// tag required by the union type. Poster/backdrop are absolute URLs, which
   /// the image pipeline loads directly.
   MediaItem toMediaItem() => MediaItem(
-    id: 'catalog:${source.name}:$identityKey',
+    id: 'catalog:${source.name}:$entryIdentityKey',
     backend: MediaBackend.plex,
     kind: kind,
     title: title,

@@ -216,6 +216,7 @@ final class TvosDatabaseRecoveryStore {
   /// image is committed. Off tvOS this is a zero-storage wrapper.
   Future<T> runDurableMutation<T>({
     required TvosDatabaseRecoveryGroup group,
+    bool Function()? changedBothGroups,
     required Future<T> Function() mutation,
     required TvosDatabaseRecoveryRowsReader readIdentity,
     required TvosDatabaseRecoveryRowsReader readPending,
@@ -237,10 +238,14 @@ final class TvosDatabaseRecoveryStore {
 
     late final T result;
     late final Map<String, Object?> rows;
+    Map<String, Object?>? otherRows;
     try {
       result = await mutation();
       await debugCrash?.call(TvosDatabaseRecoveryCrashPoint.afterDatabaseMutation);
       rows = await (group == TvosDatabaseRecoveryGroup.identity ? readIdentity() : readPending());
+      if (changedBothGroups?.call() ?? false) {
+        otherRows = await (group == TvosDatabaseRecoveryGroup.identity ? readPending() : readIdentity());
+      }
     } catch (error, stackTrace) {
       // The database may already have committed, so the previous recovery
       // image is no longer safe to restore. Keep it invalidated and let later
@@ -250,7 +255,14 @@ final class TvosDatabaseRecoveryStore {
     }
 
     try {
-      await _commitChangedGroup(previous: previous, group: group, rows: rows);
+      if (otherRows == null) {
+        await _commitChangedGroup(previous: previous, group: group, rows: rows);
+      } else {
+        await _commitBothGroups(
+          identityRows: group == TvosDatabaseRecoveryGroup.identity ? rows : otherRows,
+          pendingRows: group == TvosDatabaseRecoveryGroup.pending ? rows : otherRows,
+        );
+      }
     } on _TvosDatabaseRecoveryBudgetException catch (error, stackTrace) {
       _disableRecovery(error, stackTrace);
     } on TvosDatabaseDurabilityException catch (error, stackTrace) {
@@ -295,7 +307,13 @@ final class TvosDatabaseRecoveryStore {
     await _reloadManifestCacheIfNeeded();
     final previous = _readManifestLenient();
     await _invalidateRecoveryImage(previous);
+    await _commitBothGroups(identityRows: identityRows, pendingRows: pendingRows);
+  }
 
+  Future<void> _commitBothGroups({
+    required Map<String, Object?> identityRows,
+    required Map<String, Object?> pendingRows,
+  }) async {
     final identityPayload = _encodePayload(identityRows);
     final pendingPayload = _encodePayload(pendingRows);
     final manifest = _Manifest(

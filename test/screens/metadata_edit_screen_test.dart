@@ -83,6 +83,22 @@ void main() {
     await harness.dispose();
   });
 
+  for (final (serverDate, expected) in [('1700-05-06', DateTime(1800)), ('2250-07-08', DateTime(2200))]) {
+    testWidgets('release date picker opens for an out-of-range server date $serverDate', (tester) async {
+      final harness = await _pumpEditor(tester, _PlexMetadataRequests()..releaseDate = serverDate);
+      addTearDown(harness.dispose);
+      final label = t.metadataEdit.releaseDate;
+      await _scrollToImmediateChoice(tester, label);
+      await tester.tap(_fieldTile(label));
+      await tester.pumpAndSettle();
+      final dialog = tester.widget<DatePickerDialog>(find.byType(DatePickerDialog));
+      expect(dialog.initialDate, expected);
+      Navigator.pop(tester.element(find.byType(DatePickerDialog)));
+      await tester.pumpAndSettle();
+      expect(_tileText(label, serverDate), findsOneWidget);
+    });
+  }
+
   testWidgets('boolean preference selection and updates use canonical choice values', (tester) async {
     final requests = _PlexMetadataRequests();
     final harness = await _pumpEditor(tester, requests);
@@ -493,6 +509,7 @@ class _EditorHarness {
 }
 
 class _PlexMetadataRequests {
+  String? releaseDate;
   final serverPreferences = <String, Object>{
     'episodeSort': '-1',
     'autoDeletionItemPolicyUnwatchedLibrary': '0',
@@ -548,6 +565,7 @@ class _PlexMetadataRequests {
               'type': 'show',
               'title': title,
               'originalTitle': 'Original $title',
+              'originallyAvailableAt': ?releaseDate,
               'summary': 'Summary',
               'librarySectionID': 1,
               'thumb': '',

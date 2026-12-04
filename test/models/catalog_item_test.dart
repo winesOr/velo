@@ -162,6 +162,23 @@ void main() {
       expect(decoded.season, isNull);
     });
 
+    test('enrichment keeps the row season and fills missing provider mappings', () {
+      CatalogItem entry(int mal, ExternalSeasonRef? season) => CatalogItem(
+        source: CatalogSourceId.trakt,
+        title: 'Series',
+        kind: MediaKind.show,
+        ids: CatalogItemIds(imdb: 'tt123', mal: mal),
+        season: season,
+      );
+      final row = entry(1, const ExternalSeasonRef(tvdb: 2));
+      final detail = entry(1, const ExternalSeasonRef(tvdb: 1, tmdb: 3));
+      expect(row.enrichedWith(detail).season, const ExternalSeasonRef(tvdb: 2, tmdb: 3));
+      expect(entry(1, null).enrichedWith(detail).season, detail.season);
+      final second = entry(2, null);
+      expect(second.identityKey, row.identityKey);
+      expect(second.toMediaItem().id, isNot(row.toMediaItem().id));
+    });
+
     test('enrichedWith unions audience counters instead of replacing them', () {
       // A Simkl trending row supplies windowed viewers and planning; its
       // detail body supplies only a drop rate. Replacing the object wholesale

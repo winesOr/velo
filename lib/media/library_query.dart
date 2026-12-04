@@ -96,7 +96,9 @@ sealed class LibraryFilter with _$LibraryFilter {
     if (raw is! Map) return null;
     final field = raw['field'];
     if (field is! String || field.isEmpty) return null;
-    final values = (raw['values'] as List?)?.whereType<String>().where((v) => v.isNotEmpty).toList() ?? const [];
+    final rawValues = raw['values'];
+    if (rawValues is! List) return null;
+    final values = rawValues.whereType<String>().where((v) => v.isNotEmpty).toList();
     if (values.isEmpty) return null;
     // A missing `op` is equality (toStorageJson omits it); a present but
     // unknown one came from a newer build, and silently downgrading an

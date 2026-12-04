@@ -132,6 +132,33 @@ void main() {
     expect(_guideChannels(tester).map((channel) => channel.key), ['channel-a', 'channel-b']);
   });
 
+  testWidgets('open guide refreshes for DVR and client changes and discards the obsolete channel load', (tester) async {
+    final harness = await _pumpLiveTvScreen(tester);
+    addTearDown(harness.dispose);
+    final old = harness.liveTv;
+    expect(tester.widget<GuideTab>(find.byType(GuideTab)).channels.single.liveDvrKey, 'dvr-a');
+    final delayed = old.pendingChannels = Completer<List<LiveTvChannel>>();
+    harness.provider.debugSetLiveTvServersForTesting([
+      LiveTvServerInfo(serverId: 'server-a', dvrKey: 'dvr-b', lineup: 'provider-b'),
+    ]);
+    harness.provider.setExpectedVisibleServerIds({'server-a'});
+    await tester.pump();
+    expect(old.requestedLineups, ['provider-a', 'provider-b']);
+
+    final replacement = _FakeLiveTvSupport(channelKeys: ['replacement']);
+    harness.manager.debugRegisterClientForTesting(_FakeMediaServerClient(replacement));
+    harness.provider.setExpectedVisibleServerIds(null);
+    await tester.pumpAndSettle();
+    delayed.complete([LiveTvChannel(key: 'obsolete', serverId: 'server-a')]);
+    await tester.pumpAndSettle();
+    final current = tester.widget<GuideTab>(find.byType(GuideTab)).channels.single;
+    expect((current.key, current.liveDvrKey), ('replacement', 'dvr-b'));
+
+    harness.provider.setExpectedVisibleServerIds({'server-a'});
+    await tester.pump();
+    expect(replacement.requestedLineups, ['provider-b']);
+  });
+
   testWidgets('favorite read failure preserves raw Guide channels', (tester) async {
     final harness = await _pumpLiveTvScreen(tester);
     addTearDown(() async {
@@ -384,6 +411,8 @@ class _FakeLiveTvSupport implements LiveTvSupport {
   final String storeKey;
   final List<String> channelKeys;
   Object? channelsFailure;
+  Completer<List<LiveTvChannel>>? pendingChannels;
+  final requestedLineups = <String?>[];
   final List<Completer<List<FavoriteChannel>>> _favoriteRequests = [];
   int _servedFavoriteRequests = 0;
 
@@ -412,15 +441,19 @@ class _FakeLiveTvSupport implements LiveTvSupport {
   Future<String> buildFavoriteChannelSource({String? lineup}) async => 'server://$serverId/${lineup ?? 'default'}';
 
   @override
-  Future<List<LiveTvChannel>> fetchChannels({String? lineup}) async => [
-    if (channelsFailure case final failure?) throw failure,
-    for (final key in channelKeys)
-      LiveTvChannel(
-        key: key,
-        title: key == 'channel-a' ? 'Unique Channel A' : 'Unique Channel $key',
-        serverId: serverId,
-      ),
-  ];
+  Future<List<LiveTvChannel>> fetchChannels({String? lineup}) async {
+    requestedLineups.add(lineup);
+    if (pendingChannels case final pending?) return pending.future;
+    return [
+      if (channelsFailure case final failure?) throw failure,
+      for (final key in channelKeys)
+        LiveTvChannel(
+          key: key,
+          title: key == 'channel-a' ? 'Unique Channel A' : 'Unique Channel $key',
+          serverId: serverId,
+        ),
+    ];
+  }
 
   @override
   Future<List<LiveTvProgram>> fetchSchedule({DateTime? from, DateTime? to}) async => const [];

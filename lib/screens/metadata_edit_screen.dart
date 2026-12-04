@@ -178,11 +178,15 @@ class _MetadataEditScreenState extends State<MetadataEditScreen> {
       if (parsed != null) initial = parsed;
     }
 
+    final firstDate = DateTime(1800);
+    final lastDate = DateTime(2200);
+    if (initial.isBefore(firstDate)) initial = firstDate;
+    if (initial.isAfter(lastDate)) initial = lastDate;
     final picked = await showDatePicker(
       context: context,
       initialDate: initial,
-      firstDate: DateTime(1800),
-      lastDate: DateTime(2200),
+      firstDate: firstDate,
+      lastDate: lastDate,
       useRootNavigator: false,
     );
 

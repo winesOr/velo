@@ -250,7 +250,7 @@ class GroupedLibraryBrowseState extends State<GroupedLibraryBrowse> {
     final candidates = _touchWall
         ? _controller.entries.map((entry) => _nodes['wall/${entry.library.backend.name}/${entry.globalKey}']).nonNulls
         : _nodes.values;
-    final nodes = candidates.where((node) => node.parent != null && node.context != null && node.canRequestFocus);
+    final nodes = candidates.where(_canFocus);
     if (nodes.isNotEmpty) {
       nodes.first.requestFocus();
     } else {
@@ -292,17 +292,22 @@ class GroupedLibraryBrowseState extends State<GroupedLibraryBrowse> {
   FocusNode _node(String key) => _nodes.putIfAbsent(key, () => FocusNode(debugLabel: key));
   String _itemKey(LibraryBrowseGroup group, int index) => '${group.library.globalKey}/${group.items[index].globalKey}';
 
-  void _focusItem(LibraryBrowseGroup group, int index, {int attempt = 0}) {
+  bool _canFocus(FocusNode node) => node.parent != null && node.context?.mounted == true && node.canRequestFocus;
+
+  void _focusItem(LibraryBrowseGroup group, int index, {required bool forward, int attempt = 0}) {
     if (!mounted || !_controller.groups.contains(group)) return;
-    final node = _node(_itemKey(group, index));
-    if (node.context != null) {
+    if (index < 0 || index > group.items.length) return;
+    final key = index == group.items.length ? '${group.library.globalKey}/more' : _itemKey(group, index);
+    final node = _nodes[key];
+    if (node != null && _canFocus(node)) {
       node.requestFocus();
       return;
     }
     if (!_scroll.hasClients || attempt >= 12) return;
-    final forward = index > 0;
     _scroll.jumpTo((_scroll.offset + (forward ? 240 : -240)).clamp(0.0, _scroll.position.maxScrollExtent));
-    WidgetsBinding.instance.addPostFrameCallback((_) => _focusItem(group, index, attempt: attempt + 1));
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _focusItem(group, index, forward: forward, attempt: attempt + 1),
+    );
   }
 
   void _cancelWallFocus() {
@@ -329,7 +334,7 @@ class GroupedLibraryBrowseState extends State<GroupedLibraryBrowse> {
     });
   }
 
-  void _focusWallItem(int index, {int attempt = 0, int? generation}) {
+  void _focusWallItem(int index, {bool forward = true, int attempt = 0, int? generation}) {
     if (!mounted || index < 0) return;
     if (generation == null) {
       generation = ++_wallFocusGeneration;
@@ -350,8 +355,8 @@ class GroupedLibraryBrowseState extends State<GroupedLibraryBrowse> {
       unawaited(_loadNextWallPages());
       return;
     }
-    final node = _node(keyFor(entries[index]));
-    if (node.context != null) {
+    final node = _nodes[keyFor(entries[index])];
+    if (node != null && _canFocus(node)) {
       _cancelWallFocus();
       node.requestFocus();
       return;
@@ -360,11 +365,9 @@ class GroupedLibraryBrowseState extends State<GroupedLibraryBrowse> {
       _cancelWallFocus();
       return;
     }
-    final focusedIndex = entries.indexWhere((entry) => _nodes[keyFor(entry)]?.hasFocus ?? false);
-    final forward = focusedIndex < 0 || index > focusedIndex;
     _scroll.jumpTo((_scroll.offset + (forward ? 240 : -240)).clamp(0.0, _scroll.position.maxScrollExtent));
     WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _focusWallItem(index, attempt: attempt + 1, generation: generation),
+      (_) => _focusWallItem(index, forward: forward, attempt: attempt + 1, generation: generation),
     );
   }
 
@@ -674,11 +677,18 @@ class GroupedLibraryBrowseState extends State<GroupedLibraryBrowse> {
   }
 
   void _onWallContentChanged() {
-    if (!_touchWall || _paginationScheduled) return;
+    if (_paginationScheduled) return;
     _paginationScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _paginationScheduled = false;
-      if (!mounted || !_touchWall || _controller.groups.any((group) => group.loading)) return;
+      if (!mounted) return;
+      // The slivers have released cards removed by the query or scrolled out of cache.
+      _nodes.removeWhere((_, node) {
+        if (node.parent != null) return false;
+        node.dispose();
+        return true;
+      });
+      if (!_touchWall || _controller.groups.any((group) => group.loading)) return;
       // Genre categories can have no match in the first page. Keep reading
       // each independent source until a result or the real end is reached.
       if (_controller.entries.isEmpty || (_scroll.hasClients && _scroll.position.extentAfter < 240)) {
@@ -998,7 +1008,7 @@ class GroupedLibraryBrowseState extends State<GroupedLibraryBrowse> {
                             ?.requestFocus();
                       }
                     : PlatformDetector.isTV()
-                    ? () => _focusWallItem(position.index - position.columnCount)
+                    ? () => _focusWallItem(position.index - position.columnCount, forward: false)
                     : null,
               );
             },
@@ -1120,11 +1130,11 @@ class GroupedLibraryBrowseState extends State<GroupedLibraryBrowse> {
           onNavigateLeft: position.isFirstColumn ? () => _searchFocus.requestFocus() : null,
           onNavigateUp: position.isFirstRow
               ? () => _searchFocus.requestFocus()
-              : () => _focusItem(group, index - position.columnCount),
+              : () => _focusItem(group, index - position.columnCount, forward: false),
           onNavigateDown: index + position.columnCount < group.items.length
-              ? () => _focusItem(group, index + position.columnCount)
+              ? () => _focusItem(group, index + position.columnCount, forward: true)
               : group.hasMore || group.error != null
-              ? () => _node('${group.library.globalKey}/more').requestFocus()
+              ? () => _focusItem(group, group.items.length, forward: true)
               : null,
         );
       },
