@@ -32,6 +32,75 @@ class FingerprintSegment {
   int timeAt(int frame) => startMs + (frame * skipAudioFrameMs).round();
 }
 
+/// Normalizes unordered PCM coverage to half-open intervals inside one window.
+List<(int, int)> mergeFingerprintCoverage(Iterable<(int, int)> ranges, {required int startMs, required int endMs}) {
+  final sorted = [
+    for (final (start, end) in ranges)
+      if (start < end && start < endMs && end > startMs) (math.max(startMs, start), math.min(endMs, end)),
+  ]..sort((a, b) => a.$1.compareTo(b.$1));
+  final result = <(int, int)>[];
+  for (final range in sorted) {
+    if (result.isEmpty || range.$1 > result.last.$2 + 250) {
+      result.add(range);
+    } else {
+      result.last = (result.last.$1, math.max(result.last.$2, range.$2));
+    }
+  }
+  return result;
+}
+
+/// Keep one hash per media-time hop. Prefer an active hash, then the longer
+/// uninterrupted recording. Input order breaks ties so existing data is stable.
+List<FingerprintSegment> mergeFingerprintSegments(
+  Iterable<FingerprintSegment> segments, {
+  required int startMs,
+  required int endMs,
+}) {
+  if (endMs <= startMs) return [];
+  final slots = List<(FingerprintSegment, int)?>.filled(((endMs - startMs) / skipAudioFrameMs).ceil(), null);
+  for (final segment in segments) {
+    if (segment.frames.length != segment.activeFlags.length) continue;
+    final firstSlot = ((segment.startMs - startMs + 0.5) / skipAudioFrameMs).floor();
+    for (var i = math.max(0, -firstSlot); i < segment.frames.length && firstSlot + i < slots.length; i++) {
+      final time = segment.timeAt(i);
+      if (time < startMs || time >= endMs || segment.activeFlags[i] > 1) continue;
+      final current = slots[firstSlot + i];
+      if (current != null) {
+        final (other, index) = current;
+        final quality = segment.activeFlags[i].compareTo(other.activeFlags[index]);
+        if (quality < 0 || (quality == 0 && segment.frames.length <= other.frames.length)) continue;
+      }
+      slots[firstSlot + i] = (segment, i);
+    }
+  }
+
+  final result = <FingerprintSegment>[];
+  var index = 0;
+  while (index < slots.length) {
+    final first = slots[index];
+    if (first == null) {
+      index++;
+      continue;
+    }
+    final start = index;
+    while (index < slots.length &&
+        slots[index] != null &&
+        first.$1.timeAt(first.$2) + ((index - start) * skipAudioFrameMs).round() < endMs) {
+      index++;
+    }
+    final length = index - start;
+    final frames = Uint32List(length);
+    final flags = Uint8List(length);
+    for (var i = 0; i < length; i++) {
+      final (segment, frame) = slots[start + i]!;
+      frames[i] = segment.frames[frame];
+      flags[i] = segment.activeFlags[frame];
+    }
+    result.add(FingerprintSegment(startMs: first.$1.timeAt(first.$2), frames: frames, activeFlags: flags));
+  }
+  return result;
+}
+
 /// A streaming spectral-difference hash. PCM is kept only long enough to
 /// interpolate samples and form the next FFT window.
 class SkipAudioFingerprinter {

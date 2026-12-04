@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart' show BooleanExpressionOperators, Value;
 
 import '../database/app_database.dart';
 import '../database/skip_detection_dao.dart';
@@ -168,7 +168,6 @@ class SkipDetectionController {
     for (final window in _windows) {
       if (window.kind != windowKind) continue;
       window.fingerprinter.interrupt();
-      window.interrupted = true;
     }
   }
 
@@ -218,18 +217,42 @@ class SkipDetectionController {
   );
 
   Future<void> _saveWindow(_AudioWindow window) async {
-    final count = window.fingerprinter.frameCount;
-    if (count == 0 || window.savedFrames == count) return;
-    final segments = window.fingerprinter.segments;
+    if (!window.coverageChanged || window.fingerprinter.frameCount == 0) return;
+    final captured = window.fingerprinter.segments;
     final now = DateTime.now().millisecondsSinceEpoch;
-    final references = await database.getSeasonSkipAudioFingerprints(
-      seasonKey: scope.seasonKey,
-      scopeKey: scope.scopeKey.fingerprints,
-      windowKind: window.kind,
-      algorithmVersion: skipAudioAlgorithmVersion,
-    );
-    final existing = references.where((row) => row.itemKey == scope.itemKey).firstOrNull;
-    if (existing?.complete != true || window.complete) {
+    final segments = await database.transaction(() async {
+      // Season reference queries are limited. Read the entire primary key here
+      // so an older episode cannot disappear from the read/merge/write cycle.
+      final existing =
+          await (database.select(database.skipAudioFingerprints)..where(
+                (row) =>
+                    row.itemKey.equals(scope.itemKey) &
+                    row.scopeKey.equals(scope.scopeKey.fingerprints) &
+                    row.windowKind.equals(window.kind) &
+                    row.algorithmVersion.equals(skipAudioAlgorithmVersion),
+              ))
+              .getSingleOrNull();
+      var prior = <FingerprintSegment>[];
+      var priorCoverage = <(int, int)>[];
+      if (existing != null) {
+        try {
+          prior = decodeFingerprintSegments(existing.framesBase64);
+          priorCoverage = _decodeCoverage(existing.coveredSegmentsJson);
+        } on FormatException {
+          // Preserve readable frames even if the old coverage JSON is corrupt.
+        }
+      }
+      final coverage = window.mergeCoverage([...priorCoverage, ...window.coverage]);
+      if (existing?.complete == true) {
+        final previousCoverage = window.mergeCoverage(priorCoverage);
+        if (window.coversWindow(previousCoverage) &&
+            coverage.length == 1 &&
+            previousCoverage.single == coverage.single) {
+          final normalized = mergeFingerprintSegments(prior, startMs: window.startMs, endMs: window.endMs);
+          if (window.framesCoverWindow(normalized)) return normalized;
+        }
+      }
+      final merged = mergeFingerprintSegments([...prior, ...captured], startMs: window.startMs, endMs: window.endMs);
       await database.upsertSkipAudioFingerprint(
         SkipAudioFingerprintsCompanion.insert(
           itemKey: scope.itemKey,
@@ -240,17 +263,26 @@ class SkipDetectionController {
           sampleRateHz: skipAudioTargetSampleRateHz,
           stepMs: skipAudioFrameMs.round(),
           durationMs: Value(scope.durationMs),
-          framesBase64: encodeFingerprintSegments(segments),
+          framesBase64: encodeFingerprintSegments(merged),
           coveredSegmentsJson: jsonEncode([
-            for (final (start, end) in window.coverage) [start, end],
+            for (final (start, end) in coverage) [start, end],
           ]),
-          complete: Value(window.complete),
+          complete: Value(window.coversWindow(coverage) && window.framesCoverWindow(merged)),
           updatedAt: now,
         ),
       );
+      return merged;
+    });
+    window.coverageChanged = false;
+    if (window.template != null || !segments.any((s) => s.frames.length * skipAudioFrameMs >= minMatchDurationMs)) {
+      return;
     }
-    window.savedFrames = count;
-    if (window.template != null || count * skipAudioFrameMs < minMatchDurationMs) return;
+    final references = await database.getSeasonSkipAudioFingerprints(
+      seasonKey: scope.seasonKey,
+      scopeKey: scope.scopeKey.fingerprints,
+      windowKind: window.kind,
+      algorithmVersion: skipAudioAlgorithmVersion,
+    );
     EpisodeAudioMatch? best;
     SkipAudioFingerprintRow? bestReference;
     for (final row in references.where((row) => row.itemKey != scope.itemKey).take(6)) {
@@ -299,6 +331,15 @@ class SkipDetectionController {
   }
 }
 
+List<(int, int)> _decodeCoverage(String encoded) {
+  final data = jsonDecode(encoded);
+  if (data is! List) throw const FormatException('Invalid fingerprint coverage');
+  return [
+    for (final row in data)
+      if (row case [final int start, final int end]) (start, end),
+  ];
+}
+
 class _AudioWindow {
   _AudioWindow(this.kind, this.startMs, this.endMs);
 
@@ -306,21 +347,31 @@ class _AudioWindow {
   final int startMs;
   final int endMs;
   final fingerprinter = SkipAudioFingerprinter();
-  final coverage = <(int, int)>[];
+  var coverage = <(int, int)>[];
   SeasonAudioTemplate? template;
-  bool interrupted = false;
+  bool coverageChanged = false;
   int lastMatchFrames = 0;
-  int savedFrames = 0;
 
-  bool get complete =>
-      !interrupted && coverage.length == 1 && coverage.single.$1 <= startMs + 250 && coverage.single.$2 >= endMs - 250;
+  List<(int, int)> mergeCoverage(Iterable<(int, int)> ranges) =>
+      mergeFingerprintCoverage(ranges, startMs: startMs, endMs: endMs);
+
+  bool coversWindow(List<(int, int)> ranges) =>
+      ranges.length == 1 && ranges.single.$1 <= startMs + 250 && ranges.single.$2 >= endMs - 250;
+
+  bool framesCoverWindow(List<FingerprintSegment> segments) {
+    // Each FFT frame covers a full analysis window, including the trailing
+    // samples beyond its hop. Inactive frames still represent captured silence.
+    final fftMs = (skipAudioWindowSize * 1000 / skipAudioTargetSampleRateHz).round();
+    return coversWindow(
+      mergeCoverage([
+        for (final s in segments)
+          if (s.frames.isNotEmpty) (s.startMs, s.timeAt(s.frames.length - 1) + fftMs),
+      ]),
+    );
+  }
 
   void addCoverage(int start, int end) {
-    if (coverage.isNotEmpty && start >= coverage.last.$1 && start <= coverage.last.$2 + 250) {
-      final last = coverage.removeLast();
-      coverage.add((last.$1, math.max(last.$2, end)));
-    } else {
-      coverage.add((start, end));
-    }
+    coverage = mergeCoverage([...coverage, (start, end)]);
+    coverageChanged = true;
   }
 }

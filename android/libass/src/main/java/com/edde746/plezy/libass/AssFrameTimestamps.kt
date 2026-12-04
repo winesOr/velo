@@ -18,6 +18,10 @@ package com.edde746.plezy.libass
  * All calls must run on the GL thread with the pipeline's EGL context current.
  */
 internal object AssFrameTimestamps {
+  init {
+    System.loadLibrary("asskt")
+  }
+
   /** Present time not yet reported by SurfaceFlinger; query the frame again later. */
   const val PENDING = -2L
 

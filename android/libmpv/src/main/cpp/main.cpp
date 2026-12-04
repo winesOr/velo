@@ -44,7 +44,16 @@ using AudioTapCallback = void (*)(void*, const void*, int, int, int, int, int64_
 using SetAudioTap = int (*)(mpv_handle*, AudioTapCallback, void*);
 
 static SetAudioTap optional_audio_tap() {
-  static const auto fn = reinterpret_cast<SetAudioTap>(dlsym(RTLD_DEFAULT, "mpv_android_set_audio_tap_callback"));
+  static const auto fn = [] {
+    auto callback = reinterpret_cast<SetAudioTap>(dlsym(RTLD_DEFAULT, "mpv_android_set_audio_tap_callback"));
+    if (!callback) {
+      __android_log_print(ANDROID_LOG_WARN, LOG_TAG,
+                          "Packaged libmpv.so lacks the PCM audio tap patch (mpv_android_set_audio_tap_callback). "
+                          "Local acoustic fingerprint capture is unavailable on mpv. "
+                          "Server, AniSkip and fallback markers are unaffected.");
+    }
+    return callback;
+  }();
   return fn;
 }
 

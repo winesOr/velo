@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:drift/native.dart';
@@ -63,6 +64,150 @@ void main() {
       algorithmVersion: skipAudioAlgorithmVersion,
     );
     expect(rows.firstWhere((row) => row.itemKey == 'episode-3').complete, isFalse);
+  });
+
+  group('intro fingerprint persistence', () {
+    late AppDatabase database;
+    late Int16List pcm;
+
+    setUp(() {
+      database = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(database.close);
+      pcm = testMelody(seconds: 6);
+    });
+
+    Future<SkipDetectionController> openSession({int durationMs = 1440000}) async {
+      final controller = SkipDetectionController(
+        database: database,
+        scope: SkipDetectionSessionScope(
+          itemKey: 'episode',
+          seasonKey: 'season',
+          scopeKey: (markers: 'edition', fingerprints: 'audio'),
+          durationMs: durationMs,
+        ),
+        onMarkersUpdated: (_) {},
+      );
+      await controller.start();
+      return controller;
+    }
+
+    Future<void> play(SkipDetectionController controller, int startSeconds, int seconds) async {
+      for (var elapsed = 0; elapsed < seconds; elapsed += 6) {
+        final remaining = seconds - elapsed;
+        await controller.ingestPcm(
+          AudioPcmChunk(
+            mediaStartMs: (startSeconds + elapsed) * 1000,
+            samples: remaining >= 6 ? pcm : Int16List.sublistView(pcm, 0, remaining * rate),
+            sampleRateHz: rate,
+          ),
+        );
+      }
+    }
+
+    Future<SkipAudioFingerprintRow> savedIntro() => database.select(database.skipAudioFingerprints).getSingle();
+
+    test('a six-second resume preserves the preceding 96 seconds of fingerprints', () async {
+      final first = await openSession();
+      await play(first, 0, 96);
+      await first.dispose();
+      final original = decodeFingerprintSegments((await savedIntro()).framesBase64).single;
+      final resume = await openSession();
+      await play(resume, 175, 6);
+      await resume.dispose();
+
+      final row = await savedIntro();
+      expect(row.complete, isFalse);
+      expect(jsonDecode(row.coveredSegmentsJson), [
+        [0, 96000],
+        [175000, 181000],
+      ]);
+      final stored = decodeFingerprintSegments(row.framesBase64);
+      expect(stored, hasLength(2));
+      expect(stored.first.startMs, original.startMs);
+      expect(stored.first.frames, orderedEquals(original.frames));
+      expect(stored.last.startMs, closeTo(175000, 250));
+      expect(stored.last.frames.length * skipAudioFrameMs, closeTo(6000, 350));
+    });
+
+    test('a rewind and full playback completes the window and survives a partial replay', () async {
+      final first = await openSession();
+      await play(first, 175, 6);
+      first.markWindowInterrupted('intro');
+      await play(first, 0, 480);
+      await first.dispose();
+      final complete = await savedIntro();
+      expect(complete.complete, isTrue);
+      expect(jsonDecode(complete.coveredSegmentsJson), [
+        [0, 480000],
+      ]);
+      final segments = decodeFingerprintSegments(complete.framesBase64);
+      expect(segments.first.startMs, closeTo(0, 250));
+      expect(segments.last.timeAt(segments.last.frames.length), closeTo(480000, 350));
+      final total = segments.fold(0, (sum, segment) => sum + segment.frames.length);
+      expect(total * skipAudioFrameMs, closeTo(480000, 350));
+
+      final replay = await openSession();
+      await play(replay, 37, 6);
+      await replay.dispose();
+      final preserved = await savedIntro();
+      expect(preserved.complete, isTrue);
+      expect(preserved.coveredSegmentsJson, complete.coveredSegmentsJson);
+      expect(preserved.framesBase64, complete.framesBase64);
+    });
+
+    test('two partial sessions in reverse order complete one window', () async {
+      final tail = await openSession(durationMs: 72000);
+      await play(tail, 12, 12);
+      await tail.dispose();
+      expect((await savedIntro()).complete, isFalse);
+
+      final head = await openSession(durationMs: 72000);
+      await play(head, 0, 12);
+      await head.dispose();
+      final row = await savedIntro();
+      expect(row.complete, isTrue);
+      expect(jsonDecode(row.coveredSegmentsJson), [
+        [0, 24000],
+      ]);
+      final segments = decodeFingerprintSegments(row.framesBase64);
+      expect(segments.first.startMs, closeTo(0, 250));
+      expect(segments.last.timeAt(segments.last.frames.length), closeTo(24000, 350));
+    });
+
+    test('legacy full coverage with a missing span of frames remains partial', () async {
+      final first = await openSession(durationMs: 72000);
+      await play(first, 0, 6);
+      await first.dispose();
+      final original = await savedIntro();
+      await database.upsertSkipAudioFingerprint(
+        original.copyWith(coveredSegmentsJson: '[[0,24000]]', complete: true).toCompanion(false),
+      );
+
+      final resume = await openSession(durationMs: 72000);
+      await play(resume, 18, 6);
+      await resume.dispose();
+      final row = await savedIntro();
+      expect(jsonDecode(row.coveredSegmentsJson), [
+        [0, 24000],
+      ]);
+      expect(row.complete, isFalse);
+      expect(decodeFingerprintSegments(row.framesBase64), hasLength(2));
+    });
+
+    test('concurrent exits preserve both disjoint contributions', () async {
+      final early = await openSession();
+      final late = await openSession();
+      await play(early, 3, 6);
+      await play(late, 61, 6);
+      await Future.wait([late.dispose(), early.dispose()]);
+      final row = await savedIntro();
+      expect(row.complete, isFalse);
+      expect(jsonDecode(row.coveredSegmentsJson), [
+        [3000, 9000],
+        [61000, 67000],
+      ]);
+      expect(decodeFingerprintSegments(row.framesBase64), hasLength(2));
+    });
   });
 
   test('restores only the markers for the same source and audio track', () async {
