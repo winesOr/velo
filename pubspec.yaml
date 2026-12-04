@@ -1,7 +1,7 @@
 name: plezy
 description: "A beautiful Plex and Jellyfin client for Flutter"
 publish_to: "none"
-version: 3.0.25+6234
+version: 3.0.27+6236
 
 environment:
   # Dart floor stays 3.12: freezed 3.x emits `final` constructor parameters,
@@ -46,6 +46,7 @@ dependencies:
   path: ^1.9.0
   universal_gamepad: ^1.5.7
   drift: ^2.31.0
+  sqlite3: ^3.7.1
   crypto: ^3.0.7
   cryptography: ^2.9.0
   file_picker: ^11.0.2
@@ -86,6 +87,8 @@ dependencies:
   string_similarity: ^2.2.0
   unorm_dart: ^0.3.2
   mobile_scanner: ^7.4.2
+  liquid_glass_widgets:
+    path: packages/liquid_glass_widgets
 
 dev_dependencies:
   archive: ^4.0.9

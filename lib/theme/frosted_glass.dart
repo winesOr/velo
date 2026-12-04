@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import '../services/settings_service.dart';
+import 'glass_policy.dart';
 import 'overlay_tokens.dart';
 
 /// Curated presets for Velo's optical frosted glass surfaces.
@@ -25,13 +26,14 @@ enum FrostedGlassPreset {
 @immutable
 class FrostedGlassConfig {
   const FrostedGlassConfig({
+    this.mode = GlassRenderMode.auto,
     this.blurSigma = defaultBlur,
     this.opacityPercent = defaultOpacity,
     this.texturePercent = defaultTexture,
   });
 
-  static const int minBlur = 4;
-  static const int maxBlur = 48;
+  static const int minBlur = SettingsService.glassMinBlurSigma;
+  static const int maxBlur = SettingsService.glassMaxBlurSigma;
   static const int defaultBlur = 24;
 
   static const int minOpacity = 40;
@@ -45,11 +47,13 @@ class FrostedGlassConfig {
   static const defaults = FrostedGlassConfig();
 
   static const List<Pref<Object?>> prefs = [
+    SettingsService.glassMode,
     SettingsService.glassBlurSigma,
     SettingsService.glassOpacity,
     SettingsService.glassFrostIntensity,
   ];
 
+  final GlassRenderMode mode;
   final int blurSigma;
   final int opacityPercent;
   final int texturePercent;
@@ -60,6 +64,7 @@ class FrostedGlassConfig {
     final svc = SettingsService.instanceOrNull;
     if (svc == null) return defaults;
     return FrostedGlassConfig(
+      mode: svc.read(SettingsService.glassMode),
       blurSigma: svc.read(SettingsService.glassBlurSigma).clamp(minBlur, maxBlur),
       opacityPercent: svc.read(SettingsService.glassOpacity).clamp(minOpacity, maxOpacity),
       texturePercent: svc.read(SettingsService.glassFrostIntensity).clamp(minTexture, maxTexture),
@@ -123,12 +128,13 @@ class FrostedGlassConfig {
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is FrostedGlassConfig &&
+          other.mode == mode &&
           other.blurSigma == blurSigma &&
           other.opacityPercent == opacityPercent &&
           other.texturePercent == texturePercent;
 
   @override
-  int get hashCode => Object.hash(blurSigma, opacityPercent, texturePercent);
+  int get hashCode => Object.hash(mode, blurSigma, opacityPercent, texturePercent);
 }
 
 ColorFilter _saturationColorFilter(double s) {

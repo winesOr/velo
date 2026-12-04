@@ -4,13 +4,14 @@ import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import '../../focus/focusable_button.dart';
 import '../../focus/focusable_slider.dart';
 import '../../focus/input_mode_tracker.dart';
 import '../../focus/key_event_utils.dart';
 import '../../i18n/strings.g.dart';
-import '../../services/settings_mutation_service.dart';
 import '../../services/settings_service.dart';
 import '../../theme/frosted_glass.dart';
+import '../../theme/glass_policy.dart';
 import '../../theme/mono_presentation.dart';
 import '../../theme/settings_presentation.dart';
 import '../../theme/velo_brand.dart';
@@ -25,6 +26,7 @@ import '../../widgets/settings_icon.dart';
 import '../../widgets/settings_page.dart';
 import '../../widgets/settings_section.dart';
 import '../../widgets/system_bottom_inset.dart';
+import 'settings_utils.dart';
 
 enum _FrostedPreviewScene { poster, cinema, vivid }
 
@@ -58,23 +60,36 @@ class _FrostedGlassSettingsScreenState extends State<FrostedGlassSettingsScreen>
     });
   }
 
-  Future<void> _writeInt(Pref<int> pref, int value) async {
-    await const SettingsMutationService().write(context, pref, value);
+  Future<void> _saveAppearance({GlassRenderMode? mode, int? blur, int? opacity, int? texture}) async {
+    final settings = SettingsService.instance;
+    await guardSettingsOperation<void, FormatException>(
+      context,
+      operation: 'Save glass appearance',
+      body: () => settings.writeGlassAppearance(mode: mode, blur: blur, opacity: opacity, texture: texture),
+    );
   }
 
-  Future<void> _applyPreset(FrostedGlassPreset preset) async {
-    const mutation = SettingsMutationService();
-    await mutation.write(context, SettingsService.glassBlurSigma, preset.blur);
-    if (!mounted) return;
-    await mutation.write(context, SettingsService.glassOpacity, preset.opacity);
-    if (!mounted) return;
-    await mutation.write(context, SettingsService.glassFrostIntensity, preset.texture);
-  }
+  Future<void> _applyPreset(FrostedGlassPreset preset) =>
+      _saveAppearance(blur: preset.blur, opacity: preset.opacity, texture: preset.texture);
 
   Future<void> _resetDefaults() async {
     selectionFeedback();
-    await _applyPreset(FrostedGlassPreset.balanced);
+    const defaults = FrostedGlassConfig.defaults;
+    await _saveAppearance(
+      mode: defaults.mode,
+      blur: defaults.blurSigma,
+      opacity: defaults.opacityPercent,
+      texture: defaults.texturePercent,
+    );
   }
+
+  String _modeLabel(GlassRenderMode mode) => switch (mode) {
+    GlassRenderMode.off => t.settings.frostedGlassModeOff,
+    GlassRenderMode.auto => t.settings.frostedGlassModeAuto,
+    GlassRenderMode.minimal => t.settings.frostedGlassModeMinimal,
+    GlassRenderMode.standard => t.settings.frostedGlassModeStandard,
+    GlassRenderMode.premium => t.settings.frostedGlassModePremium,
+  };
 
   String _presetLabel(FrostedGlassPreset preset) => switch (preset) {
     FrostedGlassPreset.crystal => t.settings.frostedGlassPresetCrystal,
@@ -172,7 +187,10 @@ class _FrostedGlassSettingsScreenState extends State<FrostedGlassSettingsScreen>
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              SizedBox(height: 192, child: _buildPreviewCard(context, config)),
+                              SizedBox(
+                                height: 192.0 + (MediaQuery.textScalerOf(context).scale(56) - 56).clamp(0.0, 64.0),
+                                child: _buildPreviewCard(context, config),
+                              ),
                               const SizedBox(height: 10),
                               _buildSceneSelector(),
                             ],
@@ -251,48 +269,72 @@ class _FrostedGlassSettingsScreenState extends State<FrostedGlassSettingsScreen>
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.42),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: Colors.white.withValues(alpha: 0.18), width: 0.8),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const AppIcon(Symbols.visibility_rounded, size: 13, color: Colors.white),
-                              const SizedBox(width: 5),
-                              Text(
-                                t.settings.frostedGlassPreview,
-                                style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
-                              ),
-                            ],
+                      Flexible(
+                        flex: 3,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.42),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: Colors.white.withValues(alpha: 0.18), width: 0.8),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const AppIcon(Symbols.visibility_rounded, size: 13, color: Colors.white),
+                                const SizedBox(width: 5),
+                                Flexible(
+                                  child: Text(
+                                    t.settings.frostedGlassPreview,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
-                      const Spacer(),
-                      AppGlassSurface(
-                        key: const ValueKey('frosted-glass-preview-capsule'),
-                        radius: 999,
-                        playerGlass: true,
-                        forceEffectsPreview: true,
-                        backgroundColor: const Color(0xFF18181C),
-                        blurSigma: 20,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                t.videoControls.skipIntro,
-                                style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
-                              ),
-                              const SizedBox(width: 6),
-                              const AppIcon(Symbols.fast_forward_rounded, fill: 1, size: 13, color: Colors.white),
-                            ],
+                      const SizedBox(width: 8),
+                      Flexible(
+                        flex: 2,
+                        child: AppGlassSurface(
+                          key: const ValueKey('frosted-glass-preview-capsule'),
+                          radius: 999,
+                          role: GlassSurfaceRole.navigation,
+                          forceEffectsPreview: true,
+                          backgroundColor: const Color(0xFF18181C),
+                          surfaceOpacity: 0.56,
+                          blurSigma: 20,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    t.videoControls.skipIntro,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                const AppIcon(Symbols.fast_forward_rounded, fill: 1, size: 13, color: Colors.white),
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -303,6 +345,7 @@ class _FrostedGlassSettingsScreenState extends State<FrostedGlassSettingsScreen>
                     child: AppGlassSurface(
                       key: const ValueKey('frosted-glass-live-preview-surface'),
                       radius: 18,
+                      role: GlassSurfaceRole.overlay,
                       forceEffectsPreview: true,
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -407,10 +450,95 @@ class _FrostedGlassSettingsScreenState extends State<FrostedGlassSettingsScreen>
     );
   }
 
+  Widget _modePill(
+    BuildContext context,
+    GlassRenderMode mode, {
+    required bool selected,
+    required VoidCallback onSelect,
+  }) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Semantics(
+      checked: selected,
+      inMutuallyExclusiveGroup: true,
+      onTap: onSelect,
+      child: FocusableButton(
+        onPressed: onSelect,
+        dimWhenUnfocused: false,
+        child: GestureDetector(
+          onTap: onSelect,
+          excludeFromSemantics: true,
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 38),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            decoration: ShapeDecoration(
+              color: selected ? colors.primary : colors.surfaceContainerHighest,
+              shape: const StadiumBorder(),
+            ),
+            child: Align(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: Text(
+                _modeLabel(mode),
+                style: theme.textTheme.labelLarge?.copyWith(color: selected ? colors.onPrimary : colors.onSurface),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   List<Widget> _buildControlGroups(BuildContext context, FrostedGlassConfig config) {
     final reduced = AppGlassSurface.reduceEffects(context);
+    final disabled = config.mode == GlassRenderMode.off;
     return [
-      if (reduced)
+      SettingsGroup(
+        title: t.settings.frostedGlassMode,
+        children: [
+          Padding(
+            key: const ValueKey('frosted-glass-mode-group'),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                void select(GlassRenderMode mode) {
+                  unawaited(_saveAppearance(mode: mode));
+                }
+
+                if (constraints.maxWidth >= 420) {
+                  return ExpressiveButtonGroup<GlassRenderMode>(
+                    selected: config.mode,
+                    onChanged: select,
+                    segments: [
+                      for (final mode in GlassRenderMode.values)
+                        ButtonSegment(value: mode, label: Text(_modeLabel(mode))),
+                    ],
+                  );
+                }
+                return Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final mode in GlassRenderMode.values)
+                      _modePill(
+                        context,
+                        mode,
+                        selected: mode == config.mode,
+                        onSelect: () {
+                          if (mode == config.mode) return;
+                          selectionFeedback();
+                          select(mode);
+                        },
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+      if (disabled || reduced)
         SettingsGroup(
           children: [
             Padding(
@@ -420,7 +548,10 @@ class _FrostedGlassSettingsScreenState extends State<FrostedGlassSettingsScreen>
                   AppIcon(Symbols.info_rounded, size: 18, color: Theme.of(context).colorScheme.tertiary),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: Text(t.settings.frostedGlassReducedNotice, style: SettingsPresentation.description(context)),
+                    child: Text(
+                      disabled ? t.settings.frostedGlassOffNotice : t.settings.frostedGlassReducedNotice,
+                      style: SettingsPresentation.description(context),
+                    ),
                   ),
                 ],
               ),
@@ -435,6 +566,7 @@ class _FrostedGlassSettingsScreenState extends State<FrostedGlassSettingsScreen>
             child: ExpressiveButtonGroup<FrostedGlassPreset?>(
               key: const ValueKey('frosted-glass-preset-group'),
               selected: config.matchingPreset,
+              enabled: !disabled,
               onChanged: (preset) {
                 if (preset != null) unawaited(_applyPreset(preset));
               },
@@ -461,7 +593,7 @@ class _FrostedGlassSettingsScreenState extends State<FrostedGlassSettingsScreen>
             divisions: (FrostedGlassConfig.maxBlur - FrostedGlassConfig.minBlur) ~/ 2,
             minCaption: t.settings.frostedGlassBlurLight,
             maxCaption: t.settings.frostedGlassBlurDeep,
-            onChanged: (v) => unawaited(_writeInt(SettingsService.glassBlurSigma, v.round())),
+            onChanged: disabled ? null : (v) => unawaited(_saveAppearance(blur: v.round())),
           ),
           _buildSliderRow(
             context: context,
@@ -475,7 +607,7 @@ class _FrostedGlassSettingsScreenState extends State<FrostedGlassSettingsScreen>
             divisions: FrostedGlassConfig.maxOpacity - FrostedGlassConfig.minOpacity,
             minCaption: t.settings.frostedGlassOpacityClear,
             maxCaption: t.settings.frostedGlassOpacitySolid,
-            onChanged: (v) => unawaited(_writeInt(SettingsService.glassOpacity, v.round())),
+            onChanged: disabled ? null : (v) => unawaited(_saveAppearance(opacity: v.round())),
           ),
           _buildSliderRow(
             context: context,
@@ -489,7 +621,7 @@ class _FrostedGlassSettingsScreenState extends State<FrostedGlassSettingsScreen>
             divisions: 20,
             minCaption: t.settings.frostedGlassTextureSmooth,
             maxCaption: t.settings.frostedGlassTextureEtched,
-            onChanged: (v) => unawaited(_writeInt(SettingsService.glassFrostIntensity, v.round())),
+            onChanged: disabled ? null : (v) => unawaited(_saveAppearance(texture: v.round())),
           ),
         ],
       ),
@@ -504,7 +636,7 @@ class _FrostedGlassSettingsScreenState extends State<FrostedGlassSettingsScreen>
           ),
         ],
       ),
-      if (Platform.isAndroid && !reduced)
+      if (Platform.isAndroid && !reduced && !disabled)
         SettingsGroup(
           children: [
             Padding(
@@ -547,7 +679,7 @@ class _FrostedGlassSettingsScreenState extends State<FrostedGlassSettingsScreen>
     required int divisions,
     required String minCaption,
     required String maxCaption,
-    required ValueChanged<double> onChanged,
+    required ValueChanged<double>? onChanged,
   }) {
     final captionStyle = SettingsPresentation.description(context);
     return Padding(
@@ -565,20 +697,25 @@ class _FrostedGlassSettingsScreenState extends State<FrostedGlassSettingsScreen>
             ],
           ),
           const SizedBox(height: 10),
-          FocusableSlider(
-            key: sliderKey,
-            value: value.clamp(min, max),
-            min: min,
-            max: max,
-            divisions: divisions,
-            onChanged: onChanged,
+          ExcludeFocus(
+            excluding: onChanged == null,
+            child: FocusableSlider(
+              key: sliderKey,
+              value: value.clamp(min, max),
+              min: min,
+              max: max,
+              divisions: divisions,
+              onChanged: onChanged,
+            ),
           ),
           const SizedBox(height: 2),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(minCaption, style: captionStyle),
-              Text(maxCaption, style: captionStyle),
+              Expanded(child: Text(minCaption, style: captionStyle)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(maxCaption, style: captionStyle, textAlign: TextAlign.end),
+              ),
             ],
           ),
         ],

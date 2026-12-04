@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../screens/settings/settings_utils.dart';
+import '../navigation/profile_navigation_scope.dart';
 import '../services/settings_service.dart';
 import '../services/settings_mutation_service.dart';
 import '../theme/settings_presentation.dart';
@@ -178,7 +179,13 @@ class SettingNavigationTile extends StatelessWidget {
       subtitle: subtitle != null ? Text(subtitle!) : null,
       value: value != null ? Text(value!) : null,
       trailing: AppIcon(trailingIcon),
-      onTap: enabled ? (onTap ?? () => Navigator.push(context, MaterialPageRoute(builder: destinationBuilder!))) : null,
+      onTap: enabled
+          ? (onTap ??
+                () => Navigator.push(
+                  context,
+                  MaterialPageRoute(settings: settingsSubpageRoute, builder: destinationBuilder!),
+                ))
+          : null,
     );
   }
 }

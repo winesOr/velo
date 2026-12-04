@@ -11,14 +11,18 @@ import 'package:plezy/i18n/strings.g.dart';
 import 'package:plezy/navigation/fusion_navigation.dart';
 import 'package:plezy/navigation/home_theme.dart';
 import 'package:plezy/navigation/navigation_tabs.dart';
+import 'package:plezy/widgets/app_glass_surface.dart';
 import 'package:plezy/widgets/app_icon.dart';
 import 'package:plezy/widgets/fusion_home_hero.dart';
 import 'package:plezy/widgets/hero_metadata_badges.dart';
 import 'package:plezy/media/media_version.dart';
-import 'package:plezy/theme/frosted_glass.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_widgets/widgets/shared/glass_focus_region.dart';
+import 'package:plezy/theme/glass_policy.dart';
 import 'package:plezy/theme/mono_presentation.dart';
 import 'package:plezy/theme/mono_theme.dart';
 import 'package:plezy/theme/velo_brand.dart';
+import 'package:plezy/services/glass_controller.dart';
 import 'package:plezy/services/settings_service.dart';
 
 import '../test_helpers/media_items.dart';
@@ -58,10 +62,9 @@ void main() {
         ),
       ),
     );
-    final label = tester.widget<Text>(find.text(t.common.home));
-    expect(label.style!.color, VeloBrand.foreground(Brightness.light));
-    final surface = tester.widget<AnimatedContainer>(find.byKey(const ValueKey('fusion-navigation-surface')));
-    expect((surface.decoration! as BoxDecoration).color!.computeLuminance(), greaterThan(.7));
+    final bar = tester.widget<GlassTabBar>(find.byType(GlassTabBar));
+    expect(bar.selectedLabelColor, VeloBrand.foreground(Brightness.light));
+    expect(bar.settings!.glassColor.withValues(alpha: 1).computeLuminance(), greaterThan(.7));
   });
 
   testWidgets('bottom tabs update all three glass parameters on the mounted bar', (tester) async {
@@ -79,38 +82,277 @@ void main() {
         ),
       ),
     );
-    double surfaceAlpha() {
-      final surface = tester.widget<AnimatedContainer>(find.byKey(const ValueKey('fusion-navigation-surface')));
-      return (surface.decoration! as BoxDecoration).color!.a;
-    }
-
-    FrostedGlassSurfacePainter surfacePainter() {
-      final paint = tester.widget<CustomPaint>(
-        find.byWidgetPredicate((widget) => widget is CustomPaint && widget.painter is FrostedGlassSurfacePainter),
-      );
-      return paint.painter! as FrostedGlassSurfacePainter;
-    }
-
-    final initialFilter = tester.widget<BackdropFilter>(find.byType(BackdropFilter)).filter;
-    expect(surfaceAlpha(), closeTo(.72, .001));
-
+    LiquidGlassSettings material() => tester.widget<GlassTabBar>(find.byType(GlassTabBar)).settings!;
+    final initial = material();
     final settings = SettingsService.instance;
     await settings.write(SettingsService.glassOpacity, 40);
     await settings.write(SettingsService.glassBlurSigma, 48);
     await tester.pump();
-    expect(surfaceAlpha(), closeTo(.40, .001));
-    expect(surfacePainter().blurFactor, 1.0);
-    expect(tester.widget<BackdropFilter>(find.byType(BackdropFilter)).filter, isNot(initialFilter));
-
+    expect(material().glassColor.a, lessThan(initial.glassColor.a));
+    expect(material().blur, greaterThan(initial.blur));
     await settings.write(SettingsService.glassFrostIntensity, 0);
     await tester.pump();
-    expect(surfacePainter().textureFactor, 0.0);
+    final smoothLight = material().lightIntensity;
     await settings.write(SettingsService.glassFrostIntensity, 100);
     await tester.pump();
-    expect(surfacePainter().textureFactor, 1.0);
-
-    await tester.tap(find.text(t.common.settings));
+    expect(material().lightIntensity, greaterThan(smoothLight));
+    await tester.tap(find.text(t.common.settings).first);
     expect(selected, NavigationTabId.settings);
+  });
+
+  testWidgets('a glass initialization failure keeps navigation labels and actions available', (tester) async {
+    AppGlassController.debugSetInitializationFailed(false);
+    addTearDown(() => AppGlassController.debugSetInitializationFailed(false));
+    await SettingsService.instance.write(SettingsService.glassMode, GlassRenderMode.premium);
+    NavigationTabId? selected;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: monoTheme(dark: true),
+        home: Scaffold(
+          bottomNavigationBar: FusionNavigation(
+            tabs: NavigationTab.getVisibleTabs(isOffline: false),
+            selectedTab: NavigationTabId.discover,
+            onSelected: (tab) => selected = tab,
+          ),
+        ),
+      ),
+    );
+    expect(find.byType(GlassTabBar), findsOneWidget);
+
+    AppGlassController.debugSetInitializationFailed(true);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(GlassTabBar), findsNothing);
+    final settings = find.text(t.common.settings);
+    expect(settings.hitTestable(), findsOneWidget);
+    await tester.tap(settings);
+    expect(selected, NavigationTabId.settings);
+  });
+
+  testWidgets('tapping each phone tab places the indicator on the selected destination', (tester) async {
+    final tabs = NavigationTab.getVisibleTabs(isOffline: false);
+    final destinations = primaryNavigationTabs(tabs);
+    var selected = NavigationTabId.discover;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (context, setState) => Scaffold(
+            bottomNavigationBar: FusionNavigation(
+              tabs: tabs,
+              selectedTab: selected,
+              onSelected: (tab) => setState(() => selected = tab),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final bar = find.byType(GlassTabBar);
+    expect(tester.widget<GlassTabBar>(bar).indicatorSettings!.blur, 0);
+    for (final (index, tab) in destinations.indexed) {
+      await tester.tap(find.text(tab.getLabel()).hitTestable().first);
+      await tester.pumpAndSettle();
+      expect(selected, tab.id);
+      expect(tester.widget<GlassTabBar>(bar).selectedIndex, index);
+      final indicators = tester.widgetList<AnimatedGlassIndicator>(find.byType(AnimatedGlassIndicator));
+      expect(
+        indicators.singleWhere((indicator) => indicator.paintBackground).alignment,
+        Alignment(-1 + 2 * index / 3, 0),
+      );
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('phone tabs expose one semantic action and keyboard target per destination', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final tabs = NavigationTab.getVisibleTabs(isOffline: false);
+    final destinations = primaryNavigationTabs(tabs);
+    final selections = <NavigationTabId>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          bottomNavigationBar: FusionNavigation(
+            tabs: tabs,
+            selectedTab: NavigationTabId.discover,
+            onSelected: selections.add,
+          ),
+        ),
+      ),
+    );
+
+    for (final tab in destinations) {
+      final target = find.bySemanticsLabel(tab.getLabel());
+      expect(target, findsOneWidget);
+      expect(tester.getSemantics(target).getSemanticsData().hasAction(ui.SemanticsAction.tap), isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      final region = find.byWidgetPredicate(
+        (widget) =>
+            widget is GlassFocusRegion && widget.semanticLabel == tab.getLabel() && widget.onKeyboardActivate != null,
+      );
+      final label = find.descendant(of: region, matching: find.text(tab.getLabel()));
+      expect(Focus.of(tester.element(label)).hasPrimaryFocus, isTrue, reason: '${tab.getLabel()} must be focused');
+    }
+    expect(selections, isEmpty);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(selections, [NavigationTabId.settings]);
+
+    selections.clear();
+    final home = tester.getSemantics(find.bySemanticsLabel(destinations.first.getLabel()));
+    home.owner!.performAction(home.id, ui.SemanticsAction.tap);
+    expect(selections, [NavigationTabId.discover]);
+    semantics.dispose();
+  });
+
+  testWidgets('switching destinations while Settings is pressed discards the old tap', (tester) async {
+    final selections = <NavigationTabId>[];
+    Future<void> pumpBar({required bool offline}) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          bottomNavigationBar: FusionNavigation(
+            tabs: NavigationTab.getVisibleTabs(isOffline: offline),
+            isOffline: offline,
+            selectedTab: offline ? NavigationTabId.downloads : NavigationTabId.discover,
+            onSelected: selections.add,
+          ),
+        ),
+      ),
+    );
+
+    final bar = find.byType(GlassTabBar);
+    final settings = find.text(t.common.settings).hitTestable().first;
+    await pumpBar(offline: false);
+    final onlineBar = tester.element(bar);
+    expect(tester.widget<GlassTabBar>(bar).tabs, hasLength(4));
+    final gesture = await tester.startGesture(tester.getCenter(settings));
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(selections, isEmpty);
+
+    await pumpBar(offline: true);
+    expect(tester.widget<GlassTabBar>(bar).tabs, hasLength(2));
+    expect(tester.element(bar), isNot(same(onlineBar)));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(selections, isEmpty);
+
+    await tester.tap(settings);
+    expect(selections, [NavigationTabId.settings]);
+  });
+
+  testWidgets('a mounted indicator invalidates a pending tap or drag when its tab count changes', (tester) async {
+    final selections = <int>[];
+    Future<void> pumpBar(int count) => tester.pumpWidget(
+      MaterialApp(
+        home: Center(
+          child: SizedBox(
+            width: 280,
+            child: GlassTabBar.inline(
+              tabs: [for (var i = 0; i < count; i++) GlassTab(label: 'Tab $i')],
+              selectedIndex: 0,
+              quality: GlassQuality.minimal,
+              onTabSelected: selections.add,
+            ),
+          ),
+        ),
+      ),
+    );
+    final bar = find.byType(GlassTabBar);
+    for (final drag in [false, true]) {
+      await pumpBar(4);
+      final mountedBar = tester.element(bar);
+      final target = find.text(drag ? 'Tab 0' : 'Tab 3').hitTestable().first;
+      final gesture = await tester.startGesture(tester.getCenter(target));
+      await tester.pump(const Duration(milliseconds: 150));
+      if (drag) await gesture.moveBy(const Offset(170, 0));
+      await tester.pump();
+
+      await pumpBar(2);
+      expect(tester.element(bar), same(mountedBar));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(selections, isEmpty);
+      expect(tester.takeException(), isNull);
+    }
+
+    final gesture = await tester.startGesture(tester.getCenter(find.text('Tab 0').hitTestable().first));
+    await gesture.moveBy(const Offset(75, 0));
+    await gesture.moveBy(const Offset(65, 0));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(selections, [1]);
+  });
+
+  testWidgets('phone glass bar fits a 320px screen and caps at 336px on a wider screen', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 700);
+    addTearDown(tester.view.reset);
+    final selections = <NavigationTabId>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          bottomNavigationBar: FusionNavigation(
+            tabs: NavigationTab.getVisibleTabs(isOffline: false),
+            selectedTab: NavigationTabId.discover,
+            onSelected: selections.add,
+          ),
+        ),
+      ),
+    );
+
+    final bar = find.byType(GlassTabBar);
+    expect(tester.getRect(bar).left, 16);
+    expect(tester.getSize(bar).width, 288);
+    await tester.tap(find.text(t.common.settings).hitTestable().first);
+    expect(selections, [NavigationTabId.settings]);
+
+    tester.view.physicalSize = const Size(430, 700);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(bar).width, 336);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a secondary online route keeps live navigation glass without a selected tab', (tester) async {
+    final selections = <NavigationTabId>[];
+    final semantics = tester.ensureSemantics();
+    final tabs = NavigationTab.getVisibleTabs(isOffline: false, hasLiveTv: true);
+    await SettingsService.instance.write(SettingsService.glassOpacity, 48);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: monoTheme(dark: true),
+        home: Scaffold(
+          bottomNavigationBar: FusionNavigation(
+            tabs: tabs,
+            selectedTab: NavigationTabId.liveTv,
+            onSelected: selections.add,
+          ),
+        ),
+      ),
+    );
+
+    final glass = find.byType(AppGlassSurface);
+    final surface = tester.widget<AppGlassSurface>(glass);
+    expect(surface.role, GlassSurfaceRole.navigation);
+    expect(surface.liveBackdrop, isTrue);
+    expect(find.byType(BackdropFilter), findsOneWidget);
+    expect(find.byType(GlassTabBar), findsNothing);
+    final row = find.byKey(const ValueKey('fusion-navigation-surface'));
+    expect((tester.widget<AnimatedContainer>(row).decoration! as BoxDecoration).color, Colors.transparent);
+    final material = find.ancestor(of: row, matching: find.byType(Material)).first;
+    expect(tester.widget<Material>(material).color, MonoPresentation.navigationSurface(Brightness.dark, alpha: .48));
+    for (final tab in primaryNavigationTabs(tabs)) {
+      final label = tab.getLabel();
+      final target = find.bySemanticsLabel(label);
+      final data = tester.getSemantics(target).getSemanticsData();
+      expect(data.flagsCollection.isSelected, ui.Tristate.isFalse);
+      expect(data.hasAction(ui.SemanticsAction.tap), isTrue);
+      expect(tester.getSize(target).height, greaterThanOrEqualTo(48));
+    }
+    await tester.tap(find.text(t.common.settings));
+    expect(selections, [NavigationTabId.settings]);
+    expect(tester.takeException(), isNull);
+    semantics.dispose();
   });
 
   testWidgets('floating navigation keeps Downloads reachable with or without cached Home', (tester) async {
@@ -140,17 +382,17 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const ValueKey('fusion-navigation-surface')), findsOneWidget);
-      expect(find.text(t.common.settings), findsOneWidget);
-      expect(find.text(t.navigation.favorites), offline ? findsNothing : findsOneWidget);
+      expect(find.text(t.common.settings), findsWidgets);
+      expect(find.text(t.navigation.favorites), offline ? findsNothing : findsWidgets);
       expect(
         find.text(t.common.home),
-        tabs.any((tab) => tab.id == NavigationTabId.discover) ? findsOneWidget : findsNothing,
+        tabs.any((tab) => tab.id == NavigationTabId.discover) ? findsWidgets : findsNothing,
       );
       final downloads = find.text(t.navigation.downloads);
-      expect(downloads, offline ? findsOneWidget : findsNothing);
+      expect(downloads, offline ? findsWidgets : findsNothing);
       if (offline) {
         selected = null;
-        await tester.tap(downloads);
+        await tester.tap(downloads.hitTestable().first);
         expect(selected, NavigationTabId.downloads);
       }
     }
@@ -181,33 +423,28 @@ void main() {
         final surface = find.byKey(const ValueKey('fusion-navigation-surface'));
         expect(tester.getSize(surface).height, MonoPresentation.navigationHeight);
         expect(tester.getSize(surface).width, MonoPresentation.navigationMaxWidth);
-        final decoration = tester.widget<AnimatedContainer>(surface).decoration! as BoxDecoration;
+        final bar = tester.widget<GlassTabBar>(find.byType(GlassTabBar));
         expect(
-          decoration.color,
-          MonoPresentation.navigationSurface(dark ? Brightness.dark : Brightness.light, alpha: dark ? .72 : .76),
+          bar.settings!.glassColor.withValues(alpha: 1),
+          MonoPresentation.navigationSurface(dark ? Brightness.dark : Brightness.light, alpha: 1),
         );
-        expect(decoration.boxShadow, isNull);
+        expect(bar.tabs.length, 4);
         final labels = tester.widgetList<Text>(
           find.descendant(of: find.byType(FusionNavigation), matching: find.byType(Text)),
         );
         expect(labels.every((label) => label.style!.fontSize == 10), isTrue);
         for (final label in labels) {
-          final target = find.ancestor(of: find.text(label.data!), matching: find.byType(GestureDetector)).first;
+          final target = find.ancestor(of: find.text(label.data!).first, matching: find.byType(GestureDetector)).first;
           expect(tester.getSize(target).width, greaterThanOrEqualTo(48));
           expect(tester.getSize(target).height, greaterThanOrEqualTo(48));
-        }
-        final boxes = tester.widgetList<Container>(
-          find.descendant(of: find.byType(FusionNavigation), matching: find.byType(Container)),
-        );
-        for (final box in boxes) {
-          if (box.decoration case final BoxDecoration decoration) expect(decoration.boxShadow, isNull);
         }
         expect(tester.takeException(), isNull);
       },
     );
   }
 
-  testWidgets('selected navigation uses filled icon without a selection pill', (tester) async {
+  testWidgets('turning glass off restores navigation with filled icons', (tester) async {
+    await SettingsService.instance.write(SettingsService.glassMode, GlassRenderMode.off);
     await tester.pumpWidget(
       MaterialApp(
         theme: previewFontTheme(monoTheme(dark: false)),
@@ -238,6 +475,36 @@ void main() {
         .where((decoration) => decoration.borderRadius == BorderRadius.circular(26));
     expect(destinationDecorations, isNotEmpty);
     expect(destinationDecorations.every((decoration) => decoration.color == Colors.transparent), isTrue);
+  });
+
+  testWidgets('glass navigation keeps library long press and icon-only layout', (tester) async {
+    final tabs = NavigationTab.getVisibleTabs(
+      isOffline: false,
+    ).where((tab) => tab.id == NavigationTabId.discover || tab.id == NavigationTabId.libraries).toList();
+    var longPresses = 0;
+    NavigationTabId? selected;
+    Future<void> pumpBar({required bool labels}) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          bottomNavigationBar: FusionNavigation(
+            tabs: tabs,
+            selectedTab: NavigationTabId.discover,
+            showLabels: labels,
+            isOffline: true,
+            onSelected: (tab) => selected = tab,
+            onLibrariesLongPress: () => longPresses++,
+          ),
+        ),
+      ),
+    );
+    await pumpBar(labels: true);
+    await tester.longPress(find.text(t.common.search).hitTestable().first);
+    expect(longPresses, 1);
+    expect(selected, isNull);
+    await pumpBar(labels: false);
+    final bar = tester.widget<GlassTabBar>(find.byType(GlassTabBar));
+    expect(bar.tabs.every((tab) => tab.label == null && tab.semanticLabel != null), isTrue);
+    expect(tester.takeException(), isNull);
   });
 
   test('four primary destinations do not remove legacy online destinations', () {

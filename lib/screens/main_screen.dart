@@ -14,6 +14,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
     show HardwareKeyboard, KeyDownEvent, KeyRepeatEvent, KeyUpEvent, LogicalKeyboardKey;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' show GlassBackgroundSource, LiquidGlassScope;
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:provider/provider.dart';
 import 'package:window_manager/window_manager.dart';
@@ -59,6 +60,9 @@ import '../services/api_cache.dart';
 import '../services/multi_server_manager.dart';
 import '../services/offline_watch_sync_service.dart';
 import '../services/settings_service.dart';
+import '../services/glass_controller.dart';
+import '../theme/frosted_glass.dart';
+import '../theme/glass_policy.dart';
 import '../providers/offline_mode_provider.dart';
 import '../providers/discover_provider.dart';
 import '../services/companion_remote/companion_remote_host_controller.dart';
@@ -383,7 +387,14 @@ class MainScreen extends StatefulWidget {
   /// would otherwise re-fire it.
   final bool initialPromptHandled;
 
-  const MainScreen({super.key, this.isOfflineMode = false, this.initialPromptHandled = false});
+  final int browsingRevision;
+
+  const MainScreen({
+    super.key,
+    this.isOfflineMode = false,
+    this.initialPromptHandled = false,
+    this.browsingRevision = 0,
+  });
 
   @override
   State<MainScreen> createState() => _MainScreenState();
@@ -463,6 +474,7 @@ class _MainScreenState extends State<MainScreen>
   /// consumer discards the concrete `State<X>` type and pattern-matches on a
   /// capability mixin (Refreshable, FocusableTab, …) instead.
   final Map<NavigationTabId, GlobalKey> _screenKeys = {for (final id in NavigationTabId.values) id: GlobalKey()};
+  final _homeSourceFocus = FocusNode(debugLabel: 'home_source_account');
   final GlobalKey<SideNavigationRailState> _sideNavKey = GlobalKey();
 
   /// Measures the mobile navigation area (bottom bar or landscape rail) for
@@ -1146,7 +1158,34 @@ class _MainScreenState extends State<MainScreen>
   }
 
   @override
+  void didUpdateWidget(MainScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.browsingRevision == widget.browsingRevision) return;
+    // Replace account-owned tab state (including search requests) while
+    // retaining navigation, the settings form and the Watch Together room.
+    for (final tab in _mountedTabs) {
+      if (tab != NavigationTabId.settings && tab != NavigationTabId.together) _screenKeys[tab] = GlobalKey();
+    }
+    _selectedLibraryGlobalKey = null;
+    _screens = _buildScreens(_isOffline);
+    if (PlatformDetector.isTV() &&
+        _currentTab == NavigationTabId.discover &&
+        (ModalRoute.of(context)?.isCurrent ?? false)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            _currentTab == NavigationTabId.discover &&
+            (ModalRoute.of(context)?.isCurrent ?? false) &&
+            _homeSourceFocus.context != null &&
+            _contentFocusScope.canRequestFocus) {
+          _homeSourceFocus.requestFocus();
+        }
+      });
+    }
+  }
+
+  @override
   void dispose() {
+    _homeSourceFocus.dispose();
     _homeTheme.dispose();
     for (final node in _topNavigationNodes.values) {
       node.dispose();
@@ -1330,7 +1369,7 @@ class _MainScreenState extends State<MainScreen>
     if (!_mountedTabs.contains(tab)) return const SizedBox.shrink();
 
     final screen = switch (tab) {
-      NavigationTabId.discover => DiscoverScreen(key: _screenKeys[tab]),
+      NavigationTabId.discover => DiscoverScreen(key: _screenKeys[tab], sourceMenuFocus: _homeSourceFocus),
       NavigationTabId.explore => ExploreScreen(key: _screenKeys[tab]),
       NavigationTabId.libraries => LibrariesScreen(
         key: _screenKeys[tab],
@@ -2383,44 +2422,59 @@ class _MainScreenState extends State<MainScreen>
 
   Widget _buildPortraitShell(BuildContext context) {
     final showingCachedHome = _isOffline && _hasCachedHomeContent && _currentTab == NavigationTabId.discover;
-    return Scaffold(
-      extendBody: !_isOffline || showingCachedHome,
-      body: MainScreenFocusScope(
-        focusSidebar: _focusSidebar,
-        sideNavigationWidth: 0,
-        openNavigation: _showSecondaryNavigation,
-        selectTab: _selectTab,
-        openSettings: () => _selectTab(NavigationTabId.settings),
-        child: _buildTickerAwareStack(),
-      ),
-      backgroundColor: Colors.transparent,
-      bottomNavigationBar: Column(
-        key: _navBarKey,
-        mainAxisSize: .min,
-        children: [
-          if (_isOffline && !showingCachedHome)
-            FilledButton.tonalIcon(
-              onPressed: _isReconnecting ? null : _triggerReconnect,
-              icon: _isReconnecting
-                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const AppIcon(Symbols.wifi_rounded, size: 18),
-              label: Text(t.common.reconnect),
+    return LiquidGlassScope(
+      child: Builder(
+        builder: (context) => Scaffold(
+          extendBody: !_isOffline || showingCachedHome,
+          body: ListenableBuilder(
+            listenable: Listenable.merge([
+              FrostedGlassConfig.listenableOrNull(),
+              AppGlassController.initializationFailed,
+            ]),
+            builder: (context, child) => GlassBackgroundSource(
+              enabled: AppGlassController.qualityOf(context, role: GlassSurfaceRole.navigation) != null,
+              child: child!,
             ),
-          SettingValueBuilder<bool>(
-            pref: SettingsService.showNavBarLabels,
-            builder: (context, showNavBarLabels, _) {
-              _scheduleNavBarMeasure(rail: false);
-              return FusionNavigation(
-                tabs: _getVisibleTabs(_isOffline),
-                selectedTab: _currentTab,
-                onSelected: _selectTab,
-                isOffline: _isOffline,
-                showLabels: showNavBarLabels,
-                onLibrariesLongPress: () => _showLibraryQuickPicker(context),
-              );
-            },
+            child: MainScreenFocusScope(
+              focusSidebar: _focusSidebar,
+              sideNavigationWidth: 0,
+              openNavigation: _showSecondaryNavigation,
+              selectTab: _selectTab,
+              openSettings: () => _selectTab(NavigationTabId.settings),
+              child: _buildTickerAwareStack(),
+            ),
           ),
-        ],
+          backgroundColor: Colors.transparent,
+          bottomNavigationBar: Column(
+            key: _navBarKey,
+            mainAxisSize: .min,
+            children: [
+              if (_isOffline && !showingCachedHome)
+                FilledButton.tonalIcon(
+                  onPressed: _isReconnecting ? null : _triggerReconnect,
+                  icon: _isReconnecting
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const AppIcon(Symbols.wifi_rounded, size: 18),
+                  label: Text(t.common.reconnect),
+                ),
+              SettingValueBuilder<bool>(
+                pref: SettingsService.showNavBarLabels,
+                builder: (context, showNavBarLabels, _) {
+                  _scheduleNavBarMeasure(rail: false);
+                  return FusionNavigation(
+                    tabs: _getVisibleTabs(_isOffline),
+                    selectedTab: _currentTab,
+                    onSelected: _selectTab,
+                    isOffline: _isOffline,
+                    showLabels: showNavBarLabels,
+                    onLibrariesLongPress: () => _showLibraryQuickPicker(context),
+                    backgroundKey: LiquidGlassScope.of(context),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -2444,7 +2498,9 @@ class _MainScreenState extends State<MainScreen>
     );
     if (!mounted || selected == null) return;
     if (selected == 'appearance') {
-      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const AppearanceSettingsScreen()));
+      await Navigator.of(
+        context,
+      ).push(MaterialPageRoute<void>(settings: settingsSubpageRoute, builder: (_) => const AppearanceSettingsScreen()));
       return;
     }
     _selectTab(NavigationTabId.values.byName(selected));

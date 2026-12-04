@@ -12,6 +12,9 @@ import '../focus/input_mode_tracker.dart';
 import '../focus/key_event_utils.dart';
 import '../focus/focus_theme.dart';
 import '../i18n/strings.g.dart';
+import '../services/glass_controller.dart';
+import '../theme/frosted_glass.dart';
+import '../theme/glass_policy.dart';
 import '../theme/velo_brand.dart';
 import '../theme/mono_tokens.dart';
 import '../theme/overlay_tokens.dart';
@@ -221,6 +224,7 @@ class _AnchoredPanel extends StatelessWidget {
     final effectiveMaxHeight = math.max(120.0, math.min(maxHeight, availableHeight));
 
     final panel = AppGlassSurface(
+      readabilityScrim: true,
       radius: OverlayTokens.compactRadius,
       child: ConstrainedBox(
         constraints: BoxConstraints(minWidth: panelWidth, maxWidth: panelWidth, maxHeight: effectiveMaxHeight),
@@ -772,15 +776,21 @@ class _AppMenuPopup<T> extends StatelessWidget {
           },
           child: Stack(
             children: [
-              if (!AppGlassSurface.reduceEffects(context))
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
-                      child: const SizedBox.expand(),
-                    ),
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: ListenableBuilder(
+                    listenable: Listenable.merge([
+                      FrostedGlassConfig.listenableOrNull(),
+                      AppGlassController.initializationFailed,
+                    ]),
+                    builder: (context, child) =>
+                        AppGlassController.qualityOf(context, role: GlassSurfaceRole.overlay) == null
+                        ? child!
+                        : BackdropFilter(filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5), child: child),
+                    child: const SizedBox.expand(),
                   ),
                 ),
+              ),
               Positioned.fill(
                 child: CustomSingleChildLayout(
                   delegate: _AppMenuLayout(anchorRect, anchorAlignment, position, MediaQuery.paddingOf(context)),
@@ -851,7 +861,7 @@ class _AppMenuLayout extends SingleChildLayoutDelegate {
       padding != oldDelegate.padding;
 }
 
-class _AppMenuSurface<T> extends StatelessWidget {
+class _AppMenuSurface<T> extends StatefulWidget {
   final String title;
   final List<AppMenuEntry<T>> entries;
   final bool focusFirstItem;
@@ -865,10 +875,20 @@ class _AppMenuSurface<T> extends StatelessWidget {
   });
 
   @override
+  State<_AppMenuSurface<T>> createState() => _AppMenuSurfaceState<T>();
+}
+
+class _AppMenuSurfaceState<T> extends State<_AppMenuSurface<T>> {
+  // Keep scroll, selection, and focus state when AppGlassSurface switches render paths.
+  final _contentKey = GlobalKey();
+
+  @override
   Widget build(BuildContext context) {
     return AppGlassSurface(
+      readabilityScrim: true,
       radius: OverlayTokens.compactRadius,
       child: PrimaryScrollController.none(
+        key: _contentKey,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -878,16 +898,16 @@ class _AppMenuSurface<T> extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(14, 12, 12, 6),
                 child: Row(
                   children: [
-                    Expanded(child: Text(title, style: Theme.of(context).textTheme.titleMedium)),
+                    Expanded(child: Text(widget.title, style: Theme.of(context).textTheme.titleMedium)),
                     const SizedBox(width: 8),
                     AppDialogCloseButton(onPressed: () => Navigator.pop(context)),
                   ],
                 ),
               ),
               AppMenuList<T>(
-                entries: entries,
-                focusFirstItem: focusFirstItem,
-                selectionDelay: selectionDelay,
+                entries: widget.entries,
+                focusFirstItem: widget.focusFirstItem,
+                selectionDelay: widget.selectionDelay,
                 onSelected: (value) => Navigator.pop(context, value),
               ),
             ],

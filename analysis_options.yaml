@@ -11,6 +11,7 @@ analyzer:
     - windows/**
     - macos/**
     - linux/**
+    - packages/liquid_glass_widgets/**
 
 linter:
   rules:

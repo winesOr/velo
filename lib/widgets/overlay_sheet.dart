@@ -11,6 +11,8 @@ import '../focus/dpad_navigator.dart';
 import '../focus/focus_theme.dart';
 import '../focus/input_mode_tracker.dart';
 import '../focus/key_event_utils.dart';
+import '../theme/frosted_glass.dart';
+import '../theme/glass_policy.dart';
 import '../theme/overlay_tokens.dart';
 import '../theme/velo_brand.dart';
 import '../utils/platform_detector.dart';
@@ -514,7 +516,7 @@ class _OverlaySheetHostState extends State<OverlaySheetHost> with SingleTickerPr
       _anchor = anchor;
     });
     final capture = widget.captureVideoBackdrop;
-    if (_usesPlayerGlass && capture != null && !AppGlassSurface.reduceEffects(context)) {
+    if (_usesPlayerGlass && capture != null && _canUseGlassBackdrop()) {
       unawaited(_loadVideoBackdrop(capture, _sheetSession));
     }
     if (!wasOpen) {
@@ -533,6 +535,9 @@ class _OverlaySheetHostState extends State<OverlaySheetHost> with SingleTickerPr
 
     return completer.future;
   }
+
+  bool _canUseGlassBackdrop() =>
+      FrostedGlassConfig.current().mode != GlassRenderMode.off && !AppGlassSurface.reduceEffects(context);
 
   bool _canCaptureBackdrop(int session) => mounted && _isOpen && !_isClosing && session == _sheetSession;
 
@@ -566,7 +571,7 @@ class _OverlaySheetHostState extends State<OverlaySheetHost> with SingleTickerPr
             if (_backdropRefreshTimer == timer) _backdropRefreshTimer = null;
             return;
           }
-          if (AppGlassSurface.reduceEffects(context)) return;
+          if (!_canUseGlassBackdrop()) return;
           unawaited(_loadVideoBackdrop(capture, session));
         });
       }
@@ -882,6 +887,8 @@ class _OverlaySheetHostState extends State<OverlaySheetHost> with SingleTickerPr
     final drawer = drawerShape != null;
     final playerGlass = _usesPlayerGlass;
     return AppGlassSurface(
+      role: GlassSurfaceRole.overlay,
+      readabilityScrim: true,
       radius: _anchor == null
           ? OverlayTokens.radius
           : (playerGlass ? OverlayTokens.playerMenuRadius : OverlayTokens.compactRadius),
@@ -1091,6 +1098,7 @@ class _FallbackFloatingPanelState extends State<_FallbackFloatingPanel> {
               return KeyEventResult.ignored;
             },
             child: AppGlassSurface(
+              readabilityScrim: true,
               backgroundColor: widget.backgroundColor,
               frosted: widget.style == OverlaySheetStyle.glass,
               blurSigma: widget.blurSigma,

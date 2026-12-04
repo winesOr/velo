@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../services/device_performance.dart';
+import '../services/glass_controller.dart';
 import '../theme/frosted_glass.dart';
+import '../theme/glass_policy.dart';
 import '../theme/overlay_tokens.dart';
 import '../theme/velo_brand.dart';
 
@@ -24,6 +27,11 @@ class AppGlassSurface extends StatelessWidget {
     this.playerGlass = false,
     this.forceEffectsPreview = false,
     this.videoBackdrop,
+    this.role,
+    this.liveBackdrop = false,
+    this.disablePlatformViewBackdrop = false,
+    this.showEdgeHighlight = true,
+    this.readabilityScrim = false,
   });
 
   final Widget child;
@@ -39,6 +47,11 @@ class AppGlassSurface extends StatelessWidget {
 
   final bool playerGlass;
   final Widget? videoBackdrop;
+  final GlassSurfaceRole? role;
+  final bool liveBackdrop;
+  final bool disablePlatformViewBackdrop;
+  final bool showEdgeHighlight;
+  final bool readabilityScrim;
 
   /// Keeps live optical blur and frost active inside the settings preview even
   /// when device/system reduced-effects flags are turned on.
@@ -49,10 +62,8 @@ class AppGlassSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final listenable = FrostedGlassConfig.listenableOrNull();
-    if (listenable == null) return _buildSurface(context, FrostedGlassConfig.defaults);
     return ListenableBuilder(
-      listenable: listenable,
+      listenable: Listenable.merge([FrostedGlassConfig.listenableOrNull(), AppGlassController.initializationFailed]),
       builder: (context, _) => _buildSurface(context, FrostedGlassConfig.current()),
     );
   }
@@ -63,18 +74,27 @@ class AppGlassSurface extends StatelessWidget {
     final dark = brightness == Brightness.dark;
     final reduced = !forceEffectsPreview && reduceEffects(context);
     final highContrast = !forceEffectsPreview && MediaQuery.highContrastOf(context);
-    final glass = frosted && !reduced;
-    final staticPlayerFrost = playerGlass && frosted && reduced && !highContrast;
-    final paintOptics = glass || staticPlayerFrost;
+    final effectiveRole = role ?? (playerGlass ? GlassSurfaceRole.playerControl : GlassSurfaceRole.overlay);
+    final quality = frosted
+        ? AppGlassController.qualityOf(
+            context,
+            role: effectiveRole,
+            config: config,
+            forceEffectsPreview: forceEffectsPreview,
+          )
+        : null;
+    final glass = quality != null;
+    final staticPlayerFrost = playerGlass && frosted && reduced && !highContrast && config.mode != GlassRenderMode.off;
+    final paintOptics = showEdgeHighlight && (glass || staticPlayerFrost);
 
     // A fully transparent legacy container carries no meaningful tint. Its
     // hidden RGB is often black; making that opaque would create black halos
     // in light mode and an unreadable fallback.
     final tint = backgroundColor == null || backgroundColor!.a == 0
-        ? VeloPalette.surface(brightness)
+        ? (effectiveRole == GlassSurfaceRole.playerControl ? const Color(0xFF141416) : VeloPalette.surface(brightness))
         : backgroundColor!;
     final alpha = config.resolveSurfaceAlpha(brightness, explicitOpacity: surfaceOpacity, playerGlass: playerGlass);
-    final surface = glass ? tint.withValues(alpha: alpha) : tint.withValues(alpha: 1);
+    final surface = tint.withValues(alpha: glass ? alpha.clamp(readabilityScrim && !playerGlass ? 0.56 : 0.0, 1.0) : 1);
 
     final fallbackEdge = BorderSide(
       color: reduced ? colors.onSurface.withValues(alpha: .35) : (edgeColor ?? VeloPalette.edge(brightness)),
@@ -94,7 +114,7 @@ class AppGlassSurface extends StatelessWidget {
     );
 
     Widget body = Material(
-      color: staticPlayerFrost ? Colors.transparent : surface,
+      color: staticPlayerFrost && paintOptics ? Colors.transparent : surface,
       shape: outline,
       clipBehavior: Clip.antiAlias,
       textStyle: Theme.of(context).textTheme.bodyMedium,
@@ -120,38 +140,76 @@ class AppGlassSurface extends StatelessWidget {
           textureFactor: config.textureFactor,
           blurFactor: config.blurFactor,
           edgeColor: edgeColor,
-          paintSurfaceGrain: glass,
+          paintSurfaceGrain: glass && (quality == GlassQuality.minimal || playerGlass),
           playerGlass: playerGlass,
         ),
         child: body,
       );
     }
-    final video = videoBackdrop;
-    if (playerGlass && glass) {
-      final filter = config.buildBackdropFilter(blurSigma);
-      body = Stack(
-        fit: StackFit.passthrough,
-        children: [
-          Positioned.fill(
-            child: video != null
-                ? ImageFiltered(imageFilter: filter, child: video)
-                : BackdropFilter(
-                    filter: filter,
-                    child: const ColoredBox(color: Colors.transparent),
-                  ),
-          ),
-          KeyedSubtree(key: const ValueKey('glass-surface-content'), child: body),
-        ],
+    if (quality != null) {
+      final direction = Directionality.of(context);
+      final liquidShape = switch (baseShape) {
+        OvalBorder() || CircleBorder() => const LiquidOval(),
+        RoundedRectangleBorder(:final borderRadius) => _liquidRoundedRectangle(borderRadius.resolve(direction)),
+        LiquidShape() => baseShape,
+        _ => LiquidRoundedSuperellipse(borderRadius: radius),
+      };
+      final settings = AppGlassController.buildSettings(
+        config: config,
+        tintColor: tint,
+        alpha: 0,
+        baseBlurSigma: blurSigma,
+        showEdgeHighlight: showEdgeHighlight && !playerGlass,
       );
-    } else if (glass) {
-      body = BackdropFilter(filter: config.buildBackdropFilter(blurSigma), child: body);
+      if (playerGlass) {
+        final video = videoBackdrop;
+        final backdropLayer = video != null
+            ? ImageFiltered(imageFilter: config.buildBackdropFilter(blurSigma), child: video)
+            : disablePlatformViewBackdrop
+            ? const SizedBox.shrink()
+            : GlassContainer(
+                useOwnLayer: true,
+                quality: quality,
+                settings: settings,
+                shape: liquidShape,
+                platformViewBackdrop: true,
+                child: const SizedBox.expand(),
+              );
+        body = Stack(
+          fit: StackFit.passthrough,
+          children: [
+            Positioned.fill(child: IgnorePointer(child: backdropLayer)),
+            KeyedSubtree(key: const ValueKey('glass-surface-content'), child: body),
+          ],
+        );
+      } else {
+        body = GlassContainer(
+          useOwnLayer: true,
+          quality: quality,
+          settings: settings,
+          shape: liquidShape,
+          platformViewBackdrop: liveBackdrop,
+          child: body,
+        );
+      }
     }
+    final clipped = outline is RoundedRectangleBorder
+        ? ClipRRect(borderRadius: outline.borderRadius, child: body)
+        : ClipPath(
+            clipper: ShapeBorderClipper(shape: outline),
+            child: body,
+          );
     return DecoratedBox(
       decoration: ShapeDecoration(shape: outline, shadows: [shadow]),
-      child: ClipPath(
-        clipper: ShapeBorderClipper(shape: outline),
-        child: body,
-      ),
+      child: clipped,
     );
+  }
+
+  LiquidRoundedRectangle _liquidRoundedRectangle(BorderRadius borderRadius) {
+    final corner = borderRadius.topLeft;
+    final uniform = corner.x == corner.y && borderRadius == BorderRadius.all(corner);
+    // The outer clip already follows the full shape. A uniform inner radius
+    // would cut away corners that should stay square.
+    return LiquidRoundedRectangle(borderRadius: uniform ? corner.x : 0);
   }
 }

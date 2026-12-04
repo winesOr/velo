@@ -24,6 +24,7 @@ import '../utils/language_codes.dart';
 import '../utils/rating_display_policy.dart';
 import 'base_shared_preferences_service.dart';
 import 'sensitive_prefs.dart';
+import '../theme/glass_policy.dart';
 import 'device_performance.dart';
 import 'shortcut_action.dart';
 export 'base_shared_preferences_service.dart'
@@ -949,6 +950,13 @@ class SettingsService extends BaseSharedPreferencesService {
     values: GridSpacing.values,
     defaultValue: GridSpacing.tight,
   );
+  static const glassMode = EnumPref<GlassRenderMode>(
+    'glass_mode',
+    values: GlassRenderMode.values,
+    defaultValue: GlassRenderMode.auto,
+  );
+  static const glassMinBlurSigma = 4;
+  static const glassMaxBlurSigma = 48;
   static const glassBlurSigma = IntPref('glass_blur_sigma', defaultValue: 24);
   static const glassOpacity = IntPref('glass_opacity', defaultValue: 72);
   static const glassFrostIntensity = IntPref('glass_frost_intensity', defaultValue: 55);
@@ -1063,6 +1071,32 @@ class SettingsService extends BaseSharedPreferencesService {
   }
 
   SettingsService._();
+
+  Future<void>? _pendingGlassWrite;
+
+  /// Queue complete appearance changes, even if the settings route closes.
+  Future<void> writeGlassAppearance({GlassRenderMode? mode, int? blur, int? opacity, int? texture}) {
+    if (blur != null) validateEditableValue(glassBlurSigma, blur);
+    if (opacity != null) validateEditableValue(glassOpacity, opacity);
+    if (texture != null) validateEditableValue(glassFrostIntensity, texture);
+
+    Future<void> persist() async {
+      if (mode != null) await write(glassMode, mode);
+      if (blur != null) await write(glassBlurSigma, blur);
+      if (opacity != null) await write(glassOpacity, opacity);
+      if (texture != null) await write(glassFrostIntensity, texture);
+    }
+
+    final previous = _pendingGlassWrite;
+    late final Future<void> operation;
+    operation =
+        (previous == null ? persist() : previous.then((_) => persist(), onError: (Object _, StackTrace _) => persist()))
+            .whenComplete(() {
+              if (identical(_pendingGlassWrite, operation)) _pendingGlassWrite = null;
+            });
+    _pendingGlassWrite = operation;
+    return operation;
+  }
 
   static SettingsService? _cachedInstance;
 
@@ -1500,6 +1534,7 @@ class SettingsService extends BaseSharedPreferencesService {
     playbackBufferTier,
     libraryDensity,
     gridSpacing,
+    glassMode,
     glassBlurSigma,
     glassOpacity,
     glassFrostIntensity,
@@ -1614,7 +1649,7 @@ class SettingsService extends BaseSharedPreferencesService {
     'default_playback_speed' => (minimumPlaybackRate, maximumPlaybackRate),
     'default_box_fit_mode' => (0, 2),
     'library_density' => (LibraryDensity.min, LibraryDensity.max),
-    'glass_blur_sigma' => (4, 48),
+    'glass_blur_sigma' => (glassMinBlurSigma, glassMaxBlurSigma),
     'glass_opacity' => (40, 95),
     'glass_frost_intensity' => (0, 100),
     'automotive_ui_scale' => (AutomotiveUiScale.min, AutomotiveUiScale.max),

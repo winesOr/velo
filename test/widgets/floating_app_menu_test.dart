@@ -1,12 +1,81 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:plezy/services/glass_controller.dart';
+import 'package:plezy/services/settings_service.dart';
+import 'package:plezy/theme/glass_policy.dart';
 import 'package:plezy/widgets/app_menu.dart';
 import 'package:plezy/widgets/app_glass_surface.dart';
 import 'package:plezy/widgets/overlay_sheet.dart';
 
+import '../test_helpers/prefs.dart';
 import '../test_helpers/theme.dart';
 
 void main() {
+  testWidgets('open popup reacts to glass policy and keeps its content and focus', (tester) async {
+    resetSharedPreferencesForTest();
+    SettingsService.resetForTesting();
+    addTearDown(SettingsService.resetForTesting);
+    addTearDown(() => AppGlassController.debugSetInitializationFailed(false));
+    final settings = await SettingsService.getInstance();
+    await settings.write(SettingsService.glassMode, GlassRenderMode.off);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(extensions: const [testMonoTokens]),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showAppMenu<String>(
+                context,
+                position: const Offset(400, 300),
+                focusFirstItem: true,
+                entries: const [AppMenuItem(value: 'item', label: 'Menu item')],
+              ),
+              child: const Text('Open menu'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open menu'));
+    await tester.pumpAndSettle();
+
+    final list = find.byType(AppMenuList<String>);
+    final listState = tester.state(list);
+    final focus = tester.widget<AppMenuItemTile<String>>(find.byType(AppMenuItemTile<String>)).focusNode!;
+    expect(focus.hasPrimaryFocus, isTrue);
+    expect(find.byType(BackdropFilter), findsNothing);
+
+    final fullscreenBlur = find.byWidgetPredicate(
+      (widget) => widget is BackdropFilter && widget.filter == ImageFilter.blur(sigmaX: 5, sigmaY: 5),
+    );
+    await settings.write(SettingsService.glassMode, GlassRenderMode.minimal);
+    await tester.pumpAndSettle();
+    expect(fullscreenBlur, findsOneWidget);
+    expect(tester.state(list), same(listState));
+    expect(focus.hasPrimaryFocus, isTrue);
+
+    AppGlassController.debugSetInitializationFailed(true);
+    await tester.pumpAndSettle();
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(tester.state(list), same(listState));
+    expect(focus.hasPrimaryFocus, isTrue);
+
+    AppGlassController.debugSetInitializationFailed(false);
+    await tester.pumpAndSettle();
+    expect(fullscreenBlur, findsOneWidget);
+    await settings.write(SettingsService.glassMode, GlassRenderMode.off);
+    await tester.pumpAndSettle();
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(tester.state(list), same(listState));
+    expect(focus.hasPrimaryFocus, isTrue);
+
+    await tester.tapAt(const Offset(12, 180));
+    await tester.pumpAndSettle();
+    expect(list, findsNothing);
+  });
+
   testWidgets('home options has one title and opens below the right edge of its trigger', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;

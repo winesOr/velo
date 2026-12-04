@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -5,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../screens/settings/settings_screen.dart';
 import '../utils/platform_detector.dart';
 import '../utils/video_player_navigation.dart';
+import 'profile_navigation_scope.dart';
 
 /// Route name of a pushed [SettingsScreen] — lets the settings keyboard
 /// shortcut recognize settings already in the stack instead of stacking a
@@ -42,31 +45,59 @@ bool isSettingsShortcut(KeyEvent event) {
 /// the chord can never stack settings over settings, including while an
 /// unnamed settings sub-page is on top of the settings route.
 class SettingsRouteTracker extends NavigatorObserver {
-  int _liveSettingsRoutes = 0;
+  final List<Route<dynamic>> _routes = [];
 
-  bool get hasSettingsRoute => _liveSettingsRoutes > 0;
+  bool get hasSettingsRoute => _routes.any(_isSettings);
 
   static bool _isSettings(Route<dynamic>? route) => route?.settings.name == kSettingsRouteName;
 
+  /// Drop old browsing pages below Settings or an ongoing playback session.
+  /// Capture route instances before deferring: any pages pushed after the
+  /// identity notification belong to the new account.
+  void dismissPreviousAccountContent() {
+    final stale = _routes
+        .skip(1)
+        .takeWhile(
+          (route) =>
+              !_isSettings(route) &&
+              route.settings.name != settingsSubpageRoute.name &&
+              route.settings.name != kVideoPlayerRouteName,
+        )
+        .toList();
+    final owner = navigator;
+    if (owner == null || stale.isEmpty) return;
+    scheduleMicrotask(() {
+      for (final route in stale.reversed) {
+        if (owner.mounted && route.isActive && identical(route.navigator, owner)) owner.removeRoute(route);
+      }
+    });
+  }
+
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    if (_isSettings(route)) _liveSettingsRoutes++;
+    _routes.add(route);
   }
 
   @override
   void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    if (_isSettings(route)) _liveSettingsRoutes--;
+    _routes.remove(route);
   }
 
   @override
   void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    if (_isSettings(route)) _liveSettingsRoutes--;
+    _routes.remove(route);
   }
 
   @override
   void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
-    if (_isSettings(oldRoute)) _liveSettingsRoutes--;
-    if (_isSettings(newRoute)) _liveSettingsRoutes++;
+    final index = oldRoute == null ? -1 : _routes.indexOf(oldRoute);
+    if (index >= 0) {
+      if (newRoute == null) {
+        _routes.removeAt(index);
+      } else {
+        _routes[index] = newRoute;
+      }
+    }
   }
 }
 

@@ -5,6 +5,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:plezy/theme/glass_policy.dart';
 import 'package:plezy/services/device_performance.dart';
 import 'package:plezy/services/settings_service.dart';
 import 'package:plezy/theme/frosted_glass.dart';
@@ -46,6 +48,71 @@ void main() {
     expect(find.byType(ImageFiltered), findsOneWidget);
     expect(find.byType(BackdropFilter), findsNothing);
     expect(tester.element(find.text('Panel body')), same(content));
+    backdrop.value = null;
+    await tester.pump();
+    expect(find.byType(ImageFiltered), findsNothing);
+    expect(tester.element(find.text('Panel body')), same(content));
+  });
+
+  testWidgets('a mounted surface falls back when glass is turned off', (tester) async {
+    resetSharedPreferencesForTest();
+    SettingsService.resetForTesting();
+    final settings = await SettingsService.getInstance();
+    addTearDown(SettingsService.resetForTesting);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Center(child: AppGlassSurface(child: SizedBox(width: 160, height: 96))),
+      ),
+    );
+    expect(find.byType(GlassContainer), findsOneWidget);
+    await settings.write(SettingsService.glassMode, GlassRenderMode.off);
+    await tester.pump();
+    expect(find.byType(GlassContainer), findsNothing);
+    expect(find.byType(BackdropFilter), findsNothing);
+    final material = tester.widget<Material>(
+      find.descendant(of: find.byType(AppGlassSurface), matching: find.byType(Material)),
+    );
+    expect(material.color!.a, 1);
+  });
+
+  testWidgets('video controls can skip native background sampling', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Center(
+          child: AppGlassSurface(
+            playerGlass: true,
+            disablePlatformViewBackdrop: true,
+            child: SizedBox(width: 160, height: 96),
+          ),
+        ),
+      ),
+    );
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.byType(ImageFiltered), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('drawer glass leaves asymmetric corners to the original outer clip', (tester) async {
+    const drawerRadius = BorderRadius.horizontal(left: Radius.circular(24));
+    const roundedRadius = BorderRadius.all(Radius.circular(18));
+    for (final (radius, innerRadius) in [(drawerRadius, 0.0), (roundedRadius, 18.0)]) {
+      final shape = RoundedRectangleBorder(borderRadius: radius);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Center(
+            child: AppGlassSurface(shape: shape, child: const SizedBox(width: 200, height: 100)),
+          ),
+        ),
+      );
+
+      final container = find.byType(GlassContainer);
+      final glass = tester.widget<GlassContainer>(container);
+      expect((glass.shape as LiquidRoundedRectangle).borderRadius, innerRadius);
+      final clip = tester.widget<ClipRRect>(find.ancestor(of: container, matching: find.byType(ClipRRect)));
+      expect(clip.borderRadius, radius);
+      final material = tester.widget<Material>(find.descendant(of: container, matching: find.byType(Material)));
+      expect(material.shape, shape);
+    }
   });
 
   for (final mode in ['full', 'contrast', 'motion', 'reduced']) {
@@ -66,7 +133,7 @@ void main() {
       );
       expect(glassMaterial.color!.a, mode == 'full' ? lessThan(1) : 1);
       if (mode == 'full') {
-        expect(find.ancestor(of: find.byType(BackdropFilter), matching: find.byType(ClipPath)), findsOneWidget);
+        expect(find.ancestor(of: find.byType(GlassContainer), matching: find.byType(ClipRRect)), findsOneWidget);
       }
       expect(tester.takeException(), isNull);
     });

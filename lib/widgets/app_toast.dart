@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
@@ -10,6 +9,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../i18n/strings.g.dart';
 import '../services/device_performance.dart';
 import '../theme/overlay_tokens.dart';
+import 'app_glass_surface.dart';
 import '../utils/platform_detector.dart';
 import 'app_icon.dart';
 
@@ -879,56 +879,18 @@ class _AppToastState extends State<AppToast> with TickerProviderStateMixin {
           ),
       ],
     );
-    body = Material(
-      color: reduced ? surface.withValues(alpha: 1) : surface,
+    body = AppGlassSurface(
+      radius: radius,
+      backgroundColor: surface,
+      surfaceOpacity: surface.a,
+      blurSigma: 26,
+      frosted: !reduced,
+      readabilityScrim: true,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(radius),
         side: BorderSide(width: _tv ? 1.5 * s : .5, color: dark ? const Color(0x1fffffff) : const Color(0x1c242424)),
       ),
       child: body,
-    );
-    if (!reduced) {
-      body = BackdropFilter(
-        filter: ImageFilter.compose(
-          outer: const ColorFilter.matrix([
-            1.3148,
-            -.286,
-            -.0288,
-            0,
-            0,
-            -.0852,
-            1.114,
-            -.0288,
-            0,
-            0,
-            -.0852,
-            -.286,
-            1.3712,
-            0,
-            0,
-            0,
-            0,
-            0,
-            1,
-            0,
-          ]),
-          inner: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
-        ),
-        child: body,
-      );
-    }
-    body = DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(radius),
-        boxShadow: [
-          BoxShadow(
-            color: dark ? const Color(0x66000000) : const Color(0x241a1820),
-            blurRadius: 32,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: ClipRRect(borderRadius: BorderRadius.circular(radius), child: body),
     );
     body = Semantics(
       container: true,

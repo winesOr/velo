@@ -10,12 +10,15 @@ import '../profiles/active_profile_provider.dart';
 import '../providers/companion_remote_provider.dart';
 import '../providers/discover_provider.dart';
 import '../providers/download_provider.dart';
+import '../providers/hidden_libraries_provider.dart';
+import '../providers/libraries_provider.dart';
 import '../providers/multi_server_provider.dart';
 import '../utils/platform_detector.dart';
 import 'device_performance.dart';
 import 'discord_rpc_service.dart';
 import 'companion_remote/companion_remote_host_controller.dart';
 import 'music/music_playback_service.dart';
+import 'settings_export_service.dart';
 import 'settings_service.dart';
 import 'trackers/anilist/anilist_tracker.dart';
 import 'trackers/mal/mal_tracker.dart';
@@ -217,20 +220,52 @@ class SettingsMutationService {
     ];
   }
 
+  Future<List<SettingsEffectFailure>> resetAll(BuildContext context) async {
+    final replay = _prepareBulkReplay(context);
+    await context.read<DownloadProvider>().resetDownloadLocation();
+    await SettingsService.instance.resetAllSettings();
+    return replay();
+  }
+
+  Future<List<SettingsEffectFailure>?> importSettings(
+    BuildContext context,
+    Future<ImportResult?> Function() importFromFile,
+  ) async {
+    final session = Navigator.of(context).context;
+    final replay = _prepareBulkReplay(context);
+    if (await importFromFile() == null) return null;
+    SettingsService.instance.refreshListenables();
+    if (session.mounted) await session.read<HiddenLibrariesProvider>().refresh();
+    if (session.mounted) unawaited(session.read<LibrariesProvider>().refresh());
+    return replay();
+  }
+
+  Future<List<SettingsEffectFailure>> Function() _prepareBulkReplay(BuildContext context) {
+    // Profile providers live above the session navigator, global ones above the
+    // root. Both outlive an individual settings route.
+    final session = Navigator.of(context).context;
+    final root = Navigator.of(context, rootNavigator: true).context;
+    final previous = captureRootConfiguration();
+    return () => applyStoredEffects(session, previousRootConfiguration: previous, rootContext: root);
+  }
+
   /// Replay every effect. One declining effect must not abandon the rest — a
   /// reset that stops halfway leaves the remaining prefs stored but unapplied —
   /// so failures are collected and returned together.
   Future<List<SettingsEffectFailure>> applyStoredEffects(
     BuildContext context, {
     required List<Object?> previousRootConfiguration,
+    BuildContext? rootContext,
   }) async {
     final failures = <SettingsEffectFailure>[];
     for (final effect in _effects) {
-      if (!context.mounted) return failures;
-      final failure = await applyEffects(context, effect.pref, rebuildRoot: false);
+      final owner = context.mounted ? context : rootContext;
+      if (owner == null || !owner.mounted) return failures;
+      final failure = await applyEffects(owner, effect.pref, rebuildRoot: false);
       if (failure != null) failures.add(failure);
     }
-    if (context.mounted && !listEquals(previousRootConfiguration, captureRootConfiguration())) rebuild(context);
+    final root = rootContext ?? context;
+    if (root.mounted && !listEquals(previousRootConfiguration, captureRootConfiguration())) rebuild(root);
     return failures;
   }
 

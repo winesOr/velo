@@ -1,4 +1,4 @@
-import 'dart:ui';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 
@@ -6,7 +6,9 @@ import '../../../focus/card_focus_scope.dart';
 import '../../../focus/focus_theme.dart';
 import '../../../focus/focusable_wrapper.dart';
 import '../../../focus/dpad_navigator.dart';
+import '../../../theme/glass_policy.dart';
 import '../../../theme/velo_brand.dart';
+import '../../app_glass_surface.dart';
 import '../../app_icon.dart';
 import 'player_focus_disc.dart';
 import '../../press_feedback.dart';
@@ -63,42 +65,44 @@ class TvActionButton extends StatelessWidget {
               borderRadius: radius,
               border: Border.all(color: focused ? VeloBrand.accent : Colors.transparent, width: 3 * scale),
             ),
-            child: ClipRRect(
-              borderRadius: radius,
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                child: Material(
-                  color: focused ? Colors.white : Colors.white.withValues(alpha: .14),
-                  child: PressFeedbackInkWell(
-                    onTap: onPressed,
-                    canRequestFocus: false,
-                    child: Tooltip(
-                      message: label,
-                      child: SizedBox.square(
-                        dimension: 62 * scale,
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            AppIcon(icon, size: 24 * scale, color: color),
-                            SizedBox(height: 4 * scale),
-                            Padding(
-                              padding: EdgeInsets.symmetric(horizontal: 4 * scale),
-                              child: Text(
-                                value ?? label,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  color: color,
-                                  fontSize: 12 * scale,
-                                  fontWeight: FontWeight.w500,
-                                  height: 1.25,
-                                ),
-                              ),
+            child: AppGlassSurface(
+              role: GlassSurfaceRole.playerControl,
+              playerGlass: true,
+              radius: 13 * scale,
+              backgroundColor: focused ? Colors.white : const Color(0xFF1C1C22),
+              surfaceOpacity: 0.42,
+              frosted: !focused,
+              blurSigma: 12,
+              disablePlatformViewBackdrop: Platform.isAndroid,
+              showEdgeHighlight: !focused,
+              child: PressFeedbackInkWell(
+                onTap: onPressed,
+                canRequestFocus: false,
+                child: Tooltip(
+                  message: label,
+                  child: SizedBox.square(
+                    dimension: 62 * scale,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        AppIcon(icon, size: 24 * scale, color: color),
+                        SizedBox(height: 4 * scale),
+                        Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 4 * scale),
+                          child: Text(
+                            value ?? label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: color,
+                              fontSize: 12 * scale,
+                              fontWeight: FontWeight.w500,
+                              height: 1.25,
                             ),
-                          ],
+                          ),
                         ),
-                      ),
+                      ],
                     ),
                   ),
                 ),

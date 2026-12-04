@@ -12,6 +12,7 @@ import '../../services/settings_service.dart' as settings show ThemeMode;
 import '../../focus/focusable_slider.dart';
 import '../../services/device_performance.dart';
 import '../../theme/frosted_glass.dart';
+import '../../theme/glass_policy.dart';
 import '../../utils/platform_detector.dart';
 import '../../widgets/app_icon.dart';
 import '../../widgets/setting_tile.dart';
@@ -214,7 +215,9 @@ class AppearanceSettingsScreen extends StatelessWidget {
           icon: Symbols.opacity_rounded,
           title: t.settings.frostedGlass,
           subtitle: t.settings.frostedGlassDescription,
-          value: t.settings.frostedGlassSummary(blur: config.blurSigma, opacity: config.opacityPercent),
+          value: config.mode == GlassRenderMode.off
+              ? t.settings.frostedGlassSummaryOff
+              : t.settings.frostedGlassSummary(blur: config.blurSigma, opacity: config.opacityPercent),
           destinationBuilder: (_) => const FrostedGlassSettingsScreen(),
         );
       },

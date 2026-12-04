@@ -112,6 +112,7 @@ class AppDialog extends Dialog {
       constraints: constraints ?? const BoxConstraints(minWidth: 280, maxWidth: OverlayTokens.dialogMaxWidth),
       semanticsRole: semanticsRole,
       child: AppGlassSurface(
+        readabilityScrim: true,
         backgroundColor: backgroundColor,
         shape: shape,
         child: Theme(
