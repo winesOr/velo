@@ -1153,6 +1153,70 @@ void main() {
     });
   });
 
+  testWidgets('a viewer pause during a first-frame display switch survives its completion', (tester) async {
+    await tester.runAsync(() => SettingsService.instance.write(SettingsService.matchContentFrameRate, true));
+    await withMockPlayerChannels(
+      methodChannelName: 'com.plezy/mpv_player',
+      eventChannelName: 'com.plezy/mpv_player/events',
+      testBody: () async {
+        final screen = await pumpReloadScreen(tester);
+        final displaySwitch = screen.player.displaySwitch = Completer<bool>();
+        final state = screen.key.currentState!;
+        final matching = state.debugMatchFirstFrameDisplayForTesting();
+        await tester.pump();
+        expect(screen.player.commandLog, ['pause']);
+        // The native switch can outlast the transient HDMI media-pause filter.
+        await tester.pump(const Duration(seconds: 15));
+        state.debugMediaControlRouterForTesting().onPause();
+        await tester.pump();
+        expect(screen.player.commandLog, ['pause', 'pause']);
+        displaySwitch.complete(true);
+        await matching;
+        expect(screen.player.state.playing, isFalse);
+        expect(screen.player.commandLog, isNot(contains('play')));
+      },
+    );
+  });
+
+  testWidgets('a late native dimension read cannot re-arm auto PiP after pause', (tester) async {
+    await tester.runAsync(() => SettingsService.instance.write(SettingsService.autoPip, true));
+    final ready = <bool>[];
+    const pip = MethodChannel('com.plezy/pip');
+    const window = MethodChannel('com.plezy/window_utils');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(window, (call) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(window, null));
+    messenger.setMockMethodCallHandler(pip, (call) async {
+      if (call.method == 'setAutoPipReady') ready.add(call.arguments['ready'] as bool);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(pip, null));
+    await withMockPlayerChannels(
+      methodChannelName: 'com.plezy/mpv_player',
+      eventChannelName: 'com.plezy/mpv_player/events',
+      testBody: () async {
+        final screen = await pumpReloadScreen(tester);
+        final state = screen.key.currentState!;
+        await state.debugMarkPlaybackStartedForTesting();
+        await state.debugWirePlayerStreamsForTesting();
+        screen.player.emitPlaying(false);
+        await tester.idle();
+        ready.clear();
+        final width = screen.player.displayWidth = Completer<String?>();
+        screen.player.emitPlaying(true);
+        await tester.pump();
+        expect(screen.player.displayWidthReads, greaterThan(0));
+        screen.player.emitPlaying(false);
+        await tester.pump();
+        expect(ready.last, isFalse);
+        width.complete('1920');
+        await tester.pump();
+        expect(ready, isNot(contains(true)));
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }, skip: !(Platform.isAndroid || Platform.isIOS || Platform.isMacOS));
+
   group('Windows display-switch hold', () {
     testWidgets('the hold is not broadcast to the Watch Together room', (tester) async {
       final peer = _ScreenPeerService();
@@ -1423,6 +1487,19 @@ class _ReloadPlayer extends FakeSyncPlayer {
   int openCalls = 0;
   Completer<String?>? fileSizeRead;
   int fileSizeReads = 0;
+  Completer<String?>? displayWidth;
+  int displayWidthReads = 0;
+  Completer<bool>? displaySwitch;
+
+  @override
+  Future<bool> setVideoFrameRate(
+    double fps,
+    int durationMs, {
+    int extraDelayMs = 0,
+    int videoWidth = 0,
+    int videoHeight = 0,
+    bool matchResolution = false,
+  }) async => displaySwitch == null ? false : await displaySwitch!.future;
 
   /// When set, open() waits for it before loading.
   Completer<void>? openGate;
@@ -1446,6 +1523,11 @@ class _ReloadPlayer extends FakeSyncPlayer {
 
   @override
   Future<String?> getProperty(String name) async {
+    if (displaySwitch != null && name == 'container-fps') return '24';
+    if (name == 'dwidth' && displayWidth != null) {
+      displayWidthReads++;
+      return displayWidth!.future;
+    }
     if (name == 'file-size') {
       fileSizeReads++;
       return fileSizeRead?.future;

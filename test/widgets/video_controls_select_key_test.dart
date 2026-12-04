@@ -158,6 +158,7 @@ void main() {
     List<MediaMarker>? markers,
     TargetPlatform platform = TargetPlatform.windows,
     bool canControl = true,
+    bool isLive = false,
     bool playbackPromptOpen = false,
   }) async {
     await tester.pumpWidget(shell(const SizedBox.expand(), platform: platform));
@@ -177,6 +178,7 @@ void main() {
           hasFirstFrame: hasFirstFrame,
           canNavigateMediaItems: false,
           canControl: canControl,
+          isLive: isLive,
           playbackPromptOpen: playbackPromptOpen,
           onPlayPauseRequested: (_) async => toggles++,
         ),
@@ -205,6 +207,7 @@ void main() {
     List<MediaMarker>? markers,
     TargetPlatform platform = TargetPlatform.windows,
     bool canControl = true,
+    bool isLive = false,
     bool playbackPromptOpen = false,
   }) {
     testWidgets(description, (tester) async {
@@ -213,6 +216,7 @@ void main() {
         markers: markers,
         platform: platform,
         canControl: canControl,
+        isLive: isLive,
         playbackPromptOpen: playbackPromptOpen,
       );
       await body(tester);
@@ -331,7 +335,7 @@ void main() {
   });
 
   playerTest('the OSD focus entry point is raw mechanism, not policy', (tester) async {
-    await setNavigationEnabled(false);
+    await tester.runAsync(() => setNavigationEnabled(false));
     chrome.show();
     await tester.pumpAndSettle();
 
@@ -387,6 +391,31 @@ void main() {
       TvDetectionService.debugSetAppleTVOverride(true);
       PlatformDetector.debugSetIsDesktopOSOverride(false);
       await setNavigationEnabled(true);
+    });
+
+    playerTest('guest can navigate both ways through the read-only timeline', canControl: false, (tester) async {
+      await press(tester, LogicalKeyboardKey.select);
+      expect(focusLabel(), 'PlayPause');
+      await press(tester, LogicalKeyboardKey.arrowUp);
+      expect(focusLabel(), 'Timeline');
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      await press(tester, LogicalKeyboardKey.select);
+      expect(toggles, 0);
+      await press(tester, LogicalKeyboardKey.arrowUp);
+      expect(focusLabel(), 'PlayerHeader0');
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      expect(focusLabel(), 'Timeline');
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      expect(focusLabel(), 'PlayPause');
+    });
+
+    playerTest('live TV without a capture buffer connects the transport and header', isLive: true, (tester) async {
+      await press(tester, LogicalKeyboardKey.select);
+      expect(focusLabel(), 'PlayPause');
+      await press(tester, LogicalKeyboardKey.arrowUp);
+      expect(focusLabel(), 'PlayerHeader0');
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      expect(focusLabel(), 'PlayPause');
     });
 
     // A TV route opens with the chrome down, navigation on and keyboard mode
@@ -496,7 +525,7 @@ void main() {
 
     // The gesture the feature exists for: "no thanks" while the countdown runs.
     playerTest('declining stops a running auto-skip countdown', markers: [introMarker], (tester) async {
-      await settings.write(SettingsService.skipIntroMode, SkipMarkerMode.auto);
+      await tester.runAsync(() => settings.write(SettingsService.skipIntroMode, SkipMarkerMode.auto));
       await showPrompt(tester);
 
       await press(tester, LogicalKeyboardKey.gameButtonB);
@@ -509,7 +538,7 @@ void main() {
     // #2138: Off means the marker is invisible — no prompt, no countdown, and
     // Back goes straight to the screen because there is nothing to decline.
     playerTest('an Off marker kind plays through without a prompt', markers: [introMarker], (tester) async {
-      await settings.write(SettingsService.skipIntroMode, SkipMarkerMode.off);
+      await tester.runAsync(() => settings.write(SettingsService.skipIntroMode, SkipMarkerMode.off));
       player.emitPosition(const Duration(seconds: 15));
       await tester.pump(const Duration(seconds: 10));
 
@@ -523,7 +552,7 @@ void main() {
     playerTest('switching a marker kind Off drops a prompt already up', markers: [introMarker], (tester) async {
       await showPrompt(tester);
 
-      await settings.write(SettingsService.skipIntroMode, SkipMarkerMode.off);
+      await tester.runAsync(() => settings.write(SettingsService.skipIntroMode, SkipMarkerMode.off));
       await tester.pumpAndSettle();
 
       expect(find.byType(SkipMarkerButton), findsNothing);
@@ -537,7 +566,7 @@ void main() {
         MediaMarker(id: 2, type: 'credits', startTimeOffset: 100000, endTimeOffset: 120000),
       ],
       (tester) async {
-        await settings.write(SettingsService.skipIntroMode, SkipMarkerMode.off);
+        await tester.runAsync(() => settings.write(SettingsService.skipIntroMode, SkipMarkerMode.off));
         player.emitPosition(const Duration(seconds: 110));
         await tester.pumpAndSettle();
 
@@ -601,10 +630,12 @@ void main() {
     });
 
     playerTest('rebinding the skip gives Enter back to play/pause', markers: [introMarker], (tester) async {
-      await settings.write(SettingsService.keyboardHotkeys, {
-        ...settings.read(SettingsService.keyboardHotkeys),
-        ShortcutAction.skipMarker.id: const HotKey(key: PhysicalKeyboardKey.digit9),
-      });
+      await tester.runAsync(
+        () => settings.write(SettingsService.keyboardHotkeys, {
+          ...settings.read(SettingsService.keyboardHotkeys),
+          ShortcutAction.skipMarker.id: const HotKey(key: PhysicalKeyboardKey.digit9),
+        }),
+      );
       await showPromptUnderChrome(tester);
 
       await press(tester, LogicalKeyboardKey.enter);

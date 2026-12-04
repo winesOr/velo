@@ -64,6 +64,7 @@ class WatchTogetherProvider with ChangeNotifier {
   bool _notifyScheduled = false;
   bool _disposed = false;
   int _sessionOperation = 0;
+  Object? _admissionRequest;
   String? _historyProfileId;
   WatchTogetherRelayEndpoint? _historyEndpoint;
   String? _historySnapshot;
@@ -450,8 +451,15 @@ class WatchTogetherProvider with ChangeNotifier {
         _recoverableTransportError = null;
       }
 
+      if (!peerService.isHost &&
+          _session?.isConnected == true &&
+          !peerService.connectedPeers.contains(peerService.hostPeerId) &&
+          !_isWaitingForHostReconnect) {
+        _startHostReconnectGracePeriod();
+      }
       _controller?.announceJoin(_displayName);
       _controller?.onReconnected();
+      _sendEmptyPlaybackSnapshot();
     };
   }
 
@@ -493,7 +501,9 @@ class WatchTogetherProvider with ChangeNotifier {
 
     controller.onMediaStateReceived = _handleMediaStateReceived;
 
-    controller.onHostExitedPlayer = _handleHostExitedPlayer;
+    controller.onHostExitedPlayer = () {
+      if (currentMediaRatingKey != null || onPlayerMediaSwitched != null) _handleHostExitedPlayer();
+    };
 
     controller.onRemoteAction = (peerId, hint) {
       final type = switch (hint) {
@@ -541,6 +551,7 @@ class WatchTogetherProvider with ChangeNotifier {
   Future<String> createSession({
     required ControlMode controlMode,
     required WatchTogetherRelayEndpoint relayEndpoint,
+    Object? admissionRequest,
     String? displayName,
     String? sessionId,
     String? mediaRatingKey,
@@ -548,6 +559,7 @@ class WatchTogetherProvider with ChangeNotifier {
     String? mediaTitle,
   }) async {
     final cleanup = leaveSession();
+    _admissionRequest = admissionRequest;
     _sessionEndedMessage = null;
     final operation = _sessionOperation;
     await cleanup;
@@ -562,7 +574,7 @@ class WatchTogetherProvider with ChangeNotifier {
 
     try {
       final createdSessionId = await peerService.createSession(sessionId: sessionId);
-      if (!identical(_peerService, peerService) || _disposed) {
+      if (_disposed || operation != _sessionOperation || !identical(_peerService, peerService)) {
         throw StateError('Watch Together create became stale');
       }
       _session = WatchSession.createAsHost(
@@ -599,9 +611,11 @@ class WatchTogetherProvider with ChangeNotifier {
   Future<void> joinSession(
     String sessionId, {
     required WatchTogetherRelayEndpoint relayEndpoint,
+    Object? admissionRequest,
     String? displayName,
   }) async {
     final cleanup = leaveSession();
+    _admissionRequest = admissionRequest;
     _sessionEndedMessage = null;
     final operation = _sessionOperation;
     await cleanup;
@@ -620,7 +634,7 @@ class WatchTogetherProvider with ChangeNotifier {
 
     try {
       await peerService.joinSession(sessionId);
-      if (!identical(_peerService, peerService)) {
+      if (_disposed || operation != _sessionOperation || !identical(_peerService, peerService)) {
         throw StateError('Watch Together join became stale');
       }
 
@@ -705,9 +719,23 @@ class WatchTogetherProvider with ChangeNotifier {
     }
   }
 
+  /// Release only the admission initiated by the dismissed dialog.
+  void cancelAdmission(Object request) {
+    if (!identical(_admissionRequest, request)) return;
+    _admissionRequest = null;
+    if (_controller == null) {
+      // Let the pending admission settle. Its owner can then release the exact
+      // identity acknowledged by the relay, even if the dialog has closed.
+      _sessionOperation++;
+    } else {
+      _leaveSessionBestEffort('cancelled room admission');
+    }
+  }
+
   /// Leave the current session. Local callbacks and player bindings are
   /// detached synchronously; relay release remains awaitable and observable.
   Future<void> leaveSession() async {
+    _admissionRequest = null;
     _sessionOperation++;
     if (_session == null && _peerService == null) return;
     appLogger.d('WatchTogether: Leaving session');
@@ -854,10 +882,19 @@ class WatchTogetherProvider with ChangeNotifier {
     final ended = _controller?.endMedia(expectedBinding: expectedBinding) ?? false;
     if (!ended) return;
     _clearCurrentPlaybackSnapshot();
-    if (isHost) {
-      _peerService?.broadcast(SyncMessage.hostExitedPlayer(peerId: _peerService?.myPeerId));
-    }
+    _sendEmptyPlaybackSnapshot();
     notifyListeners();
+  }
+
+  void _sendEmptyPlaybackSnapshot({String? toPeerId}) {
+    final service = _peerService;
+    if (service == null || !service.isHost || !isHost || currentMediaRatingKey != null) return;
+    final message = SyncMessage.hostExitedPlayer(peerId: service.myPeerId);
+    if (toPeerId == null) {
+      service.broadcast(message);
+    } else {
+      service.sendTo(toPeerId, message);
+    }
   }
 
   /// Pause a guest's player without pausing the room — see
@@ -881,6 +918,7 @@ class WatchTogetherProvider with ChangeNotifier {
     _connectionStateSubscription = peerService.onConnectionStateChanged.listen((connected) {
       if (_disposed || !identical(_peerService, peerService)) return;
       _isReconnectingRelay = !connected;
+      if (!connected) _cancelHostReconnectGracePeriod();
       notifyListeners();
     });
     _peerConnectedSubscription = peerService.onPeerConnected.listen((peerId) {
@@ -1058,6 +1096,13 @@ class WatchTogetherProvider with ChangeNotifier {
           }
 
           notifyListeners();
+        }
+        break;
+
+      case SyncMessageType.requestState:
+        final peerId = message.peerId;
+        if (peerId != null && peerId != _peerService?.myPeerId) {
+          _sendEmptyPlaybackSnapshot(toPeerId: peerId);
         }
         break;
 

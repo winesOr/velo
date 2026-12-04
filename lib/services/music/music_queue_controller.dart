@@ -40,6 +40,17 @@ class MusicQueueController {
   /// the playback order when shuffle turns off.
   final List<MediaItem> _items = [];
 
+  // A queue row uses object identity for its whole lifetime. A repeated
+  // enqueue (even after removal) creates a new occurrence of the same track.
+  // Weak keys keep this bookkeeping from retaining old queues.
+  final _issuedEntries = Expando<bool>();
+
+  MediaItem _newEntry(MediaItem track) {
+    final entry = _issuedEntries[track] == null ? track : track.copyWith();
+    _issuedEntries[entry] = true;
+    return entry;
+  }
+
   /// Playback order: indexes into [_items]. Identity when unshuffled.
   List<int> _order = [];
 
@@ -89,7 +100,7 @@ class MusicQueueController {
     }
     _items
       ..clear()
-      ..addAll(state.items);
+      ..addAll(state.items.map(_newEntry));
     _order = List.of(state.order);
     _cursor = state.cursor;
     _shuffled = state.shuffled;
@@ -109,7 +120,7 @@ class MusicQueueController {
   void load(List<MediaItem> tracks, {int? startIndex, bool shuffle = false}) {
     _items
       ..clear()
-      ..addAll(tracks);
+      ..addAll(tracks.map(_newEntry));
     _order = List.generate(tracks.length, (i) => i);
     _shuffled = false;
     _cursor = tracks.isEmpty ? -1 : (startIndex ?? 0).clamp(0, tracks.length - 1);
@@ -169,7 +180,7 @@ class MusicQueueController {
 
   List<int> _append(List<MediaItem> tracks) {
     final first = _items.length;
-    _items.addAll(tracks);
+    _items.addAll(tracks.map(_newEntry));
     return List.generate(tracks.length, (i) => first + i);
   }
 

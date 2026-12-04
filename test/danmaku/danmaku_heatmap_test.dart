@@ -29,6 +29,18 @@ void main() {
     expect(heatmap.counts[heatmap.bucketAt(2300123)], 1);
   });
 
+  test('malformed timestamps skip only the affected XML or JSON record', () {
+    for (final bad in ['NaN', 'Infinity', '1e308', '-1', 'garbage', '9.23e15']) {
+      final xml = '<i><d p="$bad,1">bad</d><d p="1.25,1">ok</d></i>';
+      final json = '{"comments":[{"p":"$bad,1","m":"bad"},{"timeMs":"$bad","m":"bad"},{"time":1.25,"m":"ok"}]}';
+      for (final raw in [xml, json]) {
+        final comment = DanmakuParser.parse(raw).single;
+        expect(comment.text, 'ok', reason: raw);
+        expect(comment.timeMs, 1250);
+      }
+    }
+  });
+
   test('unknown duration and live streams have no buckets', () {
     for (final duration in [-1, 0]) {
       expect(DanmakuHeatmap.fromComments([], durationMs: duration).counts, isEmpty);

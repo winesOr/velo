@@ -105,7 +105,7 @@ void _expectDisjoint(WidgetTester tester, double height) {
 }
 
 void main() {
-  Future<({DanmakuSession session, _ClockPlayer player})> mount(WidgetTester tester) async {
+  Future<({DanmakuSession session, _ClockPlayer player})> mount(WidgetTester tester, {bool preload = true}) async {
     final session = DanmakuSession.forTesting(
       repository: DanmakuSettingsRepository(
         read: () async => null,
@@ -116,11 +116,13 @@ void main() {
     );
     await session.initialize();
     await session.updateStyle(scrollLines: 3, topLines: 2, bottomLines: 2, maxOnScreen: 7, speed: 2);
-    session.load([
-      for (var i = 0; i < 200; i++) DanmakuComment(timeMs: 1000, text: 'scroll $i'),
-      for (var i = 0; i < 200; i++) DanmakuComment(timeMs: 1000, text: 'top $i', mode: 5),
-      for (var i = 0; i < 200; i++) DanmakuComment(timeMs: 1000, text: 'bottom $i', mode: 4),
-    ], sourceLabel: 'local');
+    if (preload) {
+      session.load([
+        for (var i = 0; i < 200; i++) DanmakuComment(timeMs: 1000, text: 'scroll $i'),
+        for (var i = 0; i < 200; i++) DanmakuComment(timeMs: 1000, text: 'top $i', mode: 5),
+        for (var i = 0; i < 200; i++) DanmakuComment(timeMs: 1000, text: 'bottom $i', mode: 4),
+      ], sourceLabel: 'local');
+    }
     final player = _ClockPlayer();
     addTearDown(player.close);
     tester.view.devicePixelRatio = 1;
@@ -144,6 +146,54 @@ void main() {
     await tester.pump();
     return (session: session, player: player);
   }
+
+  testWidgets('loading comments during playback paints them at the current playhead', (tester) async {
+    final fixture = await mount(tester, preload: false);
+    fixture.player.tick(15000);
+    await tester.pump();
+    expect(await _visiblePixels(tester), 0);
+
+    fixture.session.load(const [
+      DanmakuComment(timeMs: 1000, text: 'already passed'),
+      DanmakuComment(timeMs: 15250, text: 'now playing'),
+    ], sourceLabel: 'local');
+    fixture.player.tick(15250);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_scroll(tester).map((item) => item.content.text), ['now playing']);
+    expect(await _visiblePixels(tester), greaterThan(0));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('canvas recovers after the viewport becomes too short for danmaku', (tester) async {
+    final fixture = await mount(tester, preload: false);
+    fixture.session.load(const [
+      DanmakuComment(timeMs: 1000, text: 'before resize'),
+      DanmakuComment(timeMs: 2000, text: 'after resize'),
+    ], sourceLabel: 'local');
+    await tester.pump();
+
+    final screen = find.byWidgetPredicate((widget) => widget is DanmakuScreen);
+    expect(screen, findsOneWidget);
+    tester.view.physicalSize = const Size(800, 24);
+    await tester.pump();
+    expect(screen, findsNothing);
+    expect(tester.takeException(), isNull);
+    fixture.player.tick(1000);
+
+    tester.view.physicalSize = const Size(1280, 720);
+    await tester.pump();
+    expect(screen, findsOneWidget);
+    fixture.player.tick(2000);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_scroll(tester).map((item) => item.content.text), ['after resize']);
+    expect(await _visiblePixels(tester), greaterThan(0));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   for (final paused in [false, true]) {
     testWidgets('disabling danmaku clears painted pixels while ${paused ? 'paused' : 'playing'}', (tester) async {

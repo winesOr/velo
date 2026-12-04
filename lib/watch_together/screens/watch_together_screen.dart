@@ -382,6 +382,8 @@ class _NotInSessionViewState extends State<_NotInSessionView> with MountedSetSta
 
   Future<void> _createSession() async {
     final provider = widget.watchTogether;
+    final request = Object();
+    var accepted = false;
     final profiles = context.read<ActiveProfileProvider>();
     final settings = SettingsService.instanceOrNull;
     await showScopedDialog<void>(
@@ -399,6 +401,7 @@ class _NotInSessionViewState extends State<_NotInSessionView> with MountedSetSta
           if (mounted) setState(() => _isCreating = true);
           try {
             final sessionId = await provider.createSession(
+              admissionRequest: request,
               controlMode: controlMode,
               relayEndpoint: endpoint,
               displayName: displayName,
@@ -412,10 +415,14 @@ class _NotInSessionViewState extends State<_NotInSessionView> with MountedSetSta
                 provider.sessionId == sessionId &&
                 dialogContext.mounted &&
                 (ModalRoute.of(dialogContext)?.isCurrent ?? false);
-            if (!scopeIsCurrent) return (success: false, error: t.watchTogether.failedToCreate);
+            if (!scopeIsCurrent) {
+              provider.cancelAdmission(request);
+              return (success: false, error: t.watchTogether.failedToCreate);
+            }
             if (profileId != null && profileId.isNotEmpty) {
               await provider.recordRecentRoom(profileId: profileId, endpoint: endpoint, name: name);
             }
+            accepted = true;
             return (success: true, error: null);
           } catch (error) {
             appLogger.e('Failed to create session', error: error);
@@ -432,11 +439,15 @@ class _NotInSessionViewState extends State<_NotInSessionView> with MountedSetSta
           }
         },
       ),
-    );
+    ).whenComplete(() {
+      if (!accepted) provider.cancelAdmission(request);
+    });
   }
 
   Future<void> _joinSession() async {
     final provider = widget.watchTogether;
+    final request = Object();
+    var accepted = false;
     final profiles = context.read<ActiveProfileProvider>();
     final settings = SettingsService.instanceOrNull;
     await showJoinSessionDialog(
@@ -452,7 +463,12 @@ class _NotInSessionViewState extends State<_NotInSessionView> with MountedSetSta
         relayPreference?.addListener(onRelayChanged);
         if (mounted) setState(() => _isJoining = true);
         try {
-          await provider.joinSession(sessionId, relayEndpoint: endpoint, displayName: displayName);
+          await provider.joinSession(
+            sessionId,
+            admissionRequest: request,
+            relayEndpoint: endpoint,
+            displayName: displayName,
+          );
           final scopeIsCurrent =
               profiles.activeId == profileId &&
               profiles.identityMutationGeneration == profileGeneration &&
@@ -462,10 +478,14 @@ class _NotInSessionViewState extends State<_NotInSessionView> with MountedSetSta
               provider.sessionId == sessionId &&
               dialogContext.mounted &&
               (ModalRoute.of(dialogContext)?.isCurrent ?? false);
-          if (!scopeIsCurrent) return (success: false, error: t.watchTogether.failedToJoin);
+          if (!scopeIsCurrent) {
+            provider.cancelAdmission(request);
+            return (success: false, error: t.watchTogether.failedToJoin);
+          }
           if (profileId != null && profileId.isNotEmpty) {
             await provider.recordRecentRoom(profileId: profileId, endpoint: endpoint);
           }
+          accepted = true;
           return (success: true, error: null);
         } catch (error) {
           appLogger.e('Failed to join session', error: error);
@@ -485,7 +505,9 @@ class _NotInSessionViewState extends State<_NotInSessionView> with MountedSetSta
           if (mounted) setState(() => _isJoining = false);
         }
       },
-    );
+    ).whenComplete(() {
+      if (!accepted) provider.cancelAdmission(request);
+    });
   }
 
   Future<void> _enterRoom(RecentRoom room) async {

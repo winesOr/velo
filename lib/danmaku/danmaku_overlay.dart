@@ -43,12 +43,15 @@ class _DanmakuOverlayState extends State<DanmakuOverlay> with SingleTickerProvid
   Duration _lastPosition = Duration.zero;
   bool _running = true;
   Object? _layoutSignature;
+  double _fontSize = 0;
   DanmakuSession get _session => widget.session ?? DanmakuSession.instance;
+  double get _minCanvasHeight => _session.presentation.fontSize * 1.6 * 2 + 8;
 
   @override
   void initState() {
     super.initState();
     _ticker = createTicker(_onFrame);
+    _fontSize = _session.presentation.fontSize;
     _session.addListener(_onSession);
     _bindPlayer();
     _onSession();
@@ -120,7 +123,7 @@ class _DanmakuOverlayState extends State<DanmakuOverlay> with SingleTickerProvid
   }
 
   void _syncRunning() {
-    final animate = _running && !_buffering && _session.enabled && _comments.isNotEmpty;
+    final animate = _controller != null && _running && !_buffering && _session.enabled && _comments.isNotEmpty;
     if (animate) {
       _controller?.resume();
     } else {
@@ -145,6 +148,10 @@ class _DanmakuOverlayState extends State<DanmakuOverlay> with SingleTickerProvid
   void _onSession() {
     final session = _session;
     final style = session.presentation;
+    if (_fontSize != style.fontSize) {
+      _fontSize = style.fontSize;
+      if (mounted) setState(() {});
+    }
     final signature = (
       style.fontSize,
       style.speed,
@@ -158,7 +165,10 @@ class _DanmakuOverlayState extends State<DanmakuOverlay> with SingleTickerProvid
       _layoutSignature = signature;
       _controller?.clear();
     }
-    _controller?.updateOption(_option);
+    final controller = _controller;
+    if (controller != null && controller.viewHeight >= _minCanvasHeight) {
+      controller.updateOption(_option);
+    }
     if (!session.enabled || session.comments.isEmpty) {
       _comments = const [];
       _syncRunning();
@@ -339,19 +349,31 @@ class _DanmakuOverlayState extends State<DanmakuOverlay> with SingleTickerProvid
   Widget build(BuildContext context) {
     return IgnorePointer(
       child: LayoutBuilder(
-        builder: (context, constraints) => DanmakuScreen(
-          // The engine only recalculates available tracks on resize; it does
-          // not relocate active items. Recreate it to avoid top/bottom overlap
-          // and out-of-bounds lanes after rotation or window resizing.
-          key: ValueKey((constraints.maxWidth, constraints.maxHeight)),
-          option: _option,
-          createdController: (controller) {
-            _controller = controller;
-            _onPlaying(widget.player.state.playing);
-            _onSession();
-            _resetCursor();
-          },
-        ),
+        builder: (context, constraints) {
+          if (constraints.maxWidth <= 0 || constraints.maxHeight < _minCanvasHeight) {
+            if (_controller != null) {
+              _controller = null;
+              _syncRunning();
+            }
+            return const SizedBox.shrink();
+          }
+          return DanmakuScreen(
+            // The engine only recalculates available tracks on resize; it does
+            // not relocate active items. Recreate it to avoid top/bottom overlap
+            // and out-of-bounds lanes after rotation or window resizing.
+            key: ValueKey((constraints.maxWidth, constraints.maxHeight)),
+            option: _option,
+            createdController: (controller) {
+              _controller = controller;
+              final state = widget.player.state;
+              _buffering = state.buffering;
+              if (state.rate.isFinite && state.rate > 0) _rate = state.rate;
+              _onPlaying(state.playing);
+              _onSession();
+              _resetCursor();
+            },
+          );
+        },
       ),
     );
   }

@@ -56,6 +56,10 @@ class ExternalPlayer {
     this.customType,
   });
 
+  /// Package-based and system players accept the native video intent. A
+  /// custom URL scheme instead needs the URI built by its own launcher.
+  bool get usesAndroidVideoIntent => customType != CustomPlayerType.urlScheme;
+
   factory ExternalPlayer.custom({
     required String id,
     required String name,
@@ -146,16 +150,19 @@ Future<bool> _launchUrlScheme(String scheme, String url) async {
     // call reports a missing handler itself.
     return await _tvosHandoffChannel.invokeMethod<bool>('openUrl', {'url': uri.toString()}) ?? false;
   }
-  if (await canLaunchUrl(uri)) {
-    return launchUrl(uri, mode: LaunchMode.externalApplication);
+  // iOS limits canLaunchUrl to whitelisted schemes, including when an
+  // installed app can actually open the URL.
+  try {
+    return await launchUrl(uri, mode: LaunchMode.externalApplication);
+  } on PlatformException {
+    return false;
   }
-  return false;
 }
 
 Future<bool> _launchMacApp(String appName, String url) async {
   try {
-    await Process.start('open', ['-a', appName, url], mode: ProcessStartMode.detached);
-    return true;
+    final result = await Process.run('open', ['-a', appName, url]);
+    return result.exitCode == 0;
   } catch (e) {
     appLogger.w('Failed to launch $appName via open -a', error: e);
     return false;

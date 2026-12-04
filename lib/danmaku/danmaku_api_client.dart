@@ -134,7 +134,7 @@ class DanmakuApiClient {
     final number = int.tryParse(value);
     if (number != null) return number;
     // Specials (SP/OVA/decimal numbers) deliberately stay ambiguous.
-    final match = RegExp(r'^(?:第\s*(\d+)\s*[集话話]|[Ee][Pp]?\s*(\d+))(?:\s|$|[ :：.])').firstMatch(value);
+    final match = RegExp(r'^(?:第\s*(\d+)\s*[集话話]|[Ee][Pp]?\s*(\d+))(?:\s|$|[:：]|\.(?!\d))').firstMatch(value);
     return match == null ? null : int.tryParse(match.group(1) ?? match.group(2) ?? '');
   }
 

@@ -42,9 +42,9 @@ class _GatedResolver extends music_fakes.FakeMusicSourceResolver {
   Completer<void>? gate;
 
   @override
-  Future<MusicSource> resolve(MediaItem track, {bool offline = false}) async {
+  Future<MusicSource> resolve(MediaItem track, {bool offline = false, String? profileId, String? clientScopeId}) async {
     await gate?.future;
-    return super.resolve(track, offline: offline);
+    return super.resolve(track, offline: offline, profileId: profileId, clientScopeId: clientScopeId);
   }
 }
 

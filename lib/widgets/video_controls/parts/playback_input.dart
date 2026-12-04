@@ -312,9 +312,25 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
     _suppressTouchTapUntil = DateTime.now().add(kDoubleTapTimeout + _touchTapSuppressionPadding);
   }
 
+  // Sits behind the controls in each overlay. A translucent hit marks empty
+  // video space and lets the ordinary single-tap recognizers receive it too.
+  Widget _touchSurfaceMarker() => Positioned.fill(
+    child: Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (event) => _lastSurfacePointer = event.pointer,
+    ),
+  );
+
+  Widget _mobileControlSurface({required Widget child}) => _holdChromeWhilePressed(
+    child: Stack(fit: StackFit.expand, children: [_touchSurfaceMarker(), child]),
+  );
+
   void _handleTouchPointerDown(PointerDownEvent event) {
     if (event.kind != PointerDeviceKind.touch) return;
+    final onSurface = _lastSurfacePointer == event.pointer;
+    _lastSurfacePointer = null;
     _twoFingerTapTracker.pointerDown(event.pointer, event.position);
+    _twoFingerTapOnSurface = onSurface && (!_twoFingerTapTracker.isChordActive || _twoFingerTapOnSurface);
     if (_twoFingerTapTracker.isChordActive) {
       _suppressTouchTaps();
       _cancelEdgeAdjustmentGesture();
@@ -388,7 +404,7 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
     // frame. Zoom reset lives in the video settings sheet, its presets, the
     // keyboard shortcut, and — for touch — pinching back through the 100% detent
     // in VideoFilterManager.snapPinchZoomScale.
-    if (isTwoFingerTap && _mobileTouchGesturesAllowed) unawaited(_playOrPause());
+    if (isTwoFingerTap && _twoFingerTapOnSurface && _mobileTouchGesturesAllowed) unawaited(_playOrPause());
   }
 
   void _handleTouchPointerCancel(PointerCancelEvent event) {

@@ -22,6 +22,7 @@ import '../car_ux_restrictions_service.dart';
 import '../companion_remote/companion_remote_receiver.dart';
 import '../discord_rpc_service.dart';
 import '../driver_distraction.dart';
+import '../home_snapshot_store.dart';
 import '../media_control_router.dart';
 import '../media_controls_manager.dart';
 import '../multi_server_manager.dart';
@@ -144,6 +145,23 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
   final Duration _positionPersistInterval;
 
   final MusicQueueController _queue;
+  final _accountScopes = Expando<String>();
+  void _captureTrackScopes(List<MediaItem> tracks) {
+    for (final track in tracks) {
+      final id = serverIdOrNull(track.serverId);
+      if (id != null && track.backend.usesMediaBrowserApi) {
+        _accountScopes[track] =
+            _serverManager.selectedMediaBrowserAccount(id) ?? _serverManager.getClient(id)?.cacheServerId;
+      }
+    }
+  }
+
+  Future<MusicSource> _resolveTrack(MediaItem track, {bool offline = false}) => _resolver.resolve(
+    track,
+    offline: offline,
+    profileId: _sessionStore?.profileId,
+    clientScopeId: _accountScopes[track],
+  );
 
   /// Persisted music volume (0–100), applied to every audio player instance
   /// (the core is recreated after video claims playback). Falls back to full
@@ -387,7 +405,8 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
   @override
   Future<InstantMixOutcome> playInstantMix(MediaItem seed) async {
     final intent = beginPlayIntent();
-    final client = _clientFor(seed);
+    final seedMachine = serverIdOrNull(seed.serverId);
+    final client = seedMachine == null ? null : _serverManager.getClient(seedMachine);
     if (client == null) {
       if (!isPlayIntentCurrent(intent)) return InstantMixOutcome.superseded;
       throw PlaybackException(t.music.instantMixNoServer, reason: PlaybackFailureReason.serverUnavailable);
@@ -401,6 +420,7 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
       rethrow;
     }
     if (!isPlayIntentCurrent(intent)) return InstantMixOutcome.superseded;
+    if (!identical(client, _serverManager.getClient(seedMachine!))) return InstantMixOutcome.superseded;
     if (tracks.isEmpty) return InstantMixOutcome.empty;
     await _startQueue(
       tracks: tracks,
@@ -422,6 +442,7 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
     if (tracks.isEmpty || _disposed) return;
     if (launchObserver != null && !launchObserver.isCurrent) return;
     beginPlayIntent();
+    _captureTrackScopes(tracks);
     _queueSessionRevision++;
     // A new queue is a new decision: the vehicle's claim on whatever it stopped
     // before must not make parking auto-start this one.
@@ -530,7 +551,7 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
 
       MusicSource source;
       try {
-        source = await _resolver.resolve(track, offline: offline);
+        source = await _resolveTrack(track, offline: offline);
       } catch (e, st) {
         appLogger.w('Music source resolve failed for ${track.id}', error: e, stackTrace: st);
         if (launchCurrent()) {
@@ -637,7 +658,7 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
       source = _currentSource!;
     } else {
       try {
-        source = await _resolver.resolve(target);
+        source = await _resolveTrack(target);
       } catch (e, st) {
         // Fail soft: with nothing armed, the completed event falls back to
         // an explicit open of the next track (which retries the resolve).
@@ -1026,12 +1047,22 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
     final initialDuration = track.durationMs != null ? Duration(milliseconds: track.durationMs!) : null;
 
     final client = source.reportingClient;
+    final machine = serverIdOrNull(track.serverId);
+    final owner = machine == null ? null : _offlineWatchService?.watchOwner(machine);
+    final watchOwner = owner == null
+        ? null
+        : (
+            profileId: owner.profileId,
+            generation: owner.generation,
+            clientScopeId: _accountScopes[track] ?? owner.clientScopeId,
+          );
     if (client != null) {
       _tracker = PlaybackProgressTracker(
         client: client,
         metadata: track,
         player: player,
         offlineWatchService: _offlineWatchService,
+        offlineWatchOwner: watchOwner,
         // Local files keep reporting online but queue locally when the
         // server rejects the report — same policy as downloaded video.
         queueOnOnlineFailure: source.isOffline && _offlineWatchService != null,
@@ -1046,6 +1077,7 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
         player: player,
         isOffline: true,
         offlineWatchService: _offlineWatchService,
+        offlineWatchOwner: watchOwner,
       )..startTracking(initialPosition: Duration.zero, initialDuration: initialDuration);
     }
 
@@ -1645,6 +1677,7 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
       );
       return;
     }
+    _captureTrackScopes(tracks);
     if (next) {
       _queue.addNext(tracks);
     } else {
@@ -1834,7 +1867,8 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
   MediaServerClient? _clientFor(MediaItem item) {
     final serverId = serverIdOrNull(item.serverId);
     if (serverId == null) return null;
-    return _serverManager.getClient(serverId);
+    final scope = _accountScopes[item];
+    return scope == null ? _serverManager.getClient(serverId) : _serverManager.getClientByScope(scope);
   }
 
   // ---------------------------------------------------------------------
@@ -1854,7 +1888,18 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
     final revision = _queueSessionRevision;
     MusicSessionSnapshot? snapshot;
     try {
-      snapshot = await store.load();
+      snapshot = await store.load(
+        verifyAccount: true,
+        restoreArtwork: (track) {
+          // Plex artwork is stored as a relative route and authenticated by
+          // the image loader. MediaBrowser artwork is normally an absolute URL.
+          if (_disposed || !track.backend.usesMediaBrowserApi) return track;
+          final client = _clientFor(track);
+          return client != null && client.backend == track.backend
+              ? HomeSnapshotStore.restoreArtwork(track, client)
+              : track;
+        },
+      );
     } catch (e, st) {
       appLogger.w('Music session restore read failed', error: e, stackTrace: st);
       return;
@@ -1863,6 +1908,9 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
     // A play intent or session that raced the read wins; never clobber it.
     if (_disposed || intent != _playIntentGeneration || revision != _queueSessionRevision) return;
     if (_status != MusicPlaybackStatus.idle || _currentTrack != null) return;
+    for (final entry in snapshot.accountScopes.entries) {
+      _accountScopes[entry.key] = entry.value;
+    }
     if (!_queue.restoreState(snapshot.queue)) {
       appLogger.w('Discarding persisted music session with invalid queue state');
       return;
@@ -1903,8 +1951,14 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
     // Guard on the queue, not [_currentTrack]: at [_startQueue] time the
     // queue is already loaded but the track only commits inside [_openCurrent].
     if (store == null || _disposed || _queue.current == null) return;
+    final queue = _queue.captureState();
     final snapshot = MusicSessionSnapshot(
-      queue: _queue.captureState(),
+      queue: queue,
+      accountScopes: Map.identity()
+        ..addEntries([
+          for (final track in queue.items)
+            if (_accountScopes[track] case final scope?) MapEntry(track, scope),
+        ]),
       playContext: _playContext,
       position: positionOverride ?? position,
     );

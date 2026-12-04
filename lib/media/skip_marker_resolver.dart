@@ -2,7 +2,7 @@ import 'media_source_info.dart';
 
 import 'skip_overrides.dart';
 
-/// Chooses one marker per type without merging intervals from different sources.
+/// Chooses one source per marker type.
 const _sourcePriority = [
   'server',
   'item_override',
@@ -58,22 +58,20 @@ List<MediaMarker> resolveSkipMarkers({
     ?intro,
     ?credits,
   ]) {
+    if (marker.startTimeOffset < 0 || marker.endTimeOffset <= marker.startTimeOffset) continue;
     byType.putIfAbsent(marker.type, () => []).add(marker);
   }
 
   final resolved = <MediaMarker>[];
   for (final candidates in byType.values) {
-    MediaMarker? winner;
-    for (final source in _sourcePriority) {
-      for (final candidate in candidates) {
-        if (candidate.source == source) {
-          winner = candidate;
-          break;
-        }
+    final sources = candidates.map((marker) => marker.source).toSet();
+    final source = _sourcePriority.where(sources.contains).firstOrNull ?? candidates.first.source;
+    final intervals = <(int, int)>{};
+    for (final marker in candidates) {
+      if (marker.source == source && intervals.add((marker.startTimeOffset, marker.endTimeOffset))) {
+        resolved.add(marker);
       }
-      if (winner != null) break;
     }
-    resolved.add(winner ?? candidates.first);
   }
   resolved.sort((a, b) => a.startTimeOffset.compareTo(b.startTimeOffset));
   return resolved;

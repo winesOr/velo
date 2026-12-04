@@ -388,7 +388,13 @@ class GuestPlaybackReconciler {
   void setBackgrounded(bool value) {
     if (_backgrounded == value) return;
     _backgrounded = value;
-    if (!value) _reconcile();
+    if (value) {
+      _scheduledStartTimer?.cancel();
+      _scheduledStartTimer = null;
+      _scheduledStartSeq = null;
+    } else {
+      _reconcile();
+    }
   }
 
   /// New host authority: revoke corrections and await its fresh state.
@@ -516,7 +522,7 @@ class GuestPlaybackReconciler {
           _scheduledStartTimer = null;
           _scheduledStartSeq = null;
           final currentPlayer = _player;
-          if (currentPlayer == null || _latestState?.seq != state.seq) return;
+          if (_backgrounded || currentPlayer == null || _latestState?.seq != state.seq) return;
           unawaited(currentPlayer.play());
         });
       }

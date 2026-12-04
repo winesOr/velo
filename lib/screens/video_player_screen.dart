@@ -34,6 +34,7 @@ import '../models/livetv_channel.dart';
 import '../services/live_seek_accumulator.dart';
 import '../services/plex_client.dart';
 import '../services/jellyfin_client.dart';
+import '../profiles/media_browser_selection.dart';
 import '../media/account_preferences.dart';
 import '../media/account_ref.dart';
 import '../utils/session_identifier.dart';
@@ -370,6 +371,10 @@ class _PlaybackAttempt {
   final PlaybackOpenOutcome outcome;
   final Future<void> trackMutationDrain;
 
+  // The refresh owns any failure as soon as it starts stopping the cached
+  // stream, even before its replacement advances the playback generation.
+  bool handedOffToDirectRefresh = false;
+
   bool get isCurrent => _owner._isCurrentPlaybackGeneration(generation, player);
 }
 
@@ -500,6 +505,7 @@ class VideoPlayerScreen extends StatefulWidget {
   final bool strictMediaSelection;
   final bool Function()? isLaunchCurrent;
   final PlaybackLaunchObserver? launchObserver;
+  final String? accountScopeAtLaunch;
 
   /// Quality preset override for this playback. When `null`, the screen uses
   /// the user's [SettingsService.defaultQualityPreset].
@@ -525,6 +531,7 @@ class VideoPlayerScreen extends StatefulWidget {
     this.selectedMediaIndex = 0,
     this.selectedMediaSourceId,
     this.preferredVersionSignature,
+    this.accountScopeAtLaunch,
     this.isOffline = false,
     this.selectedQualityPreset,
     this.selectedAudioStreamId,
@@ -749,6 +756,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
   // and channel switches are mutually exclusive.
   final PlaybackTransitionGate _transitionGate = PlaybackTransitionGate();
   bool _playbackIntentShouldPlay = true;
+  int? _displayPauseGeneration;
 
   int _pendingSubtitleCycleCount = 0;
   bool _subtitleCycleDrainActive = false;
@@ -951,6 +959,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
   bool _resumeAfterAppleAudioSessionPause = false;
   DateTime? _lastPlaybackPauseAt;
   bool _autoPipEnabled = false;
+  int _autoPipRequest = 0;
   bool _exitFullscreenOnPlayerClose = false;
   bool _androidAutoPipTransitionInFlight = false;
   bool _pipFiltersPrepared = false;
@@ -1062,18 +1071,27 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
 
   /// Backend-neutral lookup. Returns whichever client (Plex or Jellyfin)
   /// owns this item. Used by the player initialization path.
-  MediaServerClient? _getMediaServerClient(BuildContext context) {
-    final id = _currentMetadata.serverId;
-    if (id == null) return null;
-    return context.read<MultiServerProvider>().serverManager.getClient(ServerId(id));
-  }
+  final Map<String, String> _playbackAccountScopes = {};
+  final Map<String, List<MediaItem>> _offlineEpisodeWindows = {};
+  final Map<String, OfflineWatchOwner> _playbackWatchOwners = {};
+  String? _playbackProfileId;
 
-  MediaServerClient? _getOnlineMediaServerClient(BuildContext context) {
-    final id = _currentMetadata.serverId;
+  MediaServerClient? _clientForPlaybackServer(ServerId? id) {
     if (id == null) return null;
     final manager = context.read<MultiServerProvider>().serverManager;
-    if (!manager.isClientOnline(ServerId(id))) return null;
-    return manager.getClient(ServerId(id));
+    final scope = _playbackAccountScopes[id];
+    return scope == null ? manager.getClient(id) : manager.getClientByScope(scope);
+  }
+
+  MediaServerClient? _getMediaServerClient(BuildContext context) =>
+      _clientForPlaybackServer(serverIdOrNull(_currentMetadata.serverId));
+
+  MediaServerClient? _getOnlineMediaServerClient(BuildContext context) {
+    final id = serverIdOrNull(_currentMetadata.serverId);
+    if (id == null) return null;
+    final manager = context.read<MultiServerProvider>().serverManager;
+    if (!manager.isClientOnline(id, clientScopeId: _playbackAccountScopes[id])) return null;
+    return _clientForPlaybackServer(id);
   }
 
   // Denormalized views over the committed [PlaybackSession]. Read sites
@@ -1223,6 +1241,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
       return Future<void>.value();
     }
     _playbackIntentShouldPlay = true;
+    if (_displayPauseGeneration == _transitionGate.generation) return Future<void>.value();
     if (widget.isLive && _live.retryFailed) {
       return _retryLiveStreamForPlayIntent();
     }
@@ -1237,6 +1256,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
 
   Future<void> _pauseWithPlaybackIntent(Player currentPlayer) {
     _playbackIntentShouldPlay = false;
+    ++_autoPipRequest;
     return currentPlayer.pause();
   }
 
@@ -1253,7 +1273,15 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
       _playbackIntentShouldPlay = true;
       return _eofRecovery.retry(reason: 'play/pause pressed');
     }
+    if (_displayPauseGeneration == _transitionGate.generation) {
+      // During the display switch the native player is paused on our behalf.
+      // A toggle changes the viewer's pending intent until the switch settles.
+      _playbackIntentShouldPlay = !_playbackIntentShouldPlay;
+      if (!_playbackIntentShouldPlay) ++_autoPipRequest;
+      return Future<void>.value();
+    }
     _playbackIntentShouldPlay = !currentPlayer.state.playing;
+    if (!_playbackIntentShouldPlay) ++_autoPipRequest;
     return currentPlayer.playOrPause();
   }
 
@@ -1278,6 +1306,10 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
 
   @visibleForTesting
   void debugAttachPipStateListenerForTesting() => _attachPipStateListener();
+
+  /// Exercise Android's post-first-frame match on a host without HDMI.
+  @visibleForTesting
+  Future<void> debugMatchFirstFrameDisplayForTesting() => _applyFrameRateMatching();
 
   /// The Windows display-switch hold otherwise runs only behind a real
   /// display-mode change on entering fullscreen.
@@ -1438,6 +1470,35 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
 
     _currentMetadata = widget.metadata;
     _danmakuProfile = context.read<ActiveProfileProvider?>();
+    final profile = _danmakuProfile;
+    final profileId = _playbackProfileId = profile?.activeId;
+    if (profile != null && profileId != null) {
+      _playbackAccountScopes.addAll(
+        selectedMediaBrowserConnections(
+          profileId,
+          profile.connectionsByProfile[profileId] ?? const [],
+          profile.connectionsById,
+        ).map((id, connection) => MapEntry(id, connection.accountScopeId)),
+      );
+    }
+    final manager = context.read<MultiServerProvider?>()?.serverManager;
+    for (final client in manager?.visibleOnlineClients.values ?? const <MediaServerClient>[]) {
+      if (client is JellyfinClient) _playbackAccountScopes[client.serverId] = client.scopedServerId;
+    }
+    final launchScope = widget.accountScopeAtLaunch;
+    final machine = widget.metadata.serverId;
+    if (machine != null && launchScope != null) _playbackAccountScopes[machine] = launchScope;
+    final watch = context.read<OfflineWatchSyncService?>();
+    if (watch != null) {
+      for (final entry in _playbackAccountScopes.entries) {
+        final owner = watch.watchOwner(ServerId(entry.key));
+        _playbackWatchOwners[entry.key] = (
+          profileId: owner.profileId,
+          generation: owner.generation,
+          clientScopeId: entry.value,
+        );
+      }
+    }
     _danmakuProfile?.addListener(_syncDanmakuMedia);
     _syncDanmakuMedia();
     widget.launchObserver?.attach(_launchSnapshot, ownsPlayback: _ownsLaunchPlayback);
@@ -1801,6 +1862,8 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
               generalDefault: settingsService.read(SettingsService.defaultQualityPreset),
             );
         final playbackResolver = PlaybackSourceResolver(
+          activeProfileId: _playbackProfileId,
+          clientScopeId: _playbackAccountScopes[_currentMetadata.serverId],
           serverManager: context.read<MultiServerProvider>().serverManager,
           database: context.read<AppDatabase>(),
         );
@@ -2467,7 +2530,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
     _stopLiveTimelineUpdates();
 
     _detachPipStateListener();
-    if (_pipInitialized) unawaited(PipService.setAutoPipReady(ready: false));
+    unawaited(_updateAutoPipState(isPlaying: false));
     _clearAutoPipEnteringCallback();
     _videoFilterManager?.dispose();
     _pipInitialized = false;
@@ -2805,7 +2868,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
     final originalPlayer = player;
     final originalOffline = _isOfflinePlayback;
     final serverId = serverIdOrNull(_currentMetadata.serverId);
-    final client = originalOffline ? null : context.tryGetMediaClientForServer(serverId);
+    final client = originalOffline ? null : _clientForPlaybackServer(serverId);
     final auth = client?.authenticationSessionId;
     final room = _activeWatchTogetherSession();
     final lease = room?.capturePlaybackLease(selection: true);
@@ -2818,8 +2881,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
         identical(player, originalPlayer) &&
         _isOfflinePlayback == originalOffline &&
         (originalOffline ||
-            (identical(context.tryGetMediaClientForServer(serverId), client) &&
-                client?.authenticationSessionId == auth)) &&
+            (identical(_clientForPlaybackServer(serverId), client) && client?.authenticationSessionId == auth)) &&
         identical(_activeWatchTogetherSession(), room) &&
         (room == null || (lease != null && lease.isCurrent));
     final success = await queue.setShuffleEnabled(enabled, isCurrent: isCurrent);

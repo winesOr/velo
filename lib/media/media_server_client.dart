@@ -224,6 +224,9 @@ abstract class MediaServerClient {
   /// success.
   Future<MediaItem?> fetchItem(String id);
 
+  /// Retrieves current metadata directly from the server for destructive decisions.
+  Future<MediaItem?> fetchLiveItem(String id);
+
   /// Fetch a single item *and* its on-deck episode (the next unwatched /
   /// in-progress episode). The item follows [fetchItem]'s error contract: an
   /// online HTTP 404 returns both nullable fields as `null`, while every other
@@ -247,6 +250,9 @@ abstract class MediaServerClient {
   /// Direct children of [parentId] — episodes of a season, seasons of a
   /// show, tracks of an album, items of a collection.
   Future<List<MediaItem>> fetchChildren(String parentId);
+
+  /// Retrieves all current children. Incomplete responses and failures throw.
+  Future<List<MediaItem>> fetchLiveChildren(String parentId);
 
   /// Top-level rows of a library in folder-browsing mode. Directory rows come
   /// back as [MediaKind.folder] (Plex additionally stamps
@@ -1032,6 +1038,12 @@ const Duration playbackMetadataCacheFreshness = Duration(minutes: 5);
 /// implementations — both clients use `implements MediaServerClient` so a
 /// shared base class isn't an option, but a `mixin on MediaServerClient` is.
 mixin MediaServerCacheMixin implements MediaServerClient {
+  void ensureAuthenticationSession(Object expected) {
+    if (!identical(expected, authenticationSessionId)) {
+      throw MediaServerHttpException(type: MediaServerHttpErrorType.cancelled, message: 'Authentication changed');
+    }
+  }
+
   /// Fetch with cache fallback: offline → cached only; online → try network,
   /// cache the result, then fall back to cached data on an accepted error.
   ///
@@ -1053,26 +1065,34 @@ mixin MediaServerCacheMixin implements MediaServerClient {
     required T? Function(MediaServerResponse response) parseResponse,
     bool Function(Object error)? shouldFallback,
     bool cacheResponse = true,
+    Object? requestSession,
     ServerId? cacheScope,
   }) async {
+    final session = requestSession ?? authenticationSessionId;
+    ensureAuthenticationSession(session);
     final scope = cacheScope ?? ServerId(cacheServerId);
     if (isOfflineMode) {
       final cached = await cache.get(scope, cacheKey);
+      ensureAuthenticationSession(session);
       if (cached != null) return parseCache(cached);
       return null;
     }
     try {
       final response = await networkCall();
+      ensureAuthenticationSession(session);
       throwIfHttpError(response);
       final parsed = parseResponse(response);
       if (cacheResponse) {
-        await _putCacheResponse(scope, cacheKey, response.data);
+        await _putCacheResponse(scope, cacheKey, response.data, session);
       }
+      ensureAuthenticationSession(session);
       return parsed;
     } catch (e) {
+      ensureAuthenticationSession(session);
       if (shouldFallback != null && !shouldFallback(e)) rethrow;
       appLogger.w('Network request failed for $cacheKey, trying cache', error: e);
       final cached = await cache.get(scope, cacheKey);
+      ensureAuthenticationSession(session);
       if (cached != null) return parseCache(cached);
       rethrow;
     }
@@ -1093,23 +1113,29 @@ mixin MediaServerCacheMixin implements MediaServerClient {
     required T? Function(dynamic cachedData) parseCache,
     required T? Function(MediaServerResponse response) parseResponse,
     bool cacheResponse = true,
+    Object? requestSession,
   }) async {
+    final session = requestSession ?? authenticationSessionId;
+    ensureAuthenticationSession(session);
     final cached = await cache.get(cacheScope, cacheKey);
+    ensureAuthenticationSession(session);
     if (cached != null) return parseCache(cached);
     if (isOfflineMode) return null;
     final response = await networkCall();
+    ensureAuthenticationSession(session);
     throwIfHttpError(response);
     final parsed = parseResponse(response);
     if (cacheResponse) {
-      await _putCacheResponse(cacheScope, cacheKey, response.data);
+      await _putCacheResponse(cacheScope, cacheKey, response.data, session);
     }
+    ensureAuthenticationSession(session);
     return parsed;
   }
 
-  Future<void> _putCacheResponse(ServerId cacheScope, String cacheKey, dynamic data) async {
+  Future<void> _putCacheResponse(ServerId cacheScope, String cacheKey, dynamic data, Object session) async {
     try {
       if (data is Map<String, dynamic>) {
-        await cache.put(cacheScope, cacheKey, data);
+        await cache.put(cacheScope, cacheKey, data, isCurrent: () => identical(session, authenticationSessionId));
       } else if (data != null) {
         appLogger.w('Unexpected response type for $cacheKey: ${data.runtimeType}');
       }

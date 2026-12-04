@@ -173,9 +173,9 @@ class WatchTogetherPeerService with KeepaliveMixin {
   bool get isHost => _isHost;
 
   /// Whether currently connected to a session
-  bool get isConnected => _admitted && _channel != null && _connectedPeers.isNotEmpty;
+  bool get isConnected => _admitted && _channel != null;
 
-  List<String> get connectedPeers => _connectedPeers.toList();
+  List<String> get connectedPeers => _admitted ? _connectedPeers.toList() : const [];
 
   /// Generate a short, readable session ID (5 alphanumeric chars)
   static String _generateSessionId() {
@@ -418,10 +418,15 @@ class WatchTogetherPeerService with KeepaliveMixin {
             break;
           }
           appLogger.d('WatchTogether: Setup acknowledged ($type) for ${msg['sessionId']} with peers: $peers');
-          for (final peerId in peers) {
-            if (_connectedPeers.add(peerId)) {
-              _safeAdd(_peerConnectedController, peerId);
-            }
+          // Only a relay roster can confirm a departure during our own outage.
+          for (final missing in _connectedPeers.difference(peers.toSet())) {
+            _safeAdd(_peerDisconnectedController, missing);
+          }
+          _connectedPeers
+            ..clear()
+            ..addAll(peers);
+          for (final peerId in _connectedPeers) {
+            _safeAdd(_peerConnectedController, peerId);
           }
           _safeAdd(_connectionStateController, true);
           if (_setupCompleter case final completer? when !completer.isCompleted) {
@@ -443,7 +448,6 @@ class WatchTogetherPeerService with KeepaliveMixin {
           appLogger.d('WatchTogether: Peer joined: $peerId');
           _connectedPeers.add(peerId);
           _safeAdd(_peerConnectedController, peerId);
-          _safeAdd(_connectionStateController, true);
 
         case RelayProtocol.peerLeft:
           if (!_admitted) break;
@@ -451,9 +455,6 @@ class WatchTogetherPeerService with KeepaliveMixin {
           appLogger.d('WatchTogether: Peer left: $peerId');
           _connectedPeers.remove(peerId);
           _safeAdd(_peerDisconnectedController, peerId);
-          if (_connectedPeers.isEmpty) {
-            _safeAdd(_connectionStateController, false);
-          }
 
         case RelayProtocol.message:
           if (!_admitted) break;
@@ -605,10 +606,6 @@ class WatchTogetherPeerService with KeepaliveMixin {
     if (channel != null) unawaited(channel.sink.close());
     _clearHostTransferEligibility(resetFeature: true);
 
-    for (final peerId in _connectedPeers.toList()) {
-      _safeAdd(_peerDisconnectedController, peerId);
-    }
-    _connectedPeers.clear();
     _safeAdd(_connectionStateController, false);
 
     if (shouldReconnect && !_disposed && _sessionId != null) {

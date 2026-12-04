@@ -3,6 +3,10 @@ import 'package:plezy/utils/stream_buffer_sizing.dart';
 
 void main() {
   group('nextPowerOfTwo', () {
+    test('saturates when the rounded value would exceed a native int', () {
+      expect(nextPowerOfTwo(0x7fffffffffffffff), 1 << 62);
+    });
+
     test('rounds up to the next power of two', () {
       expect(nextPowerOfTwo(1), 1);
       expect(nextPowerOfTwo(2), 2);
@@ -58,6 +62,12 @@ void main() {
 
     test('clamps to the 128MiB ceiling for very high bitrates', () {
       expect(networkStreamRingBytes(container: 'mov', bitrateKbps: 400000), 128 * 1024 * 1024);
+    });
+
+    test('caps a pathological bitrate before converting it to bytes', () {
+      for (final cap in [maxStreamRingBytes, 32000000]) {
+        expect(networkStreamRingBytes(container: 'mkv', bitrateKbps: 0x7fffffffffffffff, maxBytes: cap), cap);
+      }
     });
 
     test('respects a lower Android heap cap, including the unknown-bitrate path', () {

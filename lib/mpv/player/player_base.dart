@@ -191,7 +191,18 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
   // resume its activity without another file-loaded. Keep that identity until
   // an actual stop/error/replacement, independently of the completion latch.
   int? _playbackActivitySourceId;
-  int? _rollbackPlaybackActivitySourceId;
+  ({int? source, int? activity, bool ready, bool awaitingLoaded})? _outgoingSource;
+  int _openGeneration = 0;
+
+  @protected
+  int beginMediaRequest() => ++_openGeneration;
+
+  @protected
+  bool isCurrentMediaRequest(int generation) => generation == _openGeneration && !disposed;
+
+  @protected
+  bool canRestoreOpen(int generation) => generation == _openGeneration && _outgoingSource != null;
+
   bool _activeSourceReadyEmitted = false;
   final Set<int> _retiredSourceIds = {};
 
@@ -749,11 +760,12 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
         break;
 
       case 'start-file':
-        _deferringTrackList = false;
         if (sourceId != null && _retiredSourceIds.contains(sourceId)) {
           appLogger.d('[$logPrefix] ignoring late start-file for ended source $sourceId');
           break;
         }
+        _outgoingSource = null;
+        _deferringTrackList = false;
         _activeSourceId = sourceId;
         _playbackActivitySourceId = sourceId;
         setPlaybackActivity(null);
@@ -775,10 +787,12 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
         // Once the first terminal event clears [_activeSourceId], a delayed
         // duplicate still carries the old source id. Strict equality rejects
         // it even while no source is active.
-        if (sourceId != null && sourceId != _activeSourceId) break;
+        if (sourceId != null && sourceId != _activeSourceId) {
+          if (_outgoingSource?.source == sourceId) _outgoingSource = null;
+          break;
+        }
         final loadAbandoned = _primaryMediaLoadStarted && !_primaryFileLoaded;
         _primaryMediaLoadStarted = false;
-        setSeekable(false);
         final rawReason = data?['reason'];
         final reason = switch (rawReason) {
           0 => 'eof',
@@ -796,6 +810,8 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
         );
         if (reason == 'eof') {
           _emitCompletion(true);
+          // Media3 keeps this MediaItem installed at a natural, seekable EOF.
+          if (data?['canSeekAfterEof'] == true) break;
         } else if (reason == 'error') {
           fileLoadFailedController.add(null);
           final rawMessage = data?['message'];
@@ -820,6 +836,7 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
             '${_lastErrorLogText == null ? '' : ' lastError=$_lastErrorLogText'}',
           );
         }
+        setSeekable(false);
         final endedSourceId = _activeSourceId ?? sourceId;
         if (reason != 'eof') _playbackActivitySourceId = null;
         if (endedSourceId != null) _retiredSourceIds.add(endedSourceId);
@@ -840,6 +857,7 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
           _activeSourceId = sourceId;
           _playbackActivitySourceId = sourceId;
         }
+        _outgoingSource = null;
         _primaryFileLoaded = true;
         _awaitingFileLoadedAfterOpen = false;
         // ExoPlayer reports no start-file: its media-item transition is the
@@ -1391,6 +1409,25 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
   @override
   Duration get timelineOffset => Duration(milliseconds: _timelineOffsetMs);
 
+  @protected
+  void retireActiveSource() {
+    final outgoingSourceId = _activeSourceId;
+    if (outgoingSourceId != null) _retiredSourceIds.add(outgoingSourceId);
+    _activeSourceId = null;
+    _playbackActivitySourceId = null;
+    _activeSourceReadyEmitted = false;
+  }
+
+  @protected
+  void confirmStoppedSource() {
+    retireActiveSource();
+    _outgoingSource = null;
+    setPlaybackActivity(null);
+    if (_state.playing) handlePropertyChange('pause', true);
+    if (_state.buffering) handlePropertyChange('paused-for-cache', false);
+    setSeekable(false);
+  }
+
   /// Install a freshly opened source at [position] (timeline time).
   ///
   /// An in-place reload — dead-stream recovery, a quality/version switch, a
@@ -1398,18 +1435,19 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
   /// [runSeek], so this is the second way it can move discontinuously.
   @protected
   void resetPlaybackProgress(Duration position) {
+    _outgoingSource = (
+      source: _activeSourceId,
+      activity: _playbackActivitySourceId,
+      ready: _activeSourceReadyEmitted,
+      awaitingLoaded: _awaitingFileLoadedAfterOpen,
+    );
     _positionMs = position.inMilliseconds;
     _completionEmittedForActiveFile = false;
     _awaitingFileLoadedAfterOpen = true;
     // A reload invalidates the outgoing backend source immediately. Waiting
     // for the new start-file/file-loaded leaves a window in which a delayed
     // EOF from the old file can complete the file it replaced.
-    final outgoingSourceId = _activeSourceId;
-    if (outgoingSourceId != null) _retiredSourceIds.add(outgoingSourceId);
-    _activeSourceId = null;
-    _rollbackPlaybackActivitySourceId = _playbackActivitySourceId;
-    _playbackActivitySourceId = null;
-    _activeSourceReadyEmitted = false;
+    retireActiveSource();
     // A source is being installed at this position; nothing has been reported
     // about it yet, and its predecessor's position says nothing about it.
     // Neither does its predecessor's rendered frame: `open()` resolves before
@@ -1455,8 +1493,13 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
     final restoredPosition = position ?? snapshot.position;
     _positionMs = restoredPosition.inMilliseconds;
     _completionEmittedForActiveFile = snapshot.completed;
-    _awaitingFileLoadedAfterOpen = false;
-    _playbackActivitySourceId = _rollbackPlaybackActivitySourceId;
+    final outgoing = _outgoingSource!;
+    _outgoingSource = null;
+    _awaitingFileLoadedAfterOpen = outgoing.awaitingLoaded;
+    _activeSourceId = outgoing.source;
+    _retiredSourceIds.remove(outgoing.source);
+    _playbackActivitySourceId = outgoing.activity;
+    _activeSourceReadyEmitted = outgoing.ready;
     _state = _state.copyWith(
       completed: snapshot.completed,
       playbackActivity: snapshot.playbackActivity,
@@ -1822,11 +1865,11 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
     try {
       await seekFn();
       final duration = _state.duration;
-      if (duration <= Duration.zero || position < duration) {
+      if (identical(_activeSeekGroup, group) && (duration <= Duration.zero || position < duration)) {
         // Seeking out of EOF makes a later arrival a new end, not a duplicate.
         // The backend normally publishes eof-reached=false as well; this
         // covers backends that omit that edge on seek.
-        _completionEmittedForActiveFile = false;
+        if (_completionEmittedForActiveFile) _emitCompletion(false);
       }
       settle(landed: true);
     } on PlatformException catch (e) {

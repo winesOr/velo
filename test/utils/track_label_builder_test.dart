@@ -9,6 +9,14 @@ void main() {
     });
   });
 
+  test('metadata strips only matching quote pairs', () {
+    expect(cleanTrackMetadataValue("title='"), "'");
+    expect(cleanTrackMetadataValue('lang="'), '"');
+    expect(cleanTrackMetadataValue("'commentary\""), "'commentary\"");
+    expect(cleanTrackMetadataValue("lang='en'"), 'en');
+    expect(cleanTrackMetadataValue('""'), isNull);
+  });
+
   group('titleSaysForced', () {
     test('matches the forced token anywhere in the title', () {
       expect(titleSaysForced('Forced'), isTrue);

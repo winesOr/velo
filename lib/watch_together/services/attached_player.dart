@@ -121,7 +121,8 @@ class AttachedPlayer {
     _remoteSeek = null;
   }
 
-  /// User-initiated play/pause transitions (command acks are filtered out).
+  /// Changes in play intent (mpv pause / ExoPlayer playWhenReady), excluding command acks.
+  /// Buffer stalls arrive independently on [bufferingChanges].
   Stream<bool> get playingIntents => _playingIntentsController.stream;
 
   /// Playing transitions consumed as command acknowledgements — including

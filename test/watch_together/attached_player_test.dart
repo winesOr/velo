@@ -264,6 +264,22 @@ void main() {
   });
 
   group('signals and snapshots', () {
+    test('buffer stalls preserve play intent and a pause during the stall remains an intent', () {
+      fakeAsync((async) {
+        final (attached, player, _) = build(async, playing: true);
+        final intents = <bool>[];
+        attached.playingIntents.listen(intents.add);
+        player.emitBuffering(true);
+        async.flushMicrotasks();
+        expect(intents, isEmpty);
+        player.emitPlaying(false);
+        player.emitBuffering(false);
+        async.flushMicrotasks();
+        expect(intents, [false]);
+        attached.dispose();
+      });
+    });
+
     test('forwards buffering transitions and playback-restart signals', () {
       fakeAsync((async) {
         final (attached, player, _) = build(async);

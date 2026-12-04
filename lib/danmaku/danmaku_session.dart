@@ -34,9 +34,11 @@ class DanmakuSession extends ChangeNotifier {
   DanmakuSettings _settings = const DanmakuSettings();
   final Map<String, DanmakuMatchMemory> _runtimeMemories = {};
   final Set<String> _unpersistedMemories = {};
+  // A picker can retain a result after reload cleared the session's candidates.
+  final _resultEndpoints = Expando<String>();
   Future<void>? _initialization;
   bool _isInitialized = false;
-  Future<void> _writes = Future.value();
+  Future<void>? _writes;
   DanmakuMatchContext? _context;
   int _generation = 0;
   int _contextGeneration = 0;
@@ -98,42 +100,61 @@ class DanmakuSession extends ChangeNotifier {
     }();
   }
 
+  Future<void> _enqueueWrite(Future<void> Function() run) {
+    final previous = _writes;
+    final operation = previous == null ? run() : previous.then((_) => run());
+    // Keep a failed write visible to its caller without poisoning later saves.
+    late final Future<void> tail;
+    tail = operation.then<void>((_) {}, onError: (Object _, StackTrace _) {}).whenComplete(() {
+      if (identical(_writes, tail)) _writes = null;
+    });
+    _writes = tail;
+    return operation;
+  }
+
   /// Re-reads the encrypted settings resource after an out-of-process import,
   /// such as the QR sync receiver. Queued edits finish first so a late reload
   /// cannot overwrite them.
   Future<void> reload() {
-    final operation = _writes.then((_) async {
+    return _enqueueWrite(() async {
       await initialize();
-      final previous = _settings;
       final next = await _repository.load();
-      _settings = next;
+      _installSettings(next);
       if (_repository.recoveredCorruptData) error = 'settings_invalid';
-
-      final selectedId = _selectedSourceId;
-      final selected = next.sources.where((source) => source.id == selectedId).firstOrNull;
-      final previousSelected = previous.sources.where((source) => source.id == selectedId).firstOrNull;
-      if (selectedId != null &&
-          (selected == null || !selected.enabled || selected.baseUrl != previousSelected?.baseUrl)) {
-        _selectedSourceId = null;
-        _manualSelection = false;
-        _offsetMs = 0;
-        _episodeOffset = 0;
-        _invalidateRequests();
-        _clearData();
-      } else if (selectedId == null) {
-        _restoreMemory();
-        _rebuildEffective();
-      } else {
-        _rebuildEffective();
-      }
+      if (_selectedSourceId == null) _restoreMemory();
+      _rebuildEffective();
       notifyListeners();
     });
-    _writes = operation.then<void>((_) {}, onError: (Object _, StackTrace _) {});
-    return operation;
+  }
+
+  void _installSettings(DanmakuSettings next, {bool keepSelectedSource = false}) {
+    final enabledEndpoints = {
+      for (final source in next.sources)
+        if (source.enabled) source.id: source.baseUrl,
+    };
+    final invalid = {
+      for (final source in _settings.sources)
+        if (source.enabled && enabledEndpoints[source.id] != source.baseUrl) source.id,
+    };
+    _settings = next;
+    if (invalid.isEmpty) return;
+    _runtimeMemories.removeWhere((_, memory) => invalid.contains(memory.sourceId));
+    _unpersistedMemories.retainWhere(_runtimeMemories.containsKey);
+    // Also cancel searches that have not selected a source yet.
+    _invalidateRequests();
+    if (invalid.contains(_selectedSourceId) || invalid.contains(_currentHit?.sourceId)) {
+      if (!keepSelectedSource || !enabledEndpoints.containsKey(_selectedSourceId)) {
+        _selectedSourceId = null;
+        _manualSelection = false;
+      }
+      _offsetMs = 0;
+      _episodeOffset = 0;
+      _clearData();
+    }
   }
 
   Future<void> _mutate(DanmakuSettings Function(DanmakuSettings) change) {
-    final operation = _writes.then((_) async {
+    return _enqueueWrite(() async {
       await initialize();
       final next = change(_settings);
       if (identical(next, _settings)) return;
@@ -141,14 +162,11 @@ class DanmakuSession extends ChangeNotifier {
       final filtersChanged =
           next.mergeDuplicates != _settings.mergeDuplicates ||
           !listEquals(next.blockedKeywords, _settings.blockedKeywords);
-      _settings = next;
+      _installSettings(next, keepSelectedSource: true);
       if (filtersChanged) _rebuildEffective();
       if (error == 'settings_invalid') error = null;
       notifyListeners();
     });
-    // Keep a failed write visible to its caller without poisoning later saves.
-    _writes = operation.then<void>((_) {}, onError: (Object _, StackTrace _) {});
-    return operation;
   }
 
   Future<void> updateStyle({
@@ -214,10 +232,9 @@ class DanmakuSession extends ChangeNotifier {
     final endpoint = DanmakuEndpoint(source.baseUrl);
     if (source.id.isEmpty || source.name.trim().isEmpty) throw const FormatException('invalid_source');
     final normalized = source.copyWith(name: source.name.trim(), baseUrl: endpoint.baseUrl);
-    var changedAddress = false;
     await _mutate((settings) {
       final previous = settings.sources.where((s) => s.id == source.id).firstOrNull;
-      changedAddress = previous != null && previous.baseUrl != normalized.baseUrl;
+      final changedAddress = previous != null && previous.baseUrl != normalized.baseUrl;
       final next = [...settings.sources];
       final index = next.indexWhere((s) => s.id == source.id);
       if (index < 0) {
@@ -241,20 +258,6 @@ class DanmakuSession extends ChangeNotifier {
         memories: changedAddress ? _withoutSource(settings.memories, source.id) : null,
       );
     });
-    if (changedAddress || !normalized.enabled) {
-      _runtimeMemories.removeWhere((_, memory) => memory.sourceId == source.id);
-      _invalidateRequests();
-      if (_currentHit?.sourceId == source.id || _selectedSourceId == source.id) {
-        _clearData();
-        _offsetMs = 0;
-        _episodeOffset = 0;
-      }
-      if (!normalized.enabled && _selectedSourceId == source.id) {
-        _selectedSourceId = null;
-        _manualSelection = false;
-      }
-      notifyListeners();
-    }
   }
 
   Future<bool> hasSourceCredentials(String id) async {
@@ -270,17 +273,6 @@ class DanmakuSession extends ChangeNotifier {
         memories: _withoutSource(settings.memories, id),
       ),
     );
-    _runtimeMemories.removeWhere((_, memory) => memory.sourceId == id);
-    // A search can still be in flight before there is a selected/current source.
-    _invalidateRequests();
-    if (_currentHit?.sourceId == id || _selectedSourceId == id) {
-      _selectedSourceId = null;
-      _manualSelection = false;
-      _offsetMs = 0;
-      _episodeOffset = 0;
-      _clearData();
-    }
-    notifyListeners();
   }
 
   Future<void> reorderSources(List<String> ids) => _mutate((settings) {
@@ -378,6 +370,9 @@ class DanmakuSession extends ChangeNotifier {
           failures[source.id] = 'no_candidates';
           continue;
         }
+        for (final anime in results) {
+          _resultEndpoints[anime] = source.baseUrl;
+        }
         candidates = List.unmodifiable(results);
         sourceFailures = Map.unmodifiable(failures);
         loading = false;
@@ -402,11 +397,11 @@ class DanmakuSession extends ChangeNotifier {
     final owner = _contextGeneration;
     await initialize();
     if (owner != _contextGeneration) return const [];
-    final generation = ++_generation;
-    final source = _source(anime.sourceId);
+    final source = _source(anime.sourceId, anime);
     if (_manualSelection && anime.sourceId != _selectedSourceId) {
       throw const DanmakuApiException('source_mismatch');
     }
+    final generation = ++_generation;
     _prepareSource(source.id);
     final client = _clientFactory(source, _settings.credentials[source.id]);
     loading = true;
@@ -415,6 +410,9 @@ class DanmakuSession extends ChangeNotifier {
     try {
       final hits = await client.bangumi(anime);
       if (generation != _generation) return const [];
+      for (final hit in hits) {
+        _resultEndpoints[hit] = source.baseUrl;
+      }
       return hits;
     } catch (failure) {
       if (generation != _generation) return const [];
@@ -452,6 +450,7 @@ class DanmakuSession extends ChangeNotifier {
         sources.any((s) => s.id == memory.sourceId && s.enabled) &&
         (!_manualSelection || _selectedSourceId == memory.sourceId)) {
       work = DanmakuAnime(sourceId: memory.sourceId, animeId: memory.animeId, title: memory.animeTitle);
+      _resultEndpoints[work] = _source(memory.sourceId).baseUrl;
     }
     final skipped = <String>{};
     final failures = <String, String>{};
@@ -507,9 +506,9 @@ class DanmakuSession extends ChangeNotifier {
     final owner = _contextGeneration;
     await initialize();
     if (owner != _contextGeneration) return;
-    final generation = ++_generation;
-    final source = _source(hit.sourceId);
+    final source = _source(hit.sourceId, hit);
     if (_manualSelection && hit.sourceId != _selectedSourceId) throw const DanmakuApiException('source_mismatch');
+    final generation = ++_generation;
     _prepareSource(source.id);
     final client = _clientFactory(source, _settings.credentials[source.id]);
     _clearData();
@@ -689,10 +688,14 @@ class DanmakuSession extends ChangeNotifier {
     dataVersion++;
   }
 
-  DanmakuSource _source(String id) => sources.firstWhere(
-    (s) => s.id == id && s.enabled,
-    orElse: () => throw const DanmakuApiException('source_unavailable'),
-  );
+  DanmakuSource _source(String id, [Object? result]) {
+    final endpoint = result == null ? null : _resultEndpoints[result];
+    return sources.firstWhere(
+      (source) => source.id == id && source.enabled && (endpoint == null || source.baseUrl == endpoint),
+      orElse: () => throw const DanmakuApiException('source_unavailable'),
+    );
+  }
+
   static Map<String, DanmakuMatchMemory> _withoutSource(Map<String, DanmakuMatchMemory> memories, String id) =>
       Map.fromEntries(memories.entries.where((entry) => entry.value.sourceId != id));
   static String _safeError(Object failure) => failure is DanmakuApiException ? failure.toString() : 'operation_failed';

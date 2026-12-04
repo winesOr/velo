@@ -578,7 +578,12 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
         );
         if (!isCurrentReload()) return MediaReloadOutcome.superseded;
 
-        final playbackResolver = PlaybackSourceResolver(serverManager: serverManager, database: database);
+        final playbackResolver = PlaybackSourceResolver(
+          serverManager: serverManager,
+          database: database,
+          activeProfileId: _playbackProfileId,
+          clientScopeId: _playbackAccountScopes[metadata.serverId],
+        );
         await stoppedProgressFuture;
         if (!isCurrentReload()) return MediaReloadOutcome.superseded;
         final playbackContext = await playbackResolver.resolve(

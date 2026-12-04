@@ -12,6 +12,7 @@ import 'package:plezy/danmaku/danmaku_settings_repository.dart';
 import 'package:plezy/danmaku/danmaku_source.dart';
 import 'package:plezy/services/credential_vault.dart';
 import 'package:plezy/services/settings_service.dart';
+import 'package:plezy/services/sync_pairing/sync_pairing_protocol.dart';
 import 'package:plezy/services/sensitive_prefs.dart';
 
 import '../test_helpers/prefs.dart';
@@ -534,6 +535,92 @@ void main() {
     expect(session.sources.map((source) => source.id), ['b']);
     expect(session.selectedSourceId, isNull);
     expect(session.comments, isEmpty);
+  });
+
+  for (final remember in [true, false]) {
+    test('QR gateway replacement discards old matches and picker results (remember=$remember)', () async {
+      final store = MemoryStore();
+      final newRequests = <String>[];
+      final searchStarted = Completer<void>();
+      final releaseSearch = Completer<void>();
+      final session = DanmakuSession.forTesting(
+        repository: store.repository(),
+        clientFactory: (source, credentials) {
+          if (source.baseUrl == sourceA.baseUrl) return fixtureClient(source, credentials);
+          return DanmakuApiClient(
+            baseUrl: source.baseUrl,
+            sourceId: source.id,
+            httpClient: MockClient((request) async {
+              final path = request.url.path;
+              newRequests.add(path);
+              if (path.endsWith('/search/anime')) {
+                searchStarted.complete();
+                await releaseSearch.future;
+                return http.Response('{"animes":[{"animeId":8,"animeTitle":"Title"}]}', 200);
+              }
+              if (path.endsWith('/bangumi/8')) {
+                return http.Response('{"bangumi":{"episodes":[{"episodeId":82,"episodeNumber":"2"}]}}', 200);
+              }
+              return http.Response('{"comments":[]}', 200);
+            }),
+          );
+        },
+      );
+      addTearDown(session.dispose);
+      await session.saveSource(sourceA);
+      session.setMediaContext(context());
+      final oldWork = (await session.search('Title')).single;
+      final oldHit = (await session.episodes(oldWork)).first;
+      await session.loadEpisode(oldHit, remember: remember);
+      // Switch to a different series before import. The old mapping still
+      // exists in memory, even though there is no selected source now.
+      session.setMediaContext(context(series: 'other'));
+      final imported = SyncableDanmaku(
+        sources: [sourceA.copyWith(baseUrl: 'https://replacement.example')],
+        credentials: {},
+      );
+      final repository = store.repository();
+      await repository.save(imported.mergeInto(await repository.load()));
+      await session.reload();
+      session.setMediaContext(context(item: 'next', episode: 2));
+      expect(session.selectedSourceId, isNull);
+      final matching = session.autoMatch();
+      await searchStarted.future;
+      await expectLater(session.episodes(oldWork), throwsA(isA<DanmakuApiException>()));
+      await expectLater(session.loadEpisode(oldHit), throwsA(isA<DanmakuApiException>()));
+      expect(newRequests.map((p) => p.split('/').last), ['anime']);
+      releaseSearch.complete();
+      expect(await matching, isTrue);
+      expect(newRequests.map((p) => p.split('/').last), ['anime', '8', '82']);
+      expect((await repository.load()).memories[context().memoryKey]?.animeId, '8');
+    });
+  }
+
+  test('QR reload discards a late search even before a source is selected', () async {
+    final store = MemoryStore();
+    final started = Completer<void>();
+    final response = Completer<http.Response>();
+    final session = DanmakuSession.forTesting(
+      repository: store.repository(),
+      clientFactory: (source, _) => DanmakuApiClient(
+        baseUrl: source.baseUrl,
+        sourceId: source.id,
+        httpClient: MockClient((_) {
+          started.complete();
+          return response.future;
+        }),
+      ),
+    );
+    addTearDown(session.dispose);
+    await session.saveSource(sourceA);
+    final search = session.search('Title');
+    await started.future;
+    final repository = store.repository();
+    await repository.save(DanmakuSettings(sources: [sourceA.copyWith(baseUrl: 'https://other.example')]));
+    await session.reload();
+    response.complete(http.Response('{"animes":[{"animeId":4,"animeTitle":"Old title"}]}', 200));
+    expect(await search, isEmpty);
+    expect(session.candidates, isEmpty);
   });
 
   test('automatic failure report retains earlier source when the last source has no candidate', () async {

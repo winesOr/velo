@@ -330,6 +330,32 @@ void main() {
     expect(relay.messages.single.single['sessionId'], code);
   });
 
+  test('last guest leaving changes the roster while the host remains connected', () async {
+    late final _RelayServer relay;
+    relay = await relayWith((_, socket, message) {
+      relay.send(socket, {
+        'type': 'created',
+        'sessionId': message['sessionId'],
+        'hostPeerId': message['peerId'],
+        'reconnectToken': message['reconnectToken'],
+        'protocolVersion': 2,
+        'peers': ['guest'],
+      });
+    });
+    final service = serviceFor(relay);
+    final connections = <bool>[];
+    final subscription = service.onConnectionStateChanged.listen(connections.add);
+    addTearDown(subscription.cancel);
+    await service.createSession(sessionId: 'solo');
+    final left = service.onPeerDisconnected.first;
+    relay.send(relay.sockets.single, {'type': 'peerLeft', 'peerId': 'guest'});
+    expect(await left.timeout(const Duration(seconds: 2)), 'guest');
+    await Future<void>.delayed(Duration.zero);
+    expect(service.connectedPeers, isEmpty);
+    expect(service.isConnected, isTrue);
+    expect(connections, [true]);
+  });
+
   test('guest reconnect sends its retained capability', () async {
     late final _RelayServer relay;
     relay = await relayWith((_, socket, message) {
@@ -346,6 +372,9 @@ void main() {
       }
     });
     final service = serviceFor(relay);
+    final departures = <String>[];
+    final subscription = service.onPeerDisconnected.listen(departures.add);
+    addTearDown(subscription.cancel);
     final reconnected = Completer<void>();
     service.onReconnected = reconnected.complete;
 
@@ -371,6 +400,7 @@ void main() {
       },
     ]);
     expect(service.hostPeerId, _relayHostId);
+    expect(departures, isEmpty, reason: 'Local transport loss cannot confirm the host left');
   });
 
   test('guest reconnect adopts a host transfer it was offline for', () async {

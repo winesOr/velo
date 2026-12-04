@@ -46,6 +46,7 @@ class PlaybackProgressTracker {
 
   /// Service for queuing offline progress updates
   final OfflineWatchSyncService? offlineWatchService;
+  final OfflineWatchOwner? offlineWatchOwner;
 
   /// Queue the latest progress locally if online reporting fails. Used for
   /// downloaded/local playback where playback can continue without a server.
@@ -218,6 +219,7 @@ class PlaybackProgressTracker {
     required this.player,
     this.isOffline = false,
     this.offlineWatchService,
+    this.offlineWatchOwner,
     this.queueOnOnlineFailure = false,
     this.playMethod,
     this.playSessionId,
@@ -866,6 +868,7 @@ class PlaybackProgressTracker {
     }
 
     await offlineWatchService!.queueProgressUpdate(
+      owner: offlineWatchOwner,
       serverId: ServerId(serverId),
       itemId: metadata.id,
       viewOffset: position.inMilliseconds,

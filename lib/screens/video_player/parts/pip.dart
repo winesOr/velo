@@ -88,6 +88,7 @@ extension _VideoPlayerPipMethods on VideoPlayerScreenState {
   }
 
   Future<void> _updateAutoPipState({required bool isPlaying}) async {
+    final request = ++_autoPipRequest;
     if (!_pipInitialized) return;
 
     if (!isPlaying) {
@@ -95,7 +96,17 @@ extension _VideoPlayerPipMethods on VideoPlayerScreenState {
       return;
     }
 
+    final currentPlayer = player;
+    if (currentPlayer == null || !_playbackIntentShouldPlay) return;
+    final generation = _transitionGate.generation;
     final dims = await _getVideoDimensions();
+    if (request != _autoPipRequest ||
+        !_pipInitialized ||
+        !_isCurrentPlaybackGeneration(generation, currentPlayer) ||
+        !_playbackIntentShouldPlay ||
+        !currentPlayer.state.playing) {
+      return;
+    }
     await PipService.setAutoPipReady(ready: true, width: dims.$1, height: dims.$2);
   }
 

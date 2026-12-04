@@ -29,6 +29,7 @@ class _FakeWatchTogetherPeerService extends WatchTogetherPeerService {
     this.releaseError,
     this.releaseBarrier,
     this.admittedAsHost,
+    this.admissionBarrier,
   }) : _hostConnected = hostInitiallyConnected;
 
   final int sequence;
@@ -36,6 +37,7 @@ class _FakeWatchTogetherPeerService extends WatchTogetherPeerService {
   final Object? releaseError;
   final Future<void>? releaseBarrier;
   final bool? admittedAsHost;
+  final Future<void>? admissionBarrier;
   final _peerConnectedController = StreamController<String>.broadcast();
   final _peerDisconnectedController = StreamController<String>.broadcast();
   final _messageController = StreamController<SyncMessage>.broadcast();
@@ -116,21 +118,22 @@ class _FakeWatchTogetherPeerService extends WatchTogetherPeerService {
   ];
 
   @override
-  Future<String> createSession({String? sessionId}) {
+  Future<String> createSession({String? sessionId}) async {
+    if (admissionBarrier != null) await admissionBarrier;
     _sessionId = (sessionId ?? 'ROOM$sequence').toUpperCase();
     _myPeerId = 'wt-$_sessionId';
     _isHost = admittedAsHost ?? true;
     _hostPeerId = _isHost ? _myPeerId : 'resumed-host';
-    return Future.value(_sessionId);
+    return _sessionId!;
   }
 
   @override
-  Future<void> joinSession(String sessionId) {
+  Future<void> joinSession(String sessionId) async {
+    if (admissionBarrier != null) await admissionBarrier;
     _sessionId = sessionId.toUpperCase();
     _myPeerId = 'guest-$sequence';
     _isHost = admittedAsHost ?? false;
     _hostPeerId = _isHost ? _myPeerId : 'wt-$_sessionId';
-    return Future.value();
   }
 
   @override
@@ -229,6 +232,7 @@ class _FakePeerServiceFactory {
     this.releaseError,
     this.releaseBarrier,
     this.admittedAsHost,
+    this.admissionBarrier,
   });
 
   final bool hostInitiallyConnected;
@@ -236,6 +240,7 @@ class _FakePeerServiceFactory {
   final Object? releaseError;
   final Future<void>? releaseBarrier;
   final bool? admittedAsHost;
+  final Future<void>? admissionBarrier;
   final List<_FakeWatchTogetherPeerService> services = [];
   WatchTogetherPeerService call({WatchTogetherRelayEndpoint? endpoint}) {
     final service = _FakeWatchTogetherPeerService(
@@ -245,6 +250,7 @@ class _FakePeerServiceFactory {
       releaseError: releaseError,
       releaseBarrier: releaseBarrier,
       admittedAsHost: admittedAsHost,
+      admissionBarrier: admissionBarrier,
     );
     services.add(service);
     return service;
@@ -568,6 +574,66 @@ void main() {
   });
 
   group('WatchTogetherProvider — reconnect recovery', () {
+    for (final create in [true, false]) {
+      test('cancelled ${create ? 'create' : 'join'} releases a late admission exactly once', () async {
+        final ack = Completer<void>();
+        final factory = _FakePeerServiceFactory(admissionBarrier: ack.future);
+        final provider = WatchTogetherProvider(peerServiceFactory: factory.call);
+        addTearDown(provider.dispose);
+        final endpoint = WatchTogetherRelayEndpoint.defaultEndpoint;
+        final request = Object();
+        final admission = create
+            ? provider.createSession(
+                controlMode: ControlMode.anyone,
+                relayEndpoint: endpoint,
+                admissionRequest: request,
+              )
+            : provider.joinSession('guest1', relayEndpoint: endpoint, admissionRequest: request);
+        final rejected = expectLater(admission, throwsStateError);
+        await _flushProviderEvents();
+        final service = factory.services.single;
+        provider.cancelAdmission(request);
+        expect(service.releaseCalls, 0);
+        ack.complete();
+        await rejected;
+        expect(service.releaseCalls, 1);
+        expect(service.isDisposed, isTrue);
+        expect(provider.isInSession, isFalse);
+        await provider.joinSession('guest1', relayEndpoint: endpoint, admissionRequest: Object());
+        provider.cancelAdmission(request);
+        expect(provider.isConnected, isTrue);
+      });
+    }
+
+    test('host replays an empty room after reconnect and for guest state requests', () async {
+      final factory = _FakePeerServiceFactory();
+      final provider = WatchTogetherProvider(peerServiceFactory: factory.call);
+      addTearDown(provider.dispose);
+      await provider.createSession(
+        controlMode: ControlMode.anyone,
+        relayEndpoint: WatchTogetherRelayEndpoint.defaultEndpoint,
+      );
+      final service = factory.services.single;
+      provider.selectMedia(
+        ratingKey: 'movie',
+        serverId: ServerId('server'),
+        mediaTitle: 'Movie',
+        position: Duration.zero,
+        rate: 1,
+        lease: provider.capturePlaybackLease(selection: true),
+      );
+      service.emitConnectionState(false);
+      await _flushProviderEvents();
+      provider.endMedia();
+      service.broadcasts.clear();
+      service.reconnect();
+      expect(service.broadcasts.last.type, SyncMessageType.hostExitedPlayer);
+      service.emitMessage(SyncMessage.requestState(peerId: 'guest'));
+      await _flushProviderEvents();
+      expect(service.directMessages.last.$1, 'guest');
+      expect(service.directMessages.last.$2.type, SyncMessageType.hostExitedPlayer);
+    });
+
     test('lobby shows actual transport loss and recovery, and leaving cancels observation', () async {
       final factory = _FakePeerServiceFactory();
       final provider = WatchTogetherProvider(peerServiceFactory: factory.call);
@@ -740,6 +806,30 @@ void main() {
 
       await provider.leaveSession();
       provider.dispose();
+    });
+
+    test('local transport outage longer than host grace recovers without a host exit', () {
+      fakeAsync((async) {
+        final factory = _FakePeerServiceFactory();
+        final provider = WatchTogetherProvider(peerServiceFactory: factory.call);
+        var exits = 0;
+        provider.onHostExitedPlayer = () => exits++;
+        unawaited(provider.joinSession('room', relayEndpoint: WatchTogetherRelayEndpoint.defaultEndpoint));
+        async.flushMicrotasks();
+        final service = factory.services.single;
+        service.emitError(_transportError());
+        service.emitConnectionState(false);
+        async.elapse(const Duration(seconds: 20));
+        expect(provider.isWaitingForHostReconnect, isFalse);
+        expect(exits, 0);
+        service.emitConnectionState(true);
+        service.reconnect();
+        async.flushMicrotasks();
+        expect(provider.session?.state, SessionState.connected);
+        expect(provider.isReconnectingRelay, isFalse);
+        provider.dispose();
+        async.flushMicrotasks();
+      });
     });
 
     test('host-loss expiry supersedes a recoverable guest transport error', () {

@@ -98,6 +98,7 @@ class PlayerAndroid extends PlayerBase implements AudioTapControl {
       _usingMpvFallback = true;
       setPlaybackActivity(null);
       if (!wasUsingMpvFallback) {
+        retireActiveSource();
         clearTracks();
       }
       backendSwitchedController.add(null);
@@ -193,7 +194,9 @@ class PlayerAndroid extends PlayerBase implements AudioTapControl {
     Duration timelineOffset = Duration.zero,
   }) async {
     if (disposed) return;
+    final openGeneration = beginMediaRequest();
     await _ensureInitialized();
+    if (!isCurrentMediaRequest(openGeneration)) return;
     final startPosition = media.start ?? timelineOffset;
     final previousState = state;
     final previousPosition = currentPosition;
@@ -211,6 +214,7 @@ class PlayerAndroid extends PlayerBase implements AudioTapControl {
     try {
       // Show the video layer
       await setVisible(true);
+      if (!isCurrentMediaRequest(openGeneration)) return;
 
       await invoke('open', {
         'subtitleGeneration': externalSubtitleGeneration,
@@ -238,7 +242,7 @@ class PlayerAndroid extends PlayerBase implements AudioTapControl {
               .toList(),
       });
     } catch (_) {
-      if (!disposed) {
+      if (!disposed && canRestoreOpen(openGeneration)) {
         configureTimeline(duration: previousTimelineDuration, offset: previousTimelineOffset);
         restorePlaybackProgress(previousState, position: previousPosition);
         restoreTracks(previousState);
@@ -261,8 +265,10 @@ class PlayerAndroid extends PlayerBase implements AudioTapControl {
 
   @override
   Future<void> stop() async {
+    final request = beginMediaRequest();
     await invoke('stop');
-    setSeekable(false);
+    if (!isCurrentMediaRequest(request)) return;
+    confirmStoppedSource();
     await setVisible(false);
   }
 

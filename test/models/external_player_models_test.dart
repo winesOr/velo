@@ -11,6 +11,48 @@ void main() {
   setUp(KnownPlayers.resetForTesting);
   tearDown(KnownPlayers.resetForTesting);
 
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('a custom scheme launches directly even when the OS cannot query its handler', () async {
+    const channel = MethodChannel('plugins.flutter.io/url_launcher');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return call.method == 'launch';
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final scheme = ExternalPlayer.custom(
+      id: 'custom',
+      name: 'Player',
+      type: CustomPlayerType.urlScheme,
+      value: 'player://play?url=',
+    );
+    const url = 'https://example.test/film?a=b&c=d';
+    expect(scheme.usesAndroidVideoIntent, isFalse);
+    expect(await scheme.launch(url), isTrue);
+    expect(calls.single.method, 'launch');
+    expect(Uri.parse((calls.single.arguments as Map)['url'] as String).queryParameters['url'], url);
+    final package = ExternalPlayer.custom(
+      id: 'package',
+      name: 'Player',
+      type: CustomPlayerType.command,
+      value: 'com.example.player',
+    );
+    expect(package.usesAndroidVideoIntent, isTrue);
+    expect(KnownPlayers.androidPackageCandidates(package), ['com.example.player']);
+  });
+
+  test('macOS reports failure when open cannot find the configured application', () async {
+    final player = ExternalPlayer.custom(
+      id: 'missing',
+      name: 'Missing',
+      value: 'plezy-test-missing-app-$pid',
+      type: CustomPlayerType.command,
+    );
+    expect(await player.launch('https://example.invalid/video'), isFalse);
+  }, skip: !Platform.isMacOS);
+
   group('detection failures', () {
     test('a probe that throws lists the player instead of hiding it', () async {
       final installed = await _resolveWith(_FakeProbe.everythingInstalled());
@@ -95,7 +137,7 @@ void main() {
       ]);
     });
 
-    test('iOS asks the same URL-handler question the launcher gates on', () async {
+    test('iOS probes the declared schemes for known players', () async {
       final probe = _FakeProbe(operatingSystem: 'ios');
       await _resolveWith(probe);
 

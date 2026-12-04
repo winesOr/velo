@@ -15,6 +15,9 @@ class MediaVersionPreference {
   /// for matching the equivalent version on sibling episodes.
   final String? signature;
 
+  /// Optional release name (e.g. "Director's Cut") for otherwise identical editions.
+  final String? name;
+
   /// Positional index into the Media list at pick time. Last-resort fallback
   /// and the only field legacy int values carry.
   final int index;
@@ -23,12 +26,13 @@ class MediaVersionPreference {
   /// preference map is pruned. Null on legacy entries (evicted first).
   final int? updatedAt;
 
-  const MediaVersionPreference({this.versionId, this.signature, required this.index, this.updatedAt});
+  const MediaVersionPreference({this.versionId, this.signature, this.name, required this.index, this.updatedAt});
 
   /// Capture [version] (at [index] in its Media list) as a preference.
   factory MediaVersionPreference.forVersion(MediaVersion version, int index) => MediaVersionPreference(
     versionId: version.id.isEmpty ? null : version.id,
     signature: version.signature,
+    name: version.name,
     index: index,
     updatedAt: DateTime.now().millisecondsSinceEpoch,
   );
@@ -39,6 +43,7 @@ class MediaVersionPreference {
       return MediaVersionPreference(
         versionId: raw['id'] as String?,
         signature: raw['sig'] as String?,
+        name: raw['name'] is String ? raw['name'] as String : null,
         index: raw['idx'] is int ? raw['idx'] as int : 0,
         updatedAt: raw['at'] as int?,
       );
@@ -49,6 +54,7 @@ class MediaVersionPreference {
   Map<String, dynamic> toJson() => {
     if (versionId != null) 'id': versionId,
     if (signature != null) 'sig': signature,
+    if (name != null) 'name': name,
     'idx': index,
     if (updatedAt != null) 'at': updatedAt,
   };
@@ -65,8 +71,20 @@ class MediaVersionPreference {
     }
     final sig = signature;
     if (sig != null && sig.isNotEmpty) {
-      final bySignature = MediaVersion.findMatchingIndex(versions, {sig});
-      if (bySignature != null) return bySignature;
+      // Tie-break within each technical match tier by release name and then
+      // the user's original position. Sibling episodes have different ids.
+      final preferred = [
+        if (index >= 0 && index < versions.length) versions[index],
+        for (var i = 0; i < versions.length; i++)
+          if (i != index) versions[i],
+      ];
+      final releaseName = name?.trim().toLowerCase();
+      bool matchesName(MediaVersion version) => version.name?.trim().toLowerCase() == releaseName;
+      final ordered = releaseName == null || releaseName.isEmpty
+          ? preferred
+          : [...preferred.where(matchesName), ...preferred.where((v) => !matchesName(v))];
+      final match = MediaVersion.findMatchingIndex(ordered, {sig});
+      if (match != null) return versions.indexOf(ordered[match]);
     }
     return index >= 0 && index < versions.length ? index : null;
   }

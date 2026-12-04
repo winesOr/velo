@@ -76,6 +76,9 @@ void main() {
                 'episodes': [
                   {'episodeId': 41, 'episodeNumber': '1', 'episodeTitle': 'First'},
                   {'episodeId': 42, 'episodeNumber': 'SP1', 'episodeTitle': 'Special'},
+                  {'episodeId': 43, 'episodeTitle': 'EP12.5 special'},
+                  {'episodeId': 44, 'episodeNumber': 12.5},
+                  {'episodeId': 45, 'episodeTitle': 'EP12. Finale'},
                 ],
               },
             }),
@@ -89,7 +92,7 @@ void main() {
     final hits = await client.bangumi(works.single);
     expect(hits.first.sourceId, 'one');
     expect(hits.first.episodeNumber, 1);
-    expect(hits.last.episodeNumber, isNull);
+    expect(hits.map((hit) => hit.episodeNumber), [1, null, null, null, 12]);
     expect(hits.first.commentCount, isNull);
     await client.fetchCommentsRaw('41', withRelated: false, chConvert: 2);
     expect(requests.last.url.queryParameters, {'withRelated': 'false', 'chConvert': '2'});

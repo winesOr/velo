@@ -341,7 +341,27 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
   /// ArrowDown, an item swap) are already inside a focus session.
   void requestHeaderFocus() => _headerFocusNodes.first.requestFocus();
 
-  void requestTimelineFocus() => _timelineFocusNode.requestFocus();
+  // Called from the header or the skip prompt when moving down.
+  void requestTimelineFocus() {
+    if (_timelineReachable) {
+      _timelineFocusNode.requestFocus();
+    } else if (_playPauseFocusNode.context != null) {
+      requestPlayPauseFocus();
+    }
+  }
+
+  bool get _timelineReachable => _timelineFocusNode.context != null && (!_isLive || _canControl);
+
+  void _navigateUpFromButtons() {
+    if (_timelineReachable) {
+      _timelineFocusNode.requestFocus();
+    } else if (PlatformDetector.isTV()) {
+      widget.onNavigateAboveTimeline?.call();
+    } else {
+      widget.onHideControls?.call();
+    }
+    widget.onFocusActivity?.call();
+  }
 
   KeyEventResult _handleHeaderKeyEvent(FocusNode node, KeyEvent event) {
     if (!event.isActionable) return KeyEventResult.ignored;
@@ -472,7 +492,6 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
   ///
   /// Returns [KeyEventResult.handled] if the key was processed,
   /// [KeyEventResult.ignored] otherwise.
-  /// UP always navigates to timeline.
   KeyEventResult _handleDirectionalNavigation(KeyEvent event, {FocusNode? leftTarget, FocusNode? rightTarget}) {
     if (!event.isActionable) {
       return KeyEventResult.ignored;
@@ -493,8 +512,7 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
     }
 
     if (key == LogicalKeyboardKey.arrowUp) {
-      _timelineFocusNode.requestFocus();
-      widget.onFocusActivity?.call();
+      _navigateUpFromButtons();
       return KeyEventResult.handled;
     }
 
@@ -1006,10 +1024,7 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
                   focusNodes: _trackControlFocusNodes,
                   onFocusChange: _onFocusChange,
                   onNavigateLeft: navigateFromTrackToVolume,
-                  onNavigateUp: () {
-                    _timelineFocusNode.requestFocus();
-                    widget.onFocusActivity?.call();
-                  },
+                  onNavigateUp: _navigateUpFromButtons,
                   onNavigateDown: () {
                     if (widget.useDpadNavigation && _hasStripContent) {
                       _showContentStrip();

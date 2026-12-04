@@ -34,6 +34,7 @@ extension _VideoPlayerDisplayMatchingMethods on VideoPlayerScreenState {
     required String reason,
     Duration? refreshPosition,
   }) async {
+    final generation = _transitionGate.generation;
     _frameRate.applied = true;
     final durationMs = currentPlayer.state.duration.inMilliseconds;
     final didSwitch = await _switchDisplayFrameRateForOpen(
@@ -44,7 +45,7 @@ extension _VideoPlayerDisplayMatchingMethods on VideoPlayerScreenState {
       videoWidth: target.width,
       videoHeight: target.height,
     );
-    if (didSwitch && mounted && player == currentPlayer) {
+    if (didSwitch && _isCurrentPlaybackGeneration(generation, currentPlayer)) {
       await _refreshAndroidMpvDecoderAfterFrameRateSwitch(reason: reason, targetPosition: refreshPosition);
     }
 
@@ -69,23 +70,26 @@ extension _VideoPlayerDisplayMatchingMethods on VideoPlayerScreenState {
   /// [_FrameRateStartupPlan.needsFirstFrameSwitch] instead, which marks the
   /// item applied before open so this stays a no-op for it.
   Future<void> _applyFrameRateMatching() async {
-    if (player == null || !Platform.isAndroid) return;
-    if (_frameRate.applied) return;
+    final currentPlayer = player;
+    if (currentPlayer == null || _frameRate.applied) return;
+    final generation = _transitionGate.generation;
+    bool isCurrent() => _isCurrentPlaybackGeneration(generation, currentPlayer) && !_hasFatalPlaybackError;
 
     try {
       final settingsService = await SettingsService.getInstance();
-      final output = await PlayerOutputFormat.read(player!);
-      if (!mounted || player == null) return;
+      if (!isCurrent()) return;
+      final output = await PlayerOutputFormat.read(currentPlayer);
+      if (!isCurrent() || _frameRate.applied || _displayPauseGeneration == generation) return;
 
       if (settingsService.read(SettingsService.matchContentFrameRate) && !output.hasFrameRate) {
         // ExoPlayer detects FPS from frame timestamps after ~8 rendered frames.
         // STATE_READY fires before frames render, so retry until detection
         // completes — also with resolution matching on, so one switch can
         // serve both rather than committing a resolution-only mode early.
-        if (player!.detectsFpsAfterRender && _frameRate.retries < 10) {
+        if (currentPlayer.detectsFpsAfterRender && _frameRate.retries < 10) {
           _frameRate.retries++;
           Future.delayed(const Duration(milliseconds: 500), () {
-            if (mounted && player != null) _applyFrameRateMatching();
+            if (isCurrent()) _applyFrameRateMatching();
           });
           return;
         }
@@ -98,20 +102,29 @@ extension _VideoPlayerDisplayMatchingMethods on VideoPlayerScreenState {
       // HDMI. The native setVideoFrameRate call awaits the real display
       // change event (+ settle + user delay) before returning, and then we
       // resume.
-      final currentPlayer = player!;
+      final playback = currentPlayer.state;
+      final wasPlaying = _playbackIntentShouldPlay && (playback.playbackActivity?.playWhenReady ?? playback.playing);
+      if (wasPlaying) _displayPauseGeneration = generation;
       try {
-        await currentPlayer.pause();
-      } catch (e) {
-        appLogger.w('Failed to pause before display mode switch', error: e);
-      }
-      await _switchDisplayToTarget(
-        currentPlayer: currentPlayer,
-        settingsService: settingsService,
-        target: target,
-        reason: 'post-first-frame display switch',
-      );
-      if (mounted && player == currentPlayer) {
-        await _playWithPlaybackIntent(currentPlayer);
+        if (wasPlaying) {
+          try {
+            await currentPlayer.pause();
+          } catch (e) {
+            appLogger.w('Failed to pause before display mode switch', error: e);
+          }
+          if (!isCurrent()) return;
+        }
+        await _switchDisplayToTarget(
+          currentPlayer: currentPlayer,
+          settingsService: settingsService,
+          target: target,
+          reason: 'post-first-frame display switch',
+        );
+      } finally {
+        if (_displayPauseGeneration == generation) {
+          _displayPauseGeneration = null;
+          if (isCurrent() && _playbackIntentShouldPlay) await _playWithPlaybackIntent(currentPlayer);
+        }
       }
     } catch (e) {
       appLogger.w('Failed to apply frame rate matching', error: e);

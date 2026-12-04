@@ -333,6 +333,22 @@ void main() {
       });
     });
 
+    test('backgrounding cancels a scheduled start and foregrounding reconciles it', () {
+      fakeAsync((async) {
+        final h = _Harness(async);
+        h.attachReady();
+        h.reconciler.onState(h.state(anchorHostTimeMs: h.nowMs() + 1000));
+        async.flushMicrotasks();
+        h.reconciler.setBackgrounded(true);
+        async.elapse(const Duration(seconds: 2));
+        expect(h.player.state.playing, isFalse);
+        h.reconciler.setBackgrounded(false);
+        async.flushMicrotasks();
+        expect(h.player.state.playing, isTrue);
+        h.dispose();
+      });
+    });
+
     test('a newer pause cancels a pending scheduled start', () {
       fakeAsync((async) {
         final h = _Harness(async);

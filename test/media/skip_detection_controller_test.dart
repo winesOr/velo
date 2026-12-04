@@ -5,9 +5,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/database/app_database.dart';
 import 'package:plezy/database/skip_detection_dao.dart';
 import 'package:plezy/media/media_source_info.dart';
+import 'package:plezy/media/media_version.dart';
+import 'package:plezy/mpv/models.dart';
 import 'package:plezy/media/skip_audio_fingerprint.dart';
 import 'package:plezy/media/skip_detection_controller.dart';
 
+import '../test_helpers/media_items.dart';
 import 'skip_audio_matcher_test.dart' show testMelody;
 
 void main() {
@@ -19,7 +22,12 @@ void main() {
     final markers = <MediaMarker>[];
     SkipDetectionController episode(String id) => SkipDetectionController(
       database: database,
-      scope: SkipDetectionSessionScope(itemKey: id, seasonKey: 'season', scopeKey: 'audio', durationMs: 120000),
+      scope: SkipDetectionSessionScope(
+        itemKey: id,
+        seasonKey: 'season',
+        scopeKey: (markers: id, fingerprints: 'audio'),
+        durationMs: 120000,
+      ),
       onMarkersUpdated: (result) => markers
         ..clear()
         ..addAll(result),
@@ -57,6 +65,50 @@ void main() {
     expect(rows.firstWhere((row) => row.itemKey == 'episode-3').complete, isFalse);
   });
 
+  test('restores only the markers for the same source and audio track', () async {
+    final database = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(database.close);
+    final metadata = testMediaItem(id: 'episode');
+    SkipDetectionScopeKey key(String cut, String track) => buildSkipDetectionScopeKey(
+      profileId: 'profile',
+      metadata: metadata,
+      selectedVersion: MediaVersion(id: cut, videoCodec: 'hevc'),
+      audioTrack: AudioTrack(id: track, language: 'eng'),
+    );
+    final original = key('theatrical', '1');
+    await database.upsertSkipDetectedMarker(
+      SkipDetectedMarkersCompanion.insert(
+        itemKey: 'episode',
+        seasonKey: 'season',
+        scopeKey: original.markers,
+        markerType: 'intro',
+        startMs: 10,
+        endMs: 20,
+        confidence: 1,
+        highConfidence: true,
+        algorithmVersion: skipAudioAlgorithmVersion,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+    for (final selection in [original, key('directors', '1'), key('theatrical', '2')]) {
+      expect(selection.fingerprints, original.fingerprints);
+      final published = <MediaMarker>[];
+      final controller = SkipDetectionController(
+        database: database,
+        scope: SkipDetectionSessionScope(
+          itemKey: 'episode',
+          seasonKey: 'season',
+          scopeKey: selection,
+          durationMs: 120000,
+        ),
+        onMarkersUpdated: published.addAll,
+      );
+      await controller.start();
+      expect(published, hasLength(selection == original ? 1 : 0));
+      await controller.dispose();
+    }
+  });
+
   test('disposed sessions cannot publish historical markers or queued PCM', () async {
     final database = AppDatabase.forTesting(NativeDatabase.memory());
     addTearDown(database.close);
@@ -65,7 +117,7 @@ void main() {
       scope: const SkipDetectionSessionScope(
         itemKey: 'episode',
         seasonKey: 'season',
-        scopeKey: 'audio',
+        scopeKey: (markers: 'edition', fingerprints: 'audio'),
         durationMs: 120000,
       ),
       onMarkersUpdated: (_) => fail('Disposed session reported markers'),

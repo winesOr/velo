@@ -8,6 +8,7 @@ import 'package:plezy/media/media_kind.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/screens/music/queue_sheet.dart';
 import 'package:plezy/services/music/music_playback_service.dart';
+import 'package:plezy/services/music/music_queue_controller.dart';
 import 'package:plezy/services/settings_service.dart';
 import 'package:plezy/theme/mono_theme.dart';
 import 'package:plezy/widgets/app_icon.dart';
@@ -36,22 +37,30 @@ MediaItem _track(String id, String title) => testMediaItem(
 /// Fixed-state fake queue: three tracks, playing the middle one — so the
 /// sheet renders history, current, and upcoming rows at once.
 class _FakeQueueService extends StubMusicPlaybackService {
-  final List<MediaItem> tracks;
+  final controller = MusicQueueController();
   final List<int> jumps = [];
 
-  _FakeQueueService(this.tracks);
+  _FakeQueueService(List<MediaItem> tracks) {
+    controller.load(tracks, startIndex: 1);
+  }
 
   @override
-  MediaItem? get currentTrack => tracks[1];
+  MediaItem? get currentTrack => controller.current;
 
   @override
   MusicPlaybackStatus get status => MusicPlaybackStatus.playing;
 
   @override
-  List<MediaItem> get queue => tracks;
+  List<MediaItem> get queue => controller.queue;
 
   @override
-  int get currentIndex => 1;
+  void removeAt(int index) {
+    controller.removeAt(index);
+    notifyListeners();
+  }
+
+  @override
+  int get currentIndex => controller.cursor;
 
   @override
   Future<void> jumpTo(int index) async {
@@ -119,6 +128,29 @@ void main() {
 
     expect(headerIcons, hasLength(3));
     expect(headerIcons.map((icon) => icon.size), everyElement(20));
+  });
+
+  testWidgets('swiping the first duplicate preserves the second row and its current cursor', (tester) async {
+    final repeated = _track('dup', 'Repeat');
+    final service = _FakeQueueService([repeated, repeated, _track('t3', 'Gamma')]);
+    await tester.pumpWidget(wrap(service));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final second = service.queue[1];
+    final rows = find.byType(Dismissible);
+    final survivingKey = tester.widget<Dismissible>(rows.at(1)).key;
+    await tester.drag(rows.first, const Offset(-500, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(service.currentIndex, 0);
+    expect(service.queue.first, same(second));
+    expect(rows, findsNWidgets(2));
+    expect(tester.widget<Dismissible>(rows.first).key, survivingKey);
   });
 
   testWidgets('tapping a played or upcoming row jumps to its queue index', (tester) async {

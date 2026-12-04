@@ -33,6 +33,9 @@ const unknownBitrateStreamRingBytes = 64 * 1024 * 1024;
 const _streamRingContentSeconds = 6;
 
 int nextPowerOfTwo(int value) {
+  // No larger positive power of two fits in a native Dart int.
+  const largestPowerOfTwo = 1 << 62;
+  if (value >= largestPowerOfTwo) return largestPowerOfTwo;
   var result = 1;
   while (result < value) {
     result <<= 1;
@@ -76,7 +79,8 @@ int? networkStreamRingBytes({
   }
   if (!isQuickTimeFamily && bitrateKbps < _highBitrateMatroskaThresholdKbps) return null;
 
-  final bytesPerSecond = bitrateKbps * 1000 ~/ 8;
-  final ring = nextPowerOfTwo(bytesPerSecond * _streamRingContentSeconds);
+  const ringBytesPerKbps = (1000 ~/ 8) * _streamRingContentSeconds;
+  if (bitrateKbps > cap ~/ ringBytesPerKbps) return cap;
+  final ring = nextPowerOfTwo(bitrateKbps * ringBytesPerKbps);
   return max(minStreamRingBytes, min(ring, cap));
 }

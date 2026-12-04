@@ -183,6 +183,7 @@ extension _VideoPlayerBuildMethods on VideoPlayerScreenState {
     return Scaffold(
       // Native video planes are composited behind Flutter, including Android.
       backgroundColor: Colors.transparent,
+      resizeToAvoidBottomInset: false,
       body: GestureDetector(
         behavior: HitTestBehavior.translucent, // Allow taps to pass through to controls
         onScaleStart: (details) {

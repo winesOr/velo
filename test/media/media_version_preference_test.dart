@@ -43,6 +43,21 @@ void main() {
       expect(pref.resolveIndex(versions), 1);
     });
 
+    test('breaks equally good technical matches by release name and then saved index', () {
+      const sibling = [
+        MediaVersion(id: 'a', name: 'Theatrical', videoResolution: '1080'),
+        MediaVersion(id: 'b', name: 'Extended', videoResolution: '1080'),
+        MediaVersion(id: 'c', name: 'Extended', videoResolution: '720'),
+      ];
+      final named = MediaVersionPreference.forVersion(
+        const MediaVersion(id: 'other', name: 'Extended', videoResolution: '1080'),
+        0,
+      );
+      expect(MediaVersionPreference.fromJson(named.toJson()).resolveIndex(sibling), 1);
+      expect(const MediaVersionPreference(signature: '1080:h264:mkv', index: 1).resolveIndex(sibling), 1);
+      expect(const MediaVersionPreference(signature: '1080::', index: 2).resolveIndex(sibling), 0);
+    });
+
     test('falls back to stored index when id and signature miss', () {
       const pref = MediaVersionPreference(versionId: '999', signature: '720:vp9:webm', index: 1);
       expect(pref.resolveIndex(versions), 1);

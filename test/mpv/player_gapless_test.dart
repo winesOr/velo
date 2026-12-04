@@ -98,12 +98,13 @@ void main() {
       });
     });
 
-    test('open() still converts content:// (regression)', () async {
+    test('open() leaves the SAF descriptor with the native replacement command', () async {
       final core = _AudioCoreMock();
       await run(core, (player, transitions) async {
         await player.open(Media('content://downloads/t1'));
         // Per-file options ride the tail; this test owns the uri and mode.
-        expect(core.commands('loadfile').single.take(3).toList(), ['loadfile', 'fdclose://7', 'replace']);
+        expect(core.commands('loadfile').single.take(3).toList(), ['loadfile', 'content://downloads/t1', 'replace']);
+        expect(core.openedContentUris, isEmpty);
         expect(core.closedFds, isEmpty);
       });
     });

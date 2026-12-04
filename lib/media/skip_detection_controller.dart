@@ -14,18 +14,37 @@ import 'media_source_info.dart';
 import 'skip_audio_fingerprint.dart';
 import 'skip_audio_matcher.dart';
 
-/// The same variant and audio language can be compared across episode files.
-String buildSkipDetectionScopeKey({
+/// A timestamp applies to one source and track. Fingerprints can still be
+/// compared across episodes with the same technical signature and language.
+typedef SkipDetectionScopeKey = ({String markers, String fingerprints});
+
+SkipDetectionScopeKey buildSkipDetectionScopeKey({
   required String profileId,
   required MediaItem metadata,
   MediaVersion? selectedVersion,
   AudioTrack? audioTrack,
-}) => jsonEncode([
-  profileId,
-  metadata.serverId ?? '',
-  selectedVersion?.signature ?? 'default',
-  (audioTrack?.language ?? audioTrack?.id ?? 'default').toLowerCase(),
-]);
+}) {
+  final version = selectedVersion ?? metadata.mediaVersions?.firstOrNull;
+  final group = [
+    profileId,
+    metadata.serverId ?? '',
+    version?.signature ?? 'default',
+    (audioTrack?.language ?? audioTrack?.id ?? 'default').toLowerCase(),
+  ];
+  return (
+    fingerprints: jsonEncode(group),
+    markers: jsonEncode([
+      ...group,
+      version?.id,
+      version?.name,
+      if (version != null)
+        [
+          for (final part in version.parts) [part.id, part.file],
+        ],
+      audioTrack?.id,
+    ]),
+  );
+}
 
 class SkipDetectionSessionScope {
   const SkipDetectionSessionScope({
@@ -37,7 +56,7 @@ class SkipDetectionSessionScope {
 
   final String itemKey;
   final String seasonKey;
-  final String scopeKey;
+  final SkipDetectionScopeKey scopeKey;
   final int? durationMs;
 }
 
@@ -71,7 +90,7 @@ class SkipDetectionController {
     if (_disposed) return;
     final rows = await database.getSkipDetectedMarkers(
       itemKey: scope.itemKey,
-      scopeKey: scope.scopeKey,
+      scopeKey: scope.scopeKey.markers,
       algorithmVersion: skipAudioAlgorithmVersion,
     );
     for (final row in rows) {
@@ -83,7 +102,7 @@ class SkipDetectionController {
       if (_disposed) return;
       final row = await database.getSkipSeasonTemplate(
         seasonKey: scope.seasonKey,
-        scopeKey: scope.scopeKey,
+        scopeKey: scope.scopeKey.fingerprints,
         markerType: window.kind,
         algorithmVersion: skipAudioAlgorithmVersion,
       );
@@ -187,7 +206,7 @@ class SkipDetectionController {
     SkipDetectedMarkersCompanion.insert(
       itemKey: scope.itemKey,
       seasonKey: scope.seasonKey,
-      scopeKey: scope.scopeKey,
+      scopeKey: scope.scopeKey.markers,
       markerType: kind,
       startMs: start,
       endMs: end,
@@ -205,7 +224,7 @@ class SkipDetectionController {
     final now = DateTime.now().millisecondsSinceEpoch;
     final references = await database.getSeasonSkipAudioFingerprints(
       seasonKey: scope.seasonKey,
-      scopeKey: scope.scopeKey,
+      scopeKey: scope.scopeKey.fingerprints,
       windowKind: window.kind,
       algorithmVersion: skipAudioAlgorithmVersion,
     );
@@ -215,7 +234,7 @@ class SkipDetectionController {
         SkipAudioFingerprintsCompanion.insert(
           itemKey: scope.itemKey,
           seasonKey: scope.seasonKey,
-          scopeKey: scope.scopeKey,
+          scopeKey: scope.scopeKey.fingerprints,
           windowKind: window.kind,
           algorithmVersion: skipAudioAlgorithmVersion,
           sampleRateHz: skipAudioTargetSampleRateHz,
@@ -261,7 +280,7 @@ class SkipDetectionController {
     await database.upsertSkipSeasonTemplate(
       SkipSeasonTemplatesCompanion.insert(
         seasonKey: scope.seasonKey,
-        scopeKey: scope.scopeKey,
+        scopeKey: scope.scopeKey.fingerprints,
         markerType: window.kind,
         signatureFramesBase64: encodeUint32Frames(template.signatureFrames),
         durationMs: template.durationMs,

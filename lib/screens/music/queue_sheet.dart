@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../../focus/focusable_action_bar.dart';
 import '../../focus/input_mode_tracker.dart';
 import '../../i18n/strings.g.dart';
+import '../../media/media_item.dart';
 import '../../services/music/music_playback_service.dart';
 import '../../theme/mono_tokens.dart';
 import '../../utils/platform_detector.dart';
@@ -179,12 +180,10 @@ class _QueueListState extends State<QueueList> {
     _scrollController ??= ScrollController(initialScrollOffset: _rowOffset(currentIndex, tk.groupGap));
     _followCurrentTrack(currentIndex, tk.groupGap);
 
-    // Stable per-item keys that survive reorders; the same track can appear
-    // more than once, so disambiguate repeats by occurrence.
-    final seen = <String, int>{};
-    final itemKeys = [
-      for (final item in queue) '${item.globalKey}#${seen.update(item.globalKey, (v) => v + 1, ifAbsent: () => 0)}',
-    ];
+    void removeEntry(MediaItem entry) {
+      final index = service.queue.indexWhere((item) => identical(item, entry));
+      if (index >= 0) service.removeAt(index);
+    }
 
     final allowTouchEditing = !PlatformDetector.isTV();
 
@@ -214,14 +213,14 @@ class _QueueListState extends State<QueueList> {
           showTrackNumber: false,
           focusNode: isCurrent ? _currentRowFocusNode : null,
           trailingIcon: Symbols.close_rounded,
-          onTrailingTap: () => service.removeAt(index),
+          onTrailingTap: () => removeEntry(item),
           onTap: () => unawaited(service.jumpTo(index)),
         );
 
         if (allowTouchEditing) {
           row = ReorderableDelayedDragStartListener(index: index, child: row);
           row = Dismissible(
-            key: ValueKey('dismiss:${itemKeys[index]}'),
+            key: ObjectKey(item),
             direction: DismissDirection.endToStart,
             background: Container(
               alignment: .centerRight,
@@ -229,13 +228,13 @@ class _QueueListState extends State<QueueList> {
               color: Colors.red,
               child: const AppIcon(Symbols.delete_rounded, fill: 1, color: Colors.white, size: 20),
             ),
-            onDismissed: (_) => service.removeAt(index),
+            onDismissed: (_) => removeEntry(item),
             child: row,
           );
         }
 
         return Padding(
-          key: ValueKey(itemKeys[index]),
+          key: ObjectKey(item),
           padding: EdgeInsets.only(top: index == 0 ? 0 : tk.groupGap),
           child: row,
         );

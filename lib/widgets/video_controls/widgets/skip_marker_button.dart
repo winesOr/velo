@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
 import 'package:material_symbols_icons/symbols.dart';
@@ -6,7 +8,7 @@ import '../../../focus/card_focus_scope.dart';
 import '../../../focus/focusable_wrapper.dart';
 import '../../../i18n/strings.g.dart';
 import '../../../media/media_source_info.dart';
-import '../../../theme/frosted_glass.dart';
+import '../../../theme/glass_policy.dart';
 import '../../../utils/platform_detector.dart';
 import '../../app_glass_surface.dart';
 import '../../app_icon.dart';
@@ -90,15 +92,6 @@ class SkipMarkerButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final listenable = FrostedGlassConfig.listenableOrNull();
-    if (listenable == null) return _buildButton(context, FrostedGlassConfig.defaults);
-    return ListenableBuilder(
-      listenable: listenable,
-      builder: (context, _) => _buildButton(context, FrostedGlassConfig.current()),
-    );
-  }
-
-  Widget _buildButton(BuildContext context, FrostedGlassConfig config) {
     final isCredits = marker.isCredits;
     final creditsAtEnd =
         isCredits && playerDuration > Duration.zero && (playerDuration - marker.endTime).inMilliseconds <= 1000;
@@ -123,7 +116,6 @@ class SkipMarkerButton extends StatelessWidget {
 
     final isUndo = labelOverride != null;
     final metrics = PlatformDetector.isTV() ? _SkipMetrics.tv : _SkipMetrics.phone;
-    final reduced = AppGlassSurface.reduceEffects(context);
 
     return FocusableWrapper(
       focusNode: focusNode,
@@ -149,18 +141,13 @@ class SkipMarkerButton extends StatelessWidget {
           final focused = CardFocusScope.maybeOf(context) ?? false;
           final ink = focused ? _focusInk : Colors.white;
           final radius = BorderRadius.circular(metrics.radius);
-          final capsuleShape = RoundedRectangleBorder(borderRadius: radius);
           final badge = _buildBadge(metrics, ink, focused, showAutoSkipCountdown, remainingSeconds, buttonIcon, isUndo);
           final label = Text(
             buttonText,
             maxLines: 1,
             style: TextStyle(color: ink, fontSize: metrics.fontSize, fontWeight: .w600),
           );
-          final fillAlpha = reduced
-              ? 0.90
-              : config.resolveSurfaceAlpha(Brightness.dark, explicitOpacity: isUndo ? 0.44 : 0.62);
-
-          Widget capsuleBody = AnimatedContainer(
+          final capsuleBody = AnimatedContainer(
             duration: const Duration(milliseconds: 120),
             foregroundDecoration: focused
                 ? BoxDecoration(
@@ -168,73 +155,54 @@ class SkipMarkerButton extends StatelessWidget {
                     border: Border.all(color: _focusRing, width: 3, strokeAlign: BorderSide.strokeAlignInside),
                   )
                 : null,
-            decoration: BoxDecoration(
-              color: focused ? const Color(0xF2FFFFFF) : _glassTint.withValues(alpha: fillAlpha),
-              borderRadius: radius,
-            ),
-            child: CustomPaint(
-              painter: focused
-                  ? null
-                  : FrostedGlassSurfacePainter(
-                      brightness: Brightness.dark,
-                      textureFactor: config.textureFactor,
-                      blurFactor: config.blurFactor,
-                      playerGlass: true,
-                    ),
-              foregroundPainter: focused
-                  ? null
-                  : FrostedGlassRimPainter(
-                      shape: capsuleShape,
-                      brightness: Brightness.dark,
-                      textDirection: Directionality.of(context),
-                      textureFactor: config.textureFactor,
-                      blurFactor: config.blurFactor,
-                    ),
-              child: Material(
-                color: Colors.transparent,
-                child: PressFeedbackInkWell(
-                  canRequestFocus: false,
-                  onTap: _activate,
-                  borderRadius: radius,
-                  child: Stack(
-                    children: [
-                      if (showAutoSkipCountdown)
-                        Positioned.fill(
-                          child: Align(
-                            alignment: AlignmentDirectional.centerStart,
-                            child: FractionallySizedBox(
-                              widthFactor: autoSkipProgress.clamp(0.0, 1.0),
-                              heightFactor: 1,
-                              child: const ColoredBox(color: Color(0x24FFFFFF)),
-                            ),
-                          ),
-                        ),
-                      SizedBox(
-                        height: metrics.height,
-                        child: Padding(
-                          padding: EdgeInsetsDirectional.only(
-                            start: isUndo ? metrics.padEnd : metrics.padStart,
-                            end: isUndo ? metrics.padStart : metrics.padEnd,
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (isUndo) ...[badge, SizedBox(width: metrics.badge * .36)],
-                              label,
-                              if (!isUndo) ...[SizedBox(width: metrics.badge * .36), badge],
-                            ],
+            child: AppGlassSurface(
+              role: GlassSurfaceRole.playerControl,
+              playerGlass: true,
+              radius: metrics.radius,
+              backgroundColor: focused ? Colors.white : _glassTint,
+              surfaceOpacity: isUndo ? 0.44 : 0.62,
+              frosted: !focused,
+              blurSigma: 20,
+              disablePlatformViewBackdrop: Platform.isAndroid,
+              child: PressFeedbackInkWell(
+                canRequestFocus: false,
+                onTap: _activate,
+                borderRadius: radius,
+                child: Stack(
+                  children: [
+                    if (showAutoSkipCountdown)
+                      Positioned.fill(
+                        child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: FractionallySizedBox(
+                            widthFactor: autoSkipProgress.clamp(0.0, 1.0),
+                            heightFactor: 1,
+                            child: const ColoredBox(color: Color(0x24FFFFFF)),
                           ),
                         ),
                       ),
-                    ],
-                  ),
+                    SizedBox(
+                      height: metrics.height,
+                      child: Padding(
+                        padding: EdgeInsetsDirectional.only(
+                          start: isUndo ? metrics.padEnd : metrics.padStart,
+                          end: isUndo ? metrics.padStart : metrics.padEnd,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (isUndo) ...[badge, SizedBox(width: metrics.badge * .36)],
+                            label,
+                            if (!isUndo) ...[SizedBox(width: metrics.badge * .36), badge],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
           );
-          if (!reduced && !focused) {
-            capsuleBody = BackdropFilter(filter: config.buildBackdropFilter(20), child: capsuleBody);
-          }
 
           return DecoratedBox(
             decoration: BoxDecoration(

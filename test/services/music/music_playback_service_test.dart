@@ -40,6 +40,7 @@ import 'package:plezy/services/playback_coordinator.dart';
 import 'package:plezy/services/settings_service.dart';
 import 'package:plezy/services/playback_launch_observer.dart';
 import 'package:provider/provider.dart';
+import '../../test_helpers/backend_client_fixtures.dart';
 import '../../test_helpers/discord_rpc_fakes.dart';
 import '../../test_helpers/media_items.dart';
 import '../../test_helpers/multi_server_fixtures.dart';
@@ -531,7 +532,7 @@ class FakeMusicSourceResolver implements MusicSourceResolver {
   }
 
   @override
-  Future<MusicSource> resolve(MediaItem track, {bool offline = false}) async {
+  Future<MusicSource> resolve(MediaItem track, {bool offline = false, String? profileId, String? clientScopeId}) async {
     resolveCounts[track.id] = (resolveCounts[track.id] ?? 0) + 1;
     final gates = _resolveGates[track.id];
     final gate = gates == null || gates.isEmpty ? null : gates.removeAt(0);
@@ -1982,6 +1983,63 @@ void main() {
         ),
       );
     }
+
+    test('restores artwork with the active MediaBrowser address and token', () async {
+      const retiredCredential = 'obsolete-session';
+      final client = testEmbyClient(
+        connection: testEmbyConnection(
+          machineId: 'media',
+          baseUrl: 'https://new.example/prefix',
+          accessToken: 'current-token',
+        ),
+      );
+      // A stored pre-v27 queue can resume against its sole bound account.
+      final connection = client.connection;
+      await db
+          .into(db.connections)
+          .insert(
+            ConnectionsCompanion.insert(
+              id: connection.id,
+              kind: 'emby',
+              displayName: connection.userName,
+              configJson: '{}',
+              createdAt: 0,
+            ),
+          );
+      await db
+          .into(db.profileConnections)
+          .insert(
+            ProfileConnectionsCompanion.insert(
+              profileId: 'profile-1',
+              connectionId: connection.id,
+              userIdentifier: connection.userId,
+            ),
+          );
+      await seedParkedSession(
+        tracks: [
+          testMediaItem(
+            id: 'song',
+            backend: MediaBackend.emby,
+            kind: MediaKind.track,
+            serverId: 'media',
+            thumbPath: Uri.https('old.example', '/emby/Items/song/Images/Primary', {
+              'api_key': retiredCredential,
+              'tag': '42',
+            }).toString(),
+          ),
+        ],
+      );
+      final h = harnessWithStore();
+      h.serverManager.debugRegisterClientForTesting(client);
+      await pumpEventQueue();
+      expect(
+        h.service.currentTrack?.thumbPath,
+        'https://new.example/prefix/Items/song/Images/Primary?tag=42&api_key=current-token',
+      );
+      final row = await db.getMusicSession('profile-1');
+      expect(row!.queueJson, isNot(contains('current-token')));
+      expect(row.queueJson, isNot(contains(retiredCredential)));
+    });
 
     test('a played session restores parked-paused without spinning up the audio core', () async {
       final first = harnessWithStore();

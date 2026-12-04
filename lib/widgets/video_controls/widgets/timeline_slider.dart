@@ -217,7 +217,12 @@ class _TimelineSliderState extends State<TimelineSlider> {
   }
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
-    if (widget.heatmapEnabled && widget.heatmap != null && event.logicalKey.isSelectKey) {
+    final key = event.logicalKey;
+    if (!widget.enabled) {
+      if (key.isLeftKey || key.isRightKey || key.isSelectKey) return KeyEventResult.handled;
+      if (!key.isUpKey && !key.isDownKey) return KeyEventResult.ignored;
+    }
+    if (widget.heatmapEnabled && widget.heatmap != null && key.isSelectKey) {
       if (event is KeyDownEvent) _selectDown = event;
       return KeyEventResult.ignored; // FocusableWrapper owns the one-shot hold.
     }
@@ -603,7 +608,7 @@ class _TimelineSliderState extends State<TimelineSlider> {
     if (widget.focusNode != null) {
       slider = FocusableWrapper(
         focusNode: widget.focusNode,
-        onKeyEvent: widget.enabled ? _handleKeyEvent : null,
+        onKeyEvent: _handleKeyEvent,
         enableLongPress: widget.enabled && widget.heatmapEnabled && widget.heatmap != null,
         onLongPress: widget.enabled && widget.heatmapEnabled && widget.heatmap != null ? _jumpToNearestPeak : null,
         onSelect: widget.enabled && widget.heatmapEnabled && widget.heatmap != null

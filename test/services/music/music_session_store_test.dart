@@ -1,7 +1,11 @@
+import 'dart:convert';
+
 import 'package:drift/native.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/database/app_database.dart';
 import 'package:plezy/media/media_item.dart';
+import 'package:plezy/media/media_backend.dart';
 import 'package:plezy/media/media_kind.dart';
 import 'package:plezy/services/music/music_playback_service.dart';
 import 'package:plezy/services/music/music_queue_controller.dart';
@@ -62,6 +66,83 @@ void main() {
     // The tracks must stay playable after the round trip.
     expect(loaded.queue.items.first.serverId, 'srv');
     expect(loaded.queue.items.first.durationMs, 180000);
+  });
+
+  test('a saved music queue only restores for its selected account, including offline startup', () async {
+    for (final user in ['a', 'b']) {
+      await db
+          .into(db.connections)
+          .insert(
+            ConnectionsCompanion.insert(
+              id: 'srv/$user',
+              kind: 'emby',
+              displayName: user,
+              configJson: '{}',
+              createdAt: 0,
+            ),
+          );
+      await db
+          .into(db.profileConnections)
+          .insert(
+            ProfileConnectionsCompanion.insert(
+              profileId: 'p1',
+              connectionId: 'srv/$user',
+              userIdentifier: user,
+              selectedServerKey: Value(user == 'b' ? 'emby/srv' : null),
+            ),
+          );
+    }
+    final item = testMediaItem(id: 'song', kind: MediaKind.track, backend: MediaBackend.emby, serverId: 'srv');
+    Future<void> save(String? scope) => store().save(
+      MusicSessionSnapshot(
+        queue: state(items: [item]),
+        playContext: null,
+        position: Duration.zero,
+        accountScopes: {item: ?scope},
+      ),
+    );
+    await save('srv/a');
+    expect(await store().load(verifyAccount: true), isNull);
+    await save(null);
+    expect(await store().load(verifyAccount: true), isNull);
+    await save('srv/b');
+    final restored = await store().load(verifyAccount: true);
+    expect(restored!.accountScopes[restored.queue.items.single], 'srv/b');
+  });
+
+  test('stores credential-free artwork and cleans legacy queue copies before restoring', () async {
+    for (final backend in [MediaBackend.jellyfin, MediaBackend.emby, MediaBackend.plex]) {
+      final route = backend.usesMediaBrowserApi ? '/Items/42/Images/Primary' : '/library/metadata/42/thumb';
+      final url = 'https://old.example/proxy$route?tag=keep&X-Plex-Token=old-secret&api_key=old-secret';
+      final item = testMediaItem(
+        id: '42',
+        backend: backend,
+        kind: MediaKind.track,
+        serverId: 'srv',
+      ).copyWith(thumbPath: url, backdropPaths: [url], raw: {'nestedImage': url});
+      final session = store();
+      await session.save(
+        MusicSessionSnapshot(
+          queue: state(items: [item]),
+          playContext: null,
+          position: Duration.zero,
+        ),
+      );
+      final row = (await db.getMusicSession('p1'))!;
+      expect(row.queueJson, isNot(contains('old-secret')));
+      expect(jsonDecode(row.queueJson)[0]['thumbPath'], '$route?tag=keep');
+
+      await db.upsertMusicSession(row.copyWith(queueJson: jsonEncode([item.toJson()])));
+      final restored = await session.load(
+        restoreArtwork: (track) {
+          expect(track.thumbPath, '$route?tag=keep');
+          return track.copyWith(thumbPath: 'https://active.example${track.thumbPath}&ApiKey=current-secret');
+        },
+      );
+      expect(restored!.queue.items.single.thumbPath, endsWith('&ApiKey=current-secret'));
+      final persisted = (await db.getMusicSession('p1'))!.queueJson;
+      expect(persisted, row.queueJson);
+    }
   });
 
   test('a loaded shuffled state un-shuffles back to canonical order through the controller', () async {

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -5,6 +7,8 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:provider/provider.dart';
 
 import 'package:plezy/danmaku/danmaku_session.dart';
+import 'package:plezy/danmaku/danmaku_settings.dart';
+import 'package:plezy/danmaku/danmaku_settings_repository.dart';
 import 'package:plezy/database/app_database.dart';
 import 'package:plezy/i18n/strings.g.dart';
 import 'package:plezy/mpv/mpv.dart';
@@ -159,6 +163,56 @@ void main() {
       expect(find.byKey(const ValueKey('danmaku-source-url')), findsOneWidget);
       expect(session.enabled, wasEnabled);
       await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('danmaku settings update the visible toggle and let hidden controls stay idle', (tester) async {
+      LinuxKeepAlive.debugIsLinuxOverride = false;
+      final session = DanmakuSession.instance;
+      await session.initialize();
+      final wasEnabled = session.enabled;
+
+      Future<void> setDanmakuEnabled(bool enabled) async {
+        await SettingsService.instance.writeString(
+          DanmakuSettingsRepository.storageKey,
+          jsonEncode(DanmakuSettings(enabled: enabled).toJson()),
+        );
+        await session.reload();
+      }
+
+      final toggle = find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            widget.properties.label == t.videoControls.danmakuToggle &&
+            widget.properties.checked != null,
+      );
+
+      try {
+        await setDanmakuEnabled(false);
+        await pumpHiddenChrome(tester);
+        chrome.show();
+        await tester.pumpAndSettle();
+        expect(tester.widget<Semantics>(toggle).properties.checked, isFalse);
+
+        await setDanmakuEnabled(true);
+        await tester.pump();
+        expect(tester.widget<Semantics>(toggle).properties.checked, isTrue);
+
+        chrome.hide();
+        await tester.pumpAndSettle();
+        expect(toggle, findsNothing);
+        expect(tester.binding.hasScheduledFrame, isFalse);
+        await setDanmakuEnabled(false);
+        expect(tester.binding.hasScheduledFrame, isFalse);
+
+        chrome.show();
+        await tester.pumpAndSettle();
+        expect(tester.widget<Semantics>(toggle).properties.checked, isFalse);
+        await tester.pumpWidget(const SizedBox.shrink());
+      } finally {
+        chrome.cancelAutoHide();
+        await setDanmakuEnabled(wasEnabled);
+        session.clear();
+      }
     });
 
     testWidgets('the player UI schedules no frames while chrome is hidden', (tester) async {

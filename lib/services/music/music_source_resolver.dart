@@ -48,7 +48,7 @@ class MusicSource {
 /// Seam between the music engine and playback initialization, so tests can
 /// inject synthetic sources without any network or database.
 abstract class MusicSourceResolver {
-  Future<MusicSource> resolve(MediaItem track, {bool offline = false});
+  Future<MusicSource> resolve(MediaItem track, {bool offline = false, String? profileId, String? clientScopeId});
 }
 
 /// Production resolver: delegates to the shared [PlaybackSourceResolver] /
@@ -62,23 +62,29 @@ class ServerMusicSourceResolver implements MusicSourceResolver {
   ServerMusicSourceResolver({required this.serverManager, required this.database});
 
   @override
-  Future<MusicSource> resolve(MediaItem track, {bool offline = false}) async {
+  Future<MusicSource> resolve(MediaItem track, {bool offline = false, String? profileId, String? clientScopeId}) async {
     final settings = await SettingsService.getInstance();
-    final context = await PlaybackSourceResolver(serverManager: serverManager, database: database).resolve(
-      PlaybackInitializationOptions(
-        metadata: track,
-        selectedMediaIndex: 0,
-        // Video-shaped preset is ignored for tracks; `original` also keeps the
-        // resolver's downloaded-copy preference on.
-        qualityPreset: TranscodeQualityPreset.original,
-        audioQualityPreset: settings.read(SettingsService.musicQualityPreset),
-        // Plex music transcode requires both session ids; fresh per track so
-        // concurrent gapless arming never reuses a live transcode session.
-        sessionIdentifier: generateSessionIdentifier(),
-        transcodeSessionId: generateSessionIdentifier(),
-      ),
-      offlineLibraryMode: offline,
-    );
+    final context =
+        await PlaybackSourceResolver(
+          serverManager: serverManager,
+          database: database,
+          activeProfileId: profileId,
+          clientScopeId: clientScopeId,
+        ).resolve(
+          PlaybackInitializationOptions(
+            metadata: track,
+            selectedMediaIndex: 0,
+            // Video-shaped preset is ignored for tracks; `original` also keeps the
+            // resolver's downloaded-copy preference on.
+            qualityPreset: TranscodeQualityPreset.original,
+            audioQualityPreset: settings.read(SettingsService.musicQualityPreset),
+            // Plex music transcode requires both session ids; fresh per track so
+            // concurrent gapless arming never reuses a live transcode session.
+            sessionIdentifier: generateSessionIdentifier(),
+            transcodeSessionId: generateSessionIdentifier(),
+          ),
+          offlineLibraryMode: offline,
+        );
 
     final result = context.result;
     final url = result.videoUrl;

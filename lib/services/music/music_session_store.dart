@@ -3,6 +3,8 @@ import 'dart:convert';
 import '../../database/app_database.dart';
 import '../../media/media_item.dart';
 import '../../utils/app_logger.dart';
+import '../download_artwork_helpers.dart';
+import '../jellyfin_cache_resolver.dart';
 import 'music_playback_service.dart';
 import 'music_queue_controller.dart';
 
@@ -14,7 +16,14 @@ class MusicSessionSnapshot {
   final MusicPlayContext? playContext;
   final Duration position;
 
-  const MusicSessionSnapshot({required this.queue, required this.playContext, required this.position});
+  final Map<MediaItem, String> accountScopes;
+
+  const MusicSessionSnapshot({
+    required this.queue,
+    required this.playContext,
+    required this.position,
+    this.accountScopes = const {},
+  });
 }
 
 /// Per-profile persistence for the last music session (#2148).
@@ -30,6 +39,7 @@ class MusicSessionStore {
 
   final AppDatabase _database;
   final String _profileId;
+  String get profileId => _profileId;
 
   /// Upper bound on persisted queue length. Oversized queues are windowed
   /// around the cursor in playback order (the permutation is materialized, so
@@ -56,7 +66,10 @@ class MusicSessionStore {
     await _database.upsertMusicSession(
       MusicSessionRow(
         profileId: _profileId,
-        queueJson: jsonEncode([for (final track in queue.items) track.toJson()]),
+        queueJson: jsonEncode([
+          for (final track in queue.items)
+            {..._cleanTrackJson(track.toJson()), 'clientScopeId': ?snapshot.accountScopes[track]},
+        ]),
         orderJson: jsonEncode(queue.order),
         cursor: queue.cursor,
         shuffled: queue.shuffled,
@@ -86,6 +99,7 @@ class MusicSessionStore {
               shuffled: queue.shuffled,
               repeatMode: queue.repeatMode,
             ),
+            accountScopes: saved.accountScopes,
             playContext: saved.playContext,
             position: position,
           ),
@@ -101,17 +115,47 @@ class MusicSessionStore {
     );
   }
 
-  Future<MusicSessionSnapshot?> load() async {
+  Future<MusicSessionSnapshot?> load({
+    MediaItem Function(MediaItem)? restoreArtwork,
+    bool verifyAccount = false,
+  }) async {
     final row = await _database.getMusicSession(_profileId);
     if (row == null) return null;
     try {
       final itemsJson = jsonDecode(row.queueJson) as List<dynamic>;
-      final items = [for (final json in itemsJson) MediaItem.fromJson(json as Map<String, dynamic>)];
+      final clean = [for (final json in itemsJson) _cleanTrackJson(json as Map<String, dynamic>)];
+      final cleanQueue = jsonEncode(clean);
+      if (cleanQueue != row.queueJson) {
+        await _database.cleanMusicSessionQueue(_profileId, row.queueJson, cleanQueue);
+      }
+      final items = <MediaItem>[];
+      final scopes = Map<MediaItem, String>.identity();
+      final resolver = JellyfinCacheResolver(_database);
+      final verified = <(String, String?), String?>{};
+      for (final json in clean) {
+        final item = MediaItem.fromJson(json);
+        var scope = json['clientScopeId'] as String?;
+        if (verifyAccount && item.backend.usesMediaBrowserApi) {
+          final machine = item.serverId;
+          if (machine == null) return null;
+          final key = (machine, scope);
+          if (!verified.containsKey(key)) {
+            final active = await resolver.findProfileScopeId(machine, _profileId, onlyWhenUnique: scope == null);
+            verified[key] = scope == null || active == scope ? active : null;
+          }
+          scope = verified[key];
+          if (scope == null) return null;
+        }
+        final restored = restoreArtwork?.call(item) ?? item;
+        if (scope != null) scopes[restored] = scope;
+        items.add(restored);
+      }
       final order = [for (final index in jsonDecode(row.orderJson) as List<dynamic>) index as int];
       final repeatMode = _repeatModeFromId(row.repeatMode);
       if (repeatMode == null) return null;
       final contextKind = row.contextKind != null ? _contextKindFromId(row.contextKind!) : null;
       return MusicSessionSnapshot(
+        accountScopes: scopes,
         queue: MusicQueueState(
           items: items,
           order: order,
@@ -129,6 +173,32 @@ class MusicSessionStore {
       return null;
     }
   }
+
+  // The JSON can contain artwork in nested cast entries and raw backend
+  // metadata as well as in the top-level paths. Scrub all copies. For known
+  // server assets persist the relative route so an endpoint or token change
+  // between launches is picked up by the active client.
+  static Map<String, dynamic> _cleanTrackJson(Map<String, dynamic> json) {
+    final mediaBrowser = json['backend'] == 'jellyfin' || json['backend'] == 'emby';
+    Object? clean(Object? value) {
+      if (value is Map<String, dynamic>) return value.map((key, child) => MapEntry(key, clean(child)));
+      if (value is List) return value.map(clean).toList();
+      if (value is! String || !value.contains('?')) return value;
+      if (!value.startsWith('/') && !value.toLowerCase().startsWith('http')) return value;
+      final safe = artworkStorageKey(value);
+      if (safe == value) return value;
+      final uri = Uri.tryParse(safe);
+      if (uri == null || !uri.hasAuthority) return safe;
+      final route = (mediaBrowser ? _mediaBrowserImage : _plexImage).firstMatch(uri.path);
+      if (route == null) return safe;
+      return '${uri.path.substring(route.start)}${uri.hasQuery ? '?${uri.query}' : ''}';
+    }
+
+    return json.map((key, value) => MapEntry(key, clean(value)));
+  }
+
+  static final _mediaBrowserImage = RegExp(r'/Items/[^/]+/Images/', caseSensitive: false);
+  static final _plexImage = RegExp(r'/(?:library/metadata/|photo/:/transcode)', caseSensitive: false);
 
   Future<void> clear() {
     _lastSaved = null;

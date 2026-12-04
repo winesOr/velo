@@ -788,6 +788,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
   late bool _lastControlsVisible;
   late bool _controlsMounted;
   late bool _controlsOpaque;
+  bool _danmakuEnabled = DanmakuSession.instance.enabled;
   bool _isLoadingExtras = false;
   // Item key the in-flight extras load belongs to, so a load for a swapped
   // item can start while a stale one is still in flight (and the stale
@@ -862,6 +863,8 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
   // while it is active the tap that started it can still become a double tap.
   Timer? _singleTapTimer;
   final TwoFingerTapTracker _twoFingerTapTracker = TwoFingerTapTracker();
+  int? _lastSurfacePointer;
+  bool _twoFingerTapOnSurface = false;
   final MobileEdgeAdjustmentTracker _edgeAdjustmentTracker = MobileEdgeAdjustmentTracker();
   final DeviceAdjustmentService _deviceAdjustmentService = DeviceAdjustmentService.instance;
   DateTime? _suppressTouchTapUntil;
@@ -1041,6 +1044,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
     bindEffect(SettingsService.aniskipEnabled, (_) => _reloadAniSkipMarkers(), fireImmediately: false);
     _releaseChromeListener = bindListenable(widget.chromeController, _onChromeChanged);
     bindListenable(OverlaySheetController.openSheetCount, _onPlayerSheetCountChanged);
+    bindListenable(DanmakuSession.instance, _onDanmakuSessionChanged);
     _releaseSyncOffsetsListener = bindListenable(PlayerSyncOffsets.of(widget.player), _onSyncOffsetsChanged);
     _configureChromeController();
     widget.chromeController.setPlaying(widget.player.state.playing);
@@ -1105,6 +1109,13 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
   void _setControlsState(VoidCallback fn) => setStateIfMounted(fn);
 
   void _onSyncOffsetsChanged() => _setControlsState(() {});
+
+  void _onDanmakuSessionChanged() {
+    final enabled = DanmakuSession.instance.enabled;
+    if (enabled == _danmakuEnabled) return;
+    _danmakuEnabled = enabled;
+    if (_controlsMounted) _setControlsState(() {});
+  }
 
   void _configureChromeController() {
     widget.chromeController.configure(
@@ -1355,6 +1366,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                       onLongPressEnd: (_) => _handleLongPressEnd(),
                       onLongPressCancel: _handleLongPressCancel,
                     ),
+                  if (isMobile) _touchSurfaceMarker(),
                   // Custom controls overlay
                   // Positioned AFTER double-tap zones so controls receive taps first
                   Positioned.fill(
@@ -1416,7 +1428,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                                           );
                                         },
                                         child: isMobile
-                                            ? _holdChromeWhilePressed(
+                                            ? _mobileControlSurface(
                                                 child: Builder(
                                                   builder: (context) {
                                                     final playbackState = context.watch<PlaybackStateProvider>();

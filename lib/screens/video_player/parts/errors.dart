@@ -213,6 +213,7 @@ extension _VideoPlayerErrorMethods on VideoPlayerScreenState {
       return false;
     }
     _recentDirectPlaybackAttempt = null;
+    cachedAttempt.handedOffToDirectRefresh = true;
     _hasFatalPlaybackError = true;
     _abortCurrentOpen('refreshing the recent direct stream');
     unawaited(() async {

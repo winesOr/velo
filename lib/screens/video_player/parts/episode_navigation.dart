@@ -116,6 +116,7 @@ extension _VideoPlayerEpisodeNavigationMethods on VideoPlayerScreenState {
       await navigateToVideoPlayer(
         context,
         metadata: metadata,
+        playbackAccountScope: _playbackAccountScopes[metadata.serverId],
         usePushReplacement: true,
         isOffline: _offlineLibraryMode,
         watchTogetherLease: watchTogetherLease,
@@ -162,6 +163,7 @@ extension _VideoPlayerEpisodeNavigationMethods on VideoPlayerScreenState {
     await navigateToVideoPlayer(
       context,
       metadata: _currentMetadata,
+      playbackAccountScope: _playbackAccountScopes[_currentMetadata.serverId],
       selectedMediaIndex: _effectiveSelectedMediaIndex,
       selectedQualityPreset: _selectedQualityPreset,
       usePushReplacement: true,

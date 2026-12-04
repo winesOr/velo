@@ -67,7 +67,8 @@ String? cleanTrackMetadataValue(String? value) {
     cleaned = prefixed.group(1)?.trim() ?? '';
   }
 
-  if ((cleaned.startsWith('"') && cleaned.endsWith('"')) || (cleaned.startsWith("'") && cleaned.endsWith("'"))) {
+  if (cleaned.length >= 2 &&
+      ((cleaned.startsWith('"') && cleaned.endsWith('"')) || (cleaned.startsWith("'") && cleaned.endsWith("'")))) {
     cleaned = cleaned.substring(1, cleaned.length - 1).trim();
   }
 

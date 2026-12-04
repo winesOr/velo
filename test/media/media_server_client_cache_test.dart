@@ -21,6 +21,9 @@ class _CacheClient with MediaServerCacheMixin implements MediaServerClient {
   @override
   MediaBackend get backend => MediaBackend.plex;
 
+  @override
+  final Object authenticationSessionId = Object();
+
   bool offline = false;
 
   @override

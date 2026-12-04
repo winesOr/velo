@@ -19,6 +19,20 @@ void main() {
       expect(resolved.where((m) => m.type == 'intro').single.startTimeOffset, 30000);
     });
 
+    test('keeps distinct valid intervals from the winning source in order', () {
+      final first = marker('credits', 60, 70);
+      final second = marker('credits', 90, 100);
+      final recap = marker('recap', 0, 10, source: 'aniskip');
+      final resolved = resolveSkipMarkers(
+        serverMarkers: [second, marker('credits', 90, 100), first, marker('recap', 10, 10)],
+        aniskipMarkers: [
+          marker('credits', 70, 90, source: 'aniskip'),
+          recap,
+        ],
+      );
+      expect(resolved, [recap, first, second]);
+    });
+
     test('aniskip fills a type the server did not provide', () {
       final resolved = resolveSkipMarkers(
         serverMarkers: [marker('intro', 30000, 120000)],

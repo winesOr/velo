@@ -110,6 +110,9 @@ void main() {
       player.handlePlayerEvent('playback-activity', _activity(5));
       expect(player.state.playbackActivity, isNull);
       player.handlePropertyChange('pause', false, sourceId: 5);
+      expect(player.state.playing, isFalse);
+      player.handlePlayerEvent('file-loaded', const {'sourceId': -1});
+      player.handlePropertyChange('pause', false, sourceId: -1);
       expect(player.state.isActive, isTrue);
     });
   });

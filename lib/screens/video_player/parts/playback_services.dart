@@ -236,8 +236,11 @@ extension _VideoPlayerPlaybackServiceMethods on VideoPlayerScreenState {
         final serverManager = context.read<MultiServerProvider>().serverManager;
         bool wasOffline = false;
         _playerStreamSubscriptions.add(
-          serverManager.statusStream.listen((statusMap) {
-            final isOnline = statusMap[serverId] == true;
+          serverManager.statusStream.listen((_) {
+            final isOnline = serverManager.isClientOnline(
+              ServerId(serverId),
+              clientScopeId: _playbackAccountScopes[serverId],
+            );
             if (!isOnline) {
               wasOffline = true;
             } else if (wasOffline && (_isBuffering.value || _eofRecovery.parked)) {
@@ -516,6 +519,7 @@ extension _VideoPlayerPlaybackServiceMethods on VideoPlayerScreenState {
       final playbackState = context.read<PlaybackStateProvider>();
       final effectivePlayMethod = playMethod ?? (_isTranscoding ? 'Transcode' : 'DirectPlay');
       _progressTracker = PlaybackProgressTracker(
+        offlineWatchOwner: _playbackWatchOwners[metadata.serverId],
         client: mediaClient,
         metadata: metadata,
         player: currentPlayer,
@@ -561,6 +565,7 @@ extension _VideoPlayerPlaybackServiceMethods on VideoPlayerScreenState {
       _progressTracker!.startTracking();
     } else if (_isOfflinePlayback) {
       _progressTracker = PlaybackProgressTracker(
+        offlineWatchOwner: _playbackWatchOwners[metadata.serverId],
         client: null,
         metadata: metadata,
         player: currentPlayer,

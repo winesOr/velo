@@ -271,6 +271,48 @@ void main() {
     await settle(tester);
   });
 
+  testWidgets('visible controls allow a chord on empty video space', (tester) async {
+    await pumpControls(tester);
+    chrome.show(restartAutoHide: false);
+    await tester.pumpAndSettle();
+
+    await twoFingerTap(tester);
+    expect(transportCommands, [TransportCommand.toggle]);
+    await settle(tester);
+  });
+
+  testWidgets('a finger on the pause button excludes the surface chord', (tester) async {
+    await pumpControls(tester);
+    chrome.show(restartAutoHide: false);
+    await tester.pumpAndSettle();
+
+    final button = await tester.startGesture(
+      tester.getCenter(find.byTooltip(t.videoControls.pauseButton)),
+      pointer: _nextPointer(),
+    );
+    final video = await tester.startGesture(centreOf(tester), pointer: _nextPointer());
+    await button.up();
+    await video.up();
+    await tester.pump();
+    expect(transportCommands, hasLength(1), reason: 'only the button may toggle playback');
+    await settle(tester);
+  });
+
+  testWidgets('a timeline tap keeps its seek when the other finger touches video', (tester) async {
+    await pumpControls(tester);
+    chrome.show(restartAutoHide: false);
+    await tester.pumpAndSettle();
+
+    final video = await tester.startGesture(centreOf(tester), pointer: _nextPointer());
+    final timeline = await tester.startGesture(tester.getCenter(find.byType(Slider)), pointer: _nextPointer());
+    await timeline.up();
+    await video.up();
+    await tester.pump();
+    expect(player.seeks, isNotEmpty);
+    expect(transportCommands, isEmpty);
+    await settle(tester);
+  });
+
   testWidgets('a three-finger tap does nothing', (tester) async {
     await pumpControls(tester);
     final origin = centreOf(tester);
@@ -349,6 +391,10 @@ int _nextPointer() => ++_pointerSequence;
 /// Minimal [Player] tracking playback state against a fixed 45-minute item.
 class _RecordingPlayer implements Player {
   bool _playing = true;
+  final seeks = <Duration>[];
+
+  @override
+  Future<void> seek(Duration position) async => seeks.add(position);
 
   @override
   String get playerType => 'mpv';

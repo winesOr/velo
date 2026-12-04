@@ -231,6 +231,12 @@ void main() {
             // The abandoned resume target was announced; so is the way back.
             expect(announced, [const Duration(seconds: 12), const Duration(seconds: 188)]);
 
+            // A delayed load/ready edge for the original entry is still valid.
+            player.handlePlayerEvent('file-loaded', {'sourceId': 1});
+            expect(player.state.hasLoadedFile, isTrue);
+            player.handlePlayerEvent('playback-restart', {'sourceId': 1, 'positionSeconds': 170});
+            expect(player.currentPosition, const Duration(seconds: 188), reason: 'readiness was already emitted');
+
             // The track-list gate armed for the load that never started is
             // lifted, and the outgoing file's external metadata still applies.
             player.handlePropertyChange('track-list', const [
@@ -247,8 +253,12 @@ void main() {
 
             // A later duration report is not overridden by the rejected
             // open's timeline.
-            player.handlePropertyChange('duration', 500.0);
+            player.handlePropertyChange('duration', 500.0, sourceId: 1);
             expect(player.state.duration, const Duration(seconds: 500));
+            player.handlePropertyChange('time-pos', 200.0, sourceId: 1);
+            expect(player.currentPosition, const Duration(seconds: 200));
+            player.handlePlayerEvent('end-file', {'reason': 'eof', 'sourceId': 1});
+            expect(player.state.completed, isTrue);
           } finally {
             await subscription.cancel();
             await player.dispose();
@@ -1425,6 +1435,82 @@ void main() {
               expect(completions.where((value) => value), [true]);
             } finally {
               await subscription.cancel();
+              await player.dispose();
+            }
+          },
+        );
+      });
+    }
+
+    test('seekable ExoPlayer EOF accepts a rewind and another completion on the same source', () async {
+      await withMockPlayerChannels(
+        methodChannelName: 'com.plezy/exo_player',
+        eventChannelName: 'com.plezy/exo_player/events',
+        testBody: () async {
+          final player = PlayerAndroid();
+          try {
+            player.handlePlayerEvent('start-file', {'sourceId': 2});
+            player.handlePlayerEvent('file-loaded', {'sourceId': 2});
+            player.handlePropertyChange('duration', 60, sourceId: 2);
+            player.handlePropertyChange('seekable', true, sourceId: 2);
+            const eof = {'sourceId': 2, 'reason': 'eof', 'canSeekAfterEof': true};
+            player.handlePlayerEvent('end-file', eof);
+            expect(player.state.completed, isTrue);
+            expect(player.state.seekable, isTrue);
+
+            await player.seek(const Duration(seconds: 20));
+            expect(player.state.completed, isFalse);
+            player.handlePropertyChange('time-pos', 21, sourceId: 2);
+            player.handlePropertyChange('pause', false, sourceId: 2);
+            expect(player.currentPosition, const Duration(seconds: 21));
+            expect(player.state.playing, isTrue);
+            player.handlePlayerEvent('end-file', eof);
+            expect(player.state.completed, isTrue);
+          } finally {
+            await player.dispose();
+          }
+        },
+      );
+    });
+
+    for (final backend in ['MPV', 'ExoPlayer']) {
+      test('$backend stop prevents a late open failure from restoring the old source', () async {
+        final isMpv = backend == 'MPV';
+        final channel = isMpv ? 'com.plezy/mpv_player' : 'com.plezy/exo_player';
+        final dispatched = Completer<void>();
+        final response = Completer<Object?>();
+        await withMockPlayerChannels(
+          methodChannelName: channel,
+          eventChannelName: '$channel/events',
+          methodHandler: (call) async {
+            if (call.method == 'open' ||
+                (call.method == 'command' && (call.arguments['args'] as List).first == 'loadfile')) {
+              dispatched.complete();
+              return response.future;
+            }
+            return call.method == 'initialize' ? true : null;
+          },
+          testBody: () async {
+            final player = isMpv ? PlayerNative() : PlayerAndroid();
+            try {
+              player.handlePlayerEvent('start-file', {'sourceId': 3});
+              player.handlePlayerEvent('file-loaded', {'sourceId': 3});
+              player.handlePropertyChange('seekable', true, sourceId: 3);
+              player.handlePropertyChange('pause', false, sourceId: 3);
+              final failed = expectLater(
+                player.open(Media('https://example.test/next')),
+                throwsA(isA<PlatformException>()),
+              );
+              await dispatched.future;
+              await player.stop();
+              response.completeError(PlatformException(code: 'OPEN_SUPERSEDED'));
+              await failed;
+              player.handlePlayerEvent('file-loaded', {'sourceId': 3});
+              player.handlePropertyChange('seekable', true, sourceId: 3);
+              expect(player.state.seekable, isFalse);
+              expect(player.state.playing, isFalse);
+              expect(player.state.hasLoadedFile, isFalse);
+            } finally {
               await player.dispose();
             }
           },

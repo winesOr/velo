@@ -20,13 +20,10 @@ class DanmakuParser {
       final text = node.innerText.trim();
       final parts = node.getAttribute('p')?.split(',') ?? const [];
       if (text.isEmpty || parts.isEmpty) continue;
+      final timeMs = _milliseconds(_number(parts.first), seconds: true);
+      if (timeMs == null) continue;
       comments.add(
-        DanmakuComment(
-          timeMs: ((_double(parts, 0)) * 1000).round(),
-          mode: _int(parts, 1, fallback: 1),
-          color: _int(parts, 3),
-          text: text,
-        ),
+        DanmakuComment(timeMs: timeMs, mode: _int(parts, 1, fallback: 1), color: _int(parts, 3), text: text),
       );
     }
     comments.sort((a, b) => a.timeMs.compareTo(b.timeMs));
@@ -44,11 +41,11 @@ class DanmakuParser {
       final p = row['p']?.toString();
       if (p != null && p.isNotEmpty) {
         final parts = p.split(',');
-        final seconds = _number(parts.first);
-        if (seconds != null) {
+        final timeMs = _milliseconds(_number(parts.first), seconds: true);
+        if (timeMs != null) {
           comments.add(
             DanmakuComment(
-              timeMs: (seconds * 1000).round(),
+              timeMs: timeMs,
               mode: _int(parts, 1, fallback: 1),
               color: _int(parts, 2, fallback: 0xFFFFFF),
               text: text,
@@ -59,11 +56,13 @@ class DanmakuParser {
       }
       final milliseconds = _number(row['timeMs']) ?? _number(row['progress']);
       final time = _number(row['time']);
-      final timeMs = milliseconds ?? (time == null ? null : (time > 100000 ? time : time * 1000));
+      final timeMs = milliseconds != null
+          ? _milliseconds(milliseconds)
+          : _milliseconds(time, seconds: time != null && time <= 100000);
       if (timeMs == null) continue;
       comments.add(
         DanmakuComment(
-          timeMs: timeMs.round(),
+          timeMs: timeMs,
           mode: row['mode'] is num ? (row['mode'] as num).toInt() : 1,
           color: row['color'] is num ? (row['color'] as num).toInt() : 0xFFFFFF,
           text: text,
@@ -85,9 +84,13 @@ class DanmakuParser {
     return const [];
   }
 
-  static double _double(List<String> parts, int index) {
-    if (index >= parts.length) return 0;
-    return double.tryParse(parts[index]) ?? 0;
+  static int? _milliseconds(double? value, {bool seconds = false}) {
+    if (value == null) return null;
+    final ms = seconds ? value * Duration.millisecondsPerSecond : value;
+    // Playback positions must fit a Duration, whose native unit is microseconds.
+    const maxDurationMs = 0x7FFFFFFFFFFFFFFF ~/ Duration.microsecondsPerMillisecond;
+    if (!ms.isFinite || ms < 0 || ms > maxDurationMs) return null;
+    return ms.round();
   }
 
   static double? _number(Object? raw) {

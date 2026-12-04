@@ -12,8 +12,8 @@ extension _VideoPlayerPlaybackStartMethods on VideoPlayerScreenState {
       _watchTogetherProvider = watchTogether;
       watchTogether.onPlayerMediaSwitched = _watchTogetherMediaSwitchHandler;
     }
-    bool isCurrentStart() =>
-        attempt.isCurrent && !_hasFatalPlaybackError && (watchTogetherLease == null || watchTogetherLease.isCurrent);
+    bool ownsStart() => attempt.isCurrent && (watchTogetherLease == null || watchTogetherLease.isCurrent);
+    bool isCurrentStart() => ownsStart() && !_hasFatalPlaybackError;
     _firstFrame.resetRenderedForAttempt();
     _recentDirectPlaybackAttempt = null;
     _hasFatalPlaybackError = false;
@@ -171,6 +171,15 @@ extension _VideoPlayerPlaybackStartMethods on VideoPlayerScreenState {
     // Capture providers before async gaps
     final offlineWatchService = context.read<OfflineWatchSyncService>();
     var primaryMediaOpened = false;
+
+    bool shouldReportStartFailure() {
+      if (!ownsStart() || attempt.handedOffToDirectRefresh || _playbackFailureMessage != null) return false;
+      // A terminal dialog can precede the open exception. The failed open
+      // still needs a persistent failure view underneath that dialog.
+      if (_hasFatalPlaybackError) return !primaryMediaOpened;
+      return !_retryRecentDirectPlayback();
+    }
+
     // Created by afterMediaOpened when the sync layer owns a gated start;
     // released by the startup gate, or by the finally below if the open
     // aborted, threw, or was superseded before the gate ran.
@@ -181,6 +190,8 @@ extension _VideoPlayerPlaybackStartMethods on VideoPlayerScreenState {
 
       if (_offlineLibraryMode) {
         final playbackResolver = PlaybackSourceResolver(
+          activeProfileId: _playbackProfileId,
+          clientScopeId: _playbackAccountScopes[_currentMetadata.serverId],
           serverManager: context.read<MultiServerProvider>().serverManager,
           database: context.read<AppDatabase>(),
         );
@@ -354,7 +365,7 @@ extension _VideoPlayerPlaybackStartMethods on VideoPlayerScreenState {
           // Versions/mediaInfo come from the committed session; rebuild so the
           // controls pick them up.
           if (!mounted) return false;
-          final mediaClient = context.tryGetMediaClientForServer(serverIdOrNull(_currentMetadata.serverId));
+          final mediaClient = _getMediaServerClient(context);
           mediaClientForTracks = mediaClient;
           _resetScrubPreviewForNewItem(
             metadata: _currentMetadata,
@@ -401,27 +412,23 @@ extension _VideoPlayerPlaybackStartMethods on VideoPlayerScreenState {
         onMediaAvailabilityChanged: (available) => primaryMediaOpened = available,
       );
     } on PlaybackException catch (e, st) {
-      if (_hasFatalPlaybackError) return;
-      if (attempt.isCurrent && _retryRecentDirectPlayback()) return;
-      if (attempt.isCurrent && widget.launchObserver?.failure == null) {
+      if (!shouldReportStartFailure()) return;
+      if (widget.launchObserver?.failure == null) {
         widget.launchObserver?.mark('failed', failure: e.reason.name);
       }
       appLogger.w('Playback initialization failed', error: e, stackTrace: st);
-      if (attempt.isCurrent && mounted) _reportStartFailure(e.message, primaryMediaOpened: primaryMediaOpened);
+      _reportStartFailure(e.message, primaryMediaOpened: primaryMediaOpened);
     } catch (e, st) {
-      if (_hasFatalPlaybackError) return;
-      if (attempt.isCurrent && _retryRecentDirectPlayback()) return;
-      if (attempt.isCurrent) widget.launchObserver?.mark('failed', failure: 'playbackFailed');
+      if (!shouldReportStartFailure()) return;
+      if (widget.launchObserver?.failure == null) widget.launchObserver?.mark('failed', failure: 'playbackFailed');
       appLogger.e('Failed to start playback', error: e, stackTrace: st);
-      if (attempt.isCurrent && mounted) {
-        // The init sentinel carries no prose — the UI owns the wording.
-        _reportStartFailure(
-          e is PlayerInitializationException
-              ? t.messages.playbackFailed
-              : t.messages.playbackFailedDetail(error: _redactPlayerError(e.toString())),
-          primaryMediaOpened: primaryMediaOpened,
-        );
-      }
+      // The init sentinel carries no prose — the UI owns the wording.
+      _reportStartFailure(
+        e is PlayerInitializationException
+            ? t.messages.playbackFailed
+            : t.messages.playbackFailedDetail(error: _redactPlayerError(e.toString())),
+        primaryMediaOpened: primaryMediaOpened,
+      );
     } finally {
       // Backstop: whether the gate never ran its resume path, the open
       // aborted, or the flow threw, never leave Watch Together readiness

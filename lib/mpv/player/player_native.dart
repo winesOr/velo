@@ -385,12 +385,14 @@ class PlayerNative extends PlayerBase implements AudioTapControl {
     bool startLivePlaylistFromBeginning = false,
   }) async {
     if (_nativeCoreUnavailable) return null;
+    final openGeneration = beginMediaRequest();
     await _ensureInitialized();
-    if (_nativeCoreUnavailable) return null;
+    if (_nativeCoreUnavailable || !isCurrentMediaRequest(openGeneration)) return null;
     // `loadfile replace` (below) clears the native playlist, dropping any
     // gapless entry armed via setNext — settle its content-fd claim first.
     // No transition is surfaced: the caller is replacing playback anyway.
     await _clearArmedNext(adoptIfRolledIn: false);
+    if (_nativeCoreUnavailable || !isCurrentMediaRequest(openGeneration)) return null;
     final startPosition = media.start ?? timelineOffset;
     // Everything below tears down the outgoing file's state before the load
     // is dispatched. A rejected load leaves that file playing, so the
@@ -414,6 +416,7 @@ class PlayerNative extends PlayerBase implements AudioTapControl {
       // after — see the unpause below.
       playlistEntryId = await _loadReplacement(
         media,
+        openGeneration: openGeneration,
         startPosition: sourcePositionFor(startPosition),
         play: play,
         isLive: isLive,
@@ -426,7 +429,7 @@ class PlayerNative extends PlayerBase implements AudioTapControl {
       // Consumers that bound in this window — a Watch Together rebind reads
       // `hasRenderedFrame` for readiness — must see that file, not the
       // replacement that never arrived.
-      if (!_nativeCoreUnavailable) {
+      if (!_nativeCoreUnavailable && canRestoreOpen(openGeneration)) {
         configureTimeline(duration: previousTimelineDuration, offset: previousTimelineOffset);
         restorePlaybackProgress(previousState, position: previousPosition);
         restoreTracks(previousState);
@@ -442,7 +445,7 @@ class PlayerNative extends PlayerBase implements AudioTapControl {
     // file before resolving, so explicitly unpause for the replacement. Set
     // after loadfile so the paused old file never audibly unpauses
     // pre-replace.
-    if (play) {
+    if (play && isCurrentMediaRequest(openGeneration)) {
       await setProperty('pause', 'no');
     }
     return playlistEntryId;
@@ -453,6 +456,7 @@ class PlayerNative extends PlayerBase implements AudioTapControl {
   /// nothing has replaced the outgoing file in that case.
   Future<int?> _loadReplacement(
     Media media, {
+    required int openGeneration,
     required Duration startPosition,
     required bool play,
     required bool isLive,
@@ -460,6 +464,7 @@ class PlayerNative extends PlayerBase implements AudioTapControl {
     required bool startLivePlaylistFromBeginning,
   }) async {
     if (!audioOnly) await setVisible(true);
+    if (!isCurrentMediaRequest(openGeneration)) return null;
 
     // Rebuild the header list via `change-list` items — a plain
     // `setProperty('http-header-fields', joined)` splits on commas inside
@@ -483,6 +488,7 @@ class PlayerNative extends PlayerBase implements AudioTapControl {
     // so until the load is accepted no arm may prefetch with it (setNext).
     if (audioOnly) _prefetchHeaders = null;
     await Future.wait(headerCommands);
+    if (!isCurrentMediaRequest(openGeneration)) return null;
 
     // 'start' must be set before loadfile. These are playback defaults, not
     // user track selection, and mpv refuses a property write with
@@ -505,12 +511,9 @@ class PlayerNative extends PlayerBase implements AudioTapControl {
       appLogger.w('MPV: pre-open playback defaults not applied', error: e);
     }
 
-    // Convert content:// URIs to fdclose:// for MPV on Android (SAF SD card
-    // downloads). The immediate `loadfile replace` consumes the fd, so no
-    // claim tracking is needed here (unlike setNext).
-    final (uri, _) = await _toPlayableUri(media.uri);
-
-    final loadfileArgs = ['loadfile', uri, 'replace'];
+    // The Android plugin resolves SAF in the load command so disposal, a
+    // replacement and a rejected load all settle the same native fd owner.
+    final loadfileArgs = ['loadfile', media.uri, 'replace'];
     final loadfileOptions = <String>[
       ?_externalSubtitlesLoadfileOption(externalSubtitles),
       // The audio core also passes the headers file-local. After a gapless
@@ -539,12 +542,13 @@ class PlayerNative extends PlayerBase implements AudioTapControl {
     // Every shipped build bundles the pinned libmpv; a source or AUR build
     // against an older system libmpv is explicitly out of scope.
     loadfileArgs.addAll(['-1', loadfileOptions.join(',')]);
-    if (audioOnly) _expectOpenFileLoad = true;
     // The core can be torn down while the awaits above were suspended; the
     // `command` path makes the same re-check before dispatching.
-    if (_nativeCoreUnavailable) return null;
+    if (_nativeCoreUnavailable || !isCurrentMediaRequest(openGeneration)) return null;
+    if (audioOnly) _expectOpenFileLoad = true;
     final loadfileReply = await invoke<Map>('command', {
       'args': loadfileArgs,
+      'instanceId': nativeInstanceId,
       'subtitleGeneration': externalSubtitleGeneration,
     });
     if (audioOnly) _prefetchHeaders = media.headers ?? const {};
@@ -567,11 +571,14 @@ class PlayerNative extends PlayerBase implements AudioTapControl {
   @override
   Future<void> stop() async {
     if (_nativeCoreUnavailable) return;
+    final request = beginMediaRequest();
     // `stop` tears down the playlist without mpv opening the armed entry —
     // settle its content-fd claim first. No transition: playback is ending.
     await _clearArmedNext(adoptIfRolledIn: false);
+    if (!isCurrentMediaRequest(request)) return;
     await command(['stop']);
-    setSeekable(false);
+    if (!isCurrentMediaRequest(request)) return;
+    confirmStoppedSource();
     if (!audioOnly) await invoke('setVisible', {'visible': false});
   }
 

@@ -108,7 +108,7 @@ extension _PlexVideoControlsMobileChipMethods on _PlexVideoControlsState {
       _openPlayerDrawer(context, state, PlayerDrawerTab.danmaku);
       return;
     }
-    unawaited(session.updateStyle(enabled: !session.enabled).then((_) => _setControlsState(() {})));
+    unawaited(session.updateStyle(enabled: !session.enabled));
   }
 
   /// Flips between portrait and landscape. The rotation-lock pref now means

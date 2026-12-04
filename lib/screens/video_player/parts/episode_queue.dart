@@ -1,5 +1,28 @@
 part of '../../video_player_screen.dart';
 
+/// Resolve the authenticated queue owner for each window so a queue can
+/// outlive its player route without retaining that route or an old client.
+PlayQueueWindowFetcher _plexEpisodeWindowFetcher(
+  MultiServerManager servers,
+  ServerId serverId,
+  Object authentication,
+  String? libraryId,
+  String? libraryTitle,
+) {
+  return (id, {center, window = 50}) async {
+    final client = servers.getPlexClient(serverId);
+    if (client == null || !identical(client.authenticationSessionId, authentication)) return null;
+    final result = await client.getPlayQueue(
+      id,
+      center: center,
+      window: window,
+      librarySectionID: libraryId,
+      librarySectionTitle: libraryTitle,
+    );
+    return identical(servers.getPlexClient(serverId)?.authenticationSessionId, authentication) ? result : null;
+  };
+}
+
 extension _VideoPlayerEpisodeQueueMethods on VideoPlayerScreenState {
   /// Ensure a play queue exists for sequential episode playback
   Future<void> _ensurePlayQueue() async {
@@ -24,6 +47,7 @@ extension _VideoPlayerEpisodeQueueMethods on VideoPlayerScreenState {
       final client = context.getPlexClientForServer(ServerId(_currentMetadata.serverId!));
 
       final playbackState = context.read<PlaybackStateProvider>();
+      final servers = context.read<MultiServerProvider>().serverManager;
 
       // For episodes, grandparentId points to the show
       final showRatingKey = _currentMetadata.grandparentId;
@@ -72,28 +96,16 @@ extension _VideoPlayerEpisodeQueueMethods on VideoPlayerScreenState {
 
       if (!scopeCurrent()) return;
       if (playQueue != null && playQueue.items != null && playQueue.items!.isNotEmpty) {
+        playbackState.setPlayQueueWindowFetcher(
+          _plexEpisodeWindowFetcher(
+            servers,
+            serverId,
+            authSession,
+            _currentMetadata.libraryId,
+            _currentMetadata.libraryTitle,
+          ),
+        );
         await playbackState.setPlaybackFromPlayQueue(playQueue, showRatingKey);
-        final libraryId = _currentMetadata.libraryId;
-        final libraryTitle = _currentMetadata.libraryTitle;
-        playbackState.setPlayQueueWindowFetcher((id, {center, window = 50}) async {
-          if (!mounted ||
-              !identical(context.tryGetPlexClientForServer(serverId), client) ||
-              client.authenticationSessionId != authSession)
-            return null;
-          final result = await client.getPlayQueue(
-            id,
-            center: center,
-            window: window,
-            librarySectionID: libraryId,
-            librarySectionTitle: libraryTitle,
-          );
-          return mounted &&
-                  identical(context.tryGetPlexClientForServer(serverId), client) &&
-                  client.authenticationSessionId == authSession
-              ? result
-              : null;
-        });
-
         appLogger.d('Sequential play queue created with ${playQueue.items!.length} items');
       } else {
         appLogger.w('Plex returned no usable sequential play queue; falling back to a local series queue');
@@ -112,6 +124,7 @@ extension _VideoPlayerEpisodeQueueMethods on VideoPlayerScreenState {
           ? _loadAdjacentEpisodesOffline(targetMetadata)
           : await _episode.navigation.loadAdjacentEpisodes(
               context: context,
+              clientScopeId: _playbackAccountScopes[targetMetadata.serverId],
               metadata: targetMetadata,
               // The part actually being played, so the queue can skip sibling
               // entries of a Plex multi-episode file (#1500). MediaSourceInfo
@@ -134,7 +147,14 @@ extension _VideoPlayerEpisodeQueueMethods on VideoPlayerScreenState {
 
     try {
       final downloadProvider = context.read<DownloadProvider>();
-      final episodes = downloadProvider.getDownloadedEpisodesForShow(showKey);
+      final machine = serverIdOrNull(metadata.serverId);
+      final pinned = _playbackAccountScopes[machine];
+      final active = machine == null
+          ? null
+          : context.read<MultiServerProvider>().serverManager.selectedMediaBrowserAccount(machine);
+      final episodes = pinned == null || pinned == active
+          ? (_offlineEpisodeWindows[showKey] = List.of(downloadProvider.getDownloadedEpisodesForShow(showKey)))
+          : _offlineEpisodeWindows[showKey] ?? const <MediaItem>[];
       if (episodes.isEmpty) return const AdjacentEpisodes.failed();
 
       // The shared client-side watch order (Specials placed per the
@@ -192,7 +212,7 @@ extension _VideoPlayerEpisodeQueueMethods on VideoPlayerScreenState {
   void _primeNextEpisodePlaybackMetadata(MediaItem? next) {
     if (next == null || _offlineLibraryMode || !mounted) return;
     if (_episode.primedNextGlobalKey == next.globalKey) return;
-    final client = context.tryGetMediaClientForServer(serverIdOrNull(next.serverId));
+    final client = _clientForPlaybackServer(serverIdOrNull(next.serverId));
     if (client == null) return;
     _episode.primedNextGlobalKey = next.globalKey;
     unawaited(() async {
