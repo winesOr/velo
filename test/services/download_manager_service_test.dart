@@ -486,8 +486,18 @@ void main() {
         type: 'movie',
         status: DownloadStatus.completed.index,
       );
-      await db.addDownloadOwner(profileId: 'profile-a', globalKey: 'jf-machine:item-1');
-      await db.addDownloadOwner(profileId: 'profile-b', globalKey: 'jf-machine:item-1');
+      await db.addDownloadOwner(
+        profileId: 'profile-a',
+        globalKey: 'jf-machine:item-1',
+        backendId: 'jellyfin',
+        clientScopeId: 'jf-machine/user-a',
+      );
+      await db.addDownloadOwner(
+        profileId: 'profile-b',
+        globalKey: 'jf-machine:item-1',
+        backendId: 'jellyfin',
+        clientScopeId: 'jf-machine/user-b',
+      );
       final manager = DownloadManagerService(
         database: db,
         storageService: DownloadStorageService.instance,
@@ -896,7 +906,7 @@ void main() {
           );
       await db.insertDownload(
         serverId: ServerId('jf-machine'),
-        clientScopeId: 'jf-machine/user-a',
+        clientScopeId: null,
         ratingKey: 'item-1',
         globalKey: 'jf-machine:item-1',
         type: 'movie',
@@ -1161,6 +1171,91 @@ void main() {
         await fixture.db.deleteDownload(fixture.metadata.globalKey);
       }
     });
+
+    for (final duringSubmit in [false, true]) {
+      for (final resume in [false, true]) {
+        test('pause during ${duringSubmit ? 'native submission' : 'resolution'} with resume=$resume', () async {
+          final fixture = await _createSupplementaryFixture();
+          final key = fixture.metadata.globalKey;
+          await fixture.db.insertDownload(
+            serverId: ServerId('srv'),
+            ratingKey: fixture.metadata.id,
+            globalKey: key,
+            type: 'movie',
+            status: DownloadStatus.queued.index,
+          );
+          await fixture.db.addToQueue(
+            mediaGlobalKey: key,
+            priority: 7,
+            downloadArtwork: false,
+            downloadSubtitles: false,
+          );
+          final oldQueueId = (await fixture.db.getNextQueueItem())!.id;
+          final entered = Completer<void>();
+          final release = Completer<void>();
+          final tasks = <Task>[];
+          final cancelled = <String>[];
+          var attempts = 0;
+          final client = _SupplementaryClient(
+            metadata: fixture.metadata,
+            resolution: () async {
+              final attempt = ++attempts;
+              if (attempt == 1 && !duringSubmit) {
+                entered.complete();
+                await release.future;
+                if (resume) throw StateError('old preparation failed after requeue');
+              }
+              return DownloadResolution(videoUrl: 'https://example.test/file-$attempt.mp4');
+            },
+          );
+          final manager = DownloadManagerService(
+            database: fixture.db,
+            storageService: fixture.storage,
+            clientResolver: (_, {clientScopeId}) => client,
+            downloadsSupportedOverride: true,
+            fileDownloaderInitializerOverride: () async {},
+            enqueueTaskOverride: (task) async {
+              tasks.add(task);
+              if (duringSubmit && tasks.length == 1) {
+                entered.complete();
+                await release.future;
+              }
+              return true;
+            },
+            nativeOpsOverride: (
+              allTasks: () async => const <Task>[],
+              allRecords: () async => const <TaskRecord>[],
+              deleteRecord: (_) async {},
+              cancelTaskIds: (ids) async {
+                cancelled.addAll(ids);
+                return true;
+              },
+              cleanUpOrphanedTempFiles: () async => 0,
+              rescheduleKilledTasks: () async => (<Task>[], <Task>[]),
+            ),
+          );
+          addTearDown(manager.dispose);
+          final drain = manager.debugDrainQueue(client);
+          await entered.future;
+          await manager.pauseDownload(key);
+          expect((await fixture.db.getDownloadedMedia(key))?.status, DownloadStatus.paused.index);
+          if (resume) await manager.resumeDownload(key, client);
+          release.complete();
+          await drain;
+
+          final row = (await fixture.db.getDownloadedMedia(key))!;
+          expect(row.status, resume ? DownloadStatus.downloading.index : DownloadStatus.paused.index);
+          expect(tasks.length, (duringSubmit ? 1 : 0) + (resume ? 1 : 0));
+          expect(row.bgTaskId, resume ? tasks.last.taskId : isNull);
+          final intent = await fixture.db.select(fixture.db.downloadQueue).getSingle();
+          expect(intent.id, isNot(oldQueueId));
+          expect((intent.priority, intent.downloadArtwork, intent.downloadSubtitles), (7, false, false));
+          expect(await fixture.db.getNextQueueItem(), isNull);
+          if (duringSubmit) expect(cancelled.toSet(), {tasks.first.taskId});
+          if (resume) expect(tasks.last.url, endsWith('file-2.mp4'));
+        });
+      }
+    }
 
     test('transient preparation failure remains queued and starts an automatic retry', () async {
       final fixture = await _createSupplementaryFixture();
@@ -3158,6 +3253,72 @@ void main() {
       await manager.debugHandleTaskStatus(TaskStatusUpdate(reported ?? task, TaskStatus.complete));
       return file.path;
     }
+
+    test('native status and stacked completion can arrive before enqueue returns', () async {
+      final fixture = await _createSupplementaryFixture();
+      final key = fixture.metadata.globalKey;
+      final client = _SupplementaryClient(
+        metadata: fixture.metadata,
+        resolution: () => const DownloadResolution(
+          videoUrl: 'https://example.test/first.mkv',
+          additionalParts: [DownloadPartResolution(url: 'https://example.test/second.mkv')],
+        ),
+      );
+      final tasks = <Task>[];
+      final cancels = <String>[];
+      final secondStarted = Completer<void>();
+      late Future<String> firstCompletion;
+      late DownloadManagerService manager;
+      manager = DownloadManagerService(
+        database: fixture.db,
+        storageService: fixture.storage,
+        clientResolver: (_, {clientScopeId}) => client,
+        downloadsSupportedOverride: true,
+        fileDownloaderInitializerOverride: () async {},
+        nativeOpsOverride: (
+          allTasks: () async => const <Task>[],
+          allRecords: () async => const <TaskRecord>[],
+          deleteRecord: (_) async {},
+          cancelTaskIds: (ids) async {
+            cancels.addAll(ids);
+            return true;
+          },
+          cleanUpOrphanedTempFiles: () async => 0,
+          rescheduleKilledTasks: () async => (<Task>[], <Task>[]),
+        ),
+        enqueueTaskOverride: (task) async {
+          tasks.add(task);
+          await manager.debugHandleTaskStatus(TaskStatusUpdate(task, TaskStatus.enqueued));
+          await manager.debugHandleTaskStatus(TaskStatusUpdate(task, TaskStatus.running));
+          if (tasks.length == 1) {
+            // The real callback starts completion without blocking native enqueue.
+            // Hold acceptance until the first part has relinquished the row.
+            firstCompletion = complete(fixture, manager, task, 'one');
+            await (fixture.db.select(fixture.db.downloadedMedia)..where((t) => t.globalKey.equals(key)))
+                .watchSingle()
+                .firstWhere((row) => row.videoFilePath != null && row.bgTaskId == null);
+          } else {
+            secondStarted.complete();
+          }
+          return true;
+        },
+      );
+      addTearDown(manager.dispose);
+      await manager.queueDownload(
+        metadata: fixture.metadata,
+        client: client,
+        downloadArtwork: false,
+        downloadSubtitles: false,
+      );
+      await secondStarted.future;
+      await firstCompletion;
+      final row = (await fixture.db.getDownloadedMedia(key))!;
+      expect(row.bgTaskId, tasks.last.taskId);
+      expect(row.nextMissingPartIndex, 1);
+      await complete(fixture, manager, tasks.last, 'two');
+      expect((await fixture.db.getDownloadedMedia(key))?.status, DownloadStatus.completed.index);
+      expect(cancels, isEmpty);
+    });
 
     test('fetches every file in order, then plays and deletes them all', () async {
       final fixture = await _createSupplementaryFixture();

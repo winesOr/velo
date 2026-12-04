@@ -284,6 +284,19 @@ void main() {
   setUp(initializeFixture);
   tearDown(disposeFixture);
 
+  test('switching accounts on the same machine retires old home rows before loading the new ones', () async {
+    final id = client.serverId;
+    multiServer.configureMediaBrowserAccounts('profile-a', {id: 'm/a'}, {'m/a', 'm/b'});
+    aggregation.onDeckResult = () => [_item('only-a')];
+    await provider.load();
+    expect(provider.onDeck.single.id, 'only-a');
+    aggregation.onDeckResult = () => [_item('only-b')];
+    multiServer.configureMediaBrowserAccounts('profile-a', {id: 'm/b'}, {'m/a', 'm/b'});
+    expect(provider.onDeck, isEmpty);
+    await provider.ensureLoaded();
+    expect(provider.onDeck.single.id, 'only-b');
+  });
+
   test('load publishes on-deck and hubs; concurrent calls coalesce', () async {
     aggregation.onDeckResult = () => [_item('a')];
     aggregation.hubsResult = () => [_hub('hub-1')];

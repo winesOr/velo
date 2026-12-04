@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import '../mixins/disposable_change_notifier_mixin.dart';
 import '../services/storage_service.dart';
@@ -6,15 +8,18 @@ import '../services/storage_service.dart';
 /// This ensures that when a library is hidden/unhidden in one screen,
 /// all other screens are automatically updated.
 class HiddenLibrariesProvider extends ChangeNotifier with DisposableChangeNotifierMixin {
-  StorageService? _storageService;
+  final Future<StorageService> _storage;
+  // Replacement providers for the same profile may overlap while a write finishes.
+  static final Map<String?, Completer<void>> _profileOperations = {};
   final String? profileId;
   Set<String> _hiddenLibraryKeys = {};
   bool _isInitialized = false;
   late final Future<void> _initFuture;
 
-  HiddenLibrariesProvider({this._storageService, this.profileId}) {
+  HiddenLibrariesProvider({StorageService? storageService, this.profileId})
+    : _storage = storageService == null ? StorageService.getInstance() : Future.value(storageService) {
     // Start initialization eagerly to reduce race conditions
-    _initFuture = _initialize();
+    _initFuture = refresh();
   }
 
   /// Ensures the provider is initialized. Call this before accessing hidden
@@ -26,20 +31,25 @@ class HiddenLibrariesProvider extends ChangeNotifier with DisposableChangeNotifi
 
   Set<String> get hiddenLibraryKeys => Set.unmodifiable(_hiddenLibraryKeys);
 
-  /// Initialize the provider by loading hidden libraries from storage
-  Future<void> _initialize() async {
-    await _loadFromStorage();
-    _isInitialized = true;
-    safeNotifyListeners();
+  Future<void> _withProfileStorage(FutureOr<void> Function(StorageService, String?) operation) async {
+    final storage = await _storage;
+    final id = profileId ?? storage.getActiveProfileId();
+    final scope = id == null ? null : storage.userScopeForProfileId(id);
+    final previous = _profileOperations[scope];
+    final turn = Completer<void>();
+    _profileOperations[scope] = turn;
+    try {
+      if (previous != null) await previous.future;
+      if (isDisposed || (profileId == null && id != storage.getActiveProfileId())) return;
+      await operation(storage, id);
+    } finally {
+      turn.complete();
+      if (identical(_profileOperations[scope], turn)) _profileOperations.remove(scope);
+    }
   }
 
-  Future<void> _loadFromStorage() async {
-    final storage = _storageService ??= await StorageService.getInstance();
-    final scopedProfileId = profileId;
-    _hiddenLibraryKeys = scopedProfileId == null
-        ? storage.getHiddenLibraries()
-        : storage.getHiddenLibrariesForProfile(scopedProfileId);
-  }
+  Set<String> _read(StorageService storage, String? id) =>
+      id == null ? storage.getHiddenLibraries() : storage.getHiddenLibrariesForProfile(id);
 
   /// Hide a library by its key
   /// Updates both in-memory state and persistent storage
@@ -49,25 +59,24 @@ class HiddenLibrariesProvider extends ChangeNotifier with DisposableChangeNotifi
   Future<void> unhideLibrary(String libraryKey, {void Function()? checkCurrent}) =>
       setLibraryHidden(libraryKey, false, checkCurrent: checkCurrent);
 
-  Future<void> setLibraryHidden(String libraryKey, bool hidden, {void Function()? checkCurrent}) async {
-    await ensureInitialized();
-    if (isDisposed) return;
-    checkCurrent?.call();
-    if (_hiddenLibraryKeys.contains(libraryKey) == hidden) return;
-    final next = Set<String>.of(_hiddenLibraryKeys);
-    hidden ? next.add(libraryKey) : next.remove(libraryKey);
-    final storage = _storageService!;
-    final scopedProfileId = profileId;
-    if (scopedProfileId == null) {
-      await storage.saveHiddenLibraries(next);
-    } else {
-      await storage.saveHiddenLibrariesForProfile(scopedProfileId, next);
-    }
-    if (isDisposed) return;
-    checkCurrent?.call();
-    _hiddenLibraryKeys = next;
-    safeNotifyListeners();
-  }
+  Future<void> setLibraryHidden(String libraryKey, bool hidden, {void Function()? checkCurrent}) =>
+      _withProfileStorage((storage, id) async {
+        checkCurrent?.call();
+        final next = _read(storage, id);
+        if (hidden ? next.add(libraryKey) : next.remove(libraryKey)) {
+          if (id == null) {
+            await storage.saveHiddenLibraries(next);
+          } else {
+            await storage.saveHiddenLibrariesForProfile(id, next);
+          }
+          if (isDisposed || (profileId == null && id != storage.getActiveProfileId())) return;
+          checkCurrent?.call();
+        }
+        if (!setEquals(next, _hiddenLibraryKeys)) {
+          _hiddenLibraryKeys = next;
+          safeNotifyListeners();
+        }
+      });
 
   /// Check if a specific library is hidden
   @visibleForTesting
@@ -75,9 +84,9 @@ class HiddenLibrariesProvider extends ChangeNotifier with DisposableChangeNotifi
 
   /// Refresh hidden libraries from storage
   /// Useful if storage was modified outside the provider
-  Future<void> refresh() async {
-    await _loadFromStorage();
+  Future<void> refresh() => _withProfileStorage((storage, id) {
+    _hiddenLibraryKeys = _read(storage, id);
     _isInitialized = true;
     safeNotifyListeners();
-  }
+  });
 }

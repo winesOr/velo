@@ -55,6 +55,26 @@ void main() {
       second.dispose();
     });
 
+    test('concurrent changes merge in profile storage and refresh sees the committed result', () async {
+      final first = HiddenLibrariesProvider(profileId: 'owner');
+      final second = HiddenLibrariesProvider(profileId: 'owner');
+      addTearDown(first.dispose);
+      addTearDown(second.dispose);
+      await Future.wait([first.ensureInitialized(), second.ensureInitialized()]);
+
+      await Future.wait([
+        first.hideLibrary('old'),
+        second.hideLibrary('keep'),
+        first.unhideLibrary('old'),
+        first.hideLibrary('new'),
+        second.refresh(),
+      ]);
+
+      expect(second.hiddenLibraryKeys, {'keep', 'new'});
+      expect(first.hiddenLibraryKeys, second.hiddenLibraryKeys);
+      expect((await StorageService.getInstance()).getHiddenLibrariesForProfile('owner'), second.hiddenLibraryKeys);
+    });
+
     test('unhideLibrary removes the key', () async {
       final p = HiddenLibrariesProvider();
       await p.ensureInitialized();

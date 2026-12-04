@@ -5,6 +5,9 @@ import 'package:path/path.dart' as p;
 import '../i18n/strings.g.dart';
 
 import '../database/app_database.dart';
+import '../database/download_operations.dart';
+import '../utils/active_client_scope.dart';
+import 'jellyfin_cache_resolver.dart';
 import '../media/media_item.dart';
 import '../media/media_item_types.dart';
 import '../media/media_server_client.dart';
@@ -35,7 +38,22 @@ class PlaybackInitializationService {
   final MediaServerClient? client;
   final AppDatabase? database;
 
-  PlaybackInitializationService({this.client, this.database});
+  final String? activeProfileId;
+  final String? clientScopeId;
+
+  PlaybackInitializationService({this.client, this.database, this.activeProfileId, this.clientScopeId});
+
+  Future<String?> _playbackAccountScope(ServerId serverId, String profileId) async {
+    final requested = clientScopeId ?? client?.cacheServerId;
+    final account = requested != null && isJellyfinUserScopeId(serverId: serverId, cacheServerId: requested)
+        ? requested
+        : null;
+    final resolver = JellyfinCacheResolver(database!);
+    if (await resolver.hasMediaBrowserMachine(serverId)) {
+      return resolver.findProfileScopeId(account ?? serverId, profileId);
+    }
+    return account;
+  }
 
   /// Format a video path as a URL (adds file:// prefix for file paths)
   String _formatVideoUrl(String path) {
@@ -90,6 +108,28 @@ class PlaybackInitializationService {
 
       final downloadedItem = await query.getSingleOrNull();
       if (downloadedItem == null) {
+        return null;
+      }
+
+      final profileId = activeProfileId;
+      final sourceScope = downloadedItem.clientScopeId;
+      final accountFile = sourceScope != null && isJellyfinUserScopeId(serverId: serverId, cacheServerId: sourceScope);
+      final requested = clientScopeId ?? client?.cacheServerId;
+      final accountRequired =
+          accountFile ||
+          (requested != null && isJellyfinUserScopeId(serverId: serverId, cacheServerId: requested)) ||
+          await JellyfinCacheResolver(database!).hasMediaBrowserMachine(serverId);
+      if (profileId != null && profileId.isNotEmpty) {
+        final account = await _playbackAccountScope(serverId, profileId);
+        if (accountRequired && account == null) return null;
+        final owner = await database!.getDownloadOwner(
+          profileId: profileId,
+          globalKey: downloadedItem.globalKey,
+          ownerScopeKey: account ?? '',
+        );
+        if (owner == null || (account == null && (owner.backend == 'emby' || owner.backend == 'jellyfin'))) return null;
+      } else if (accountRequired ||
+          (await database!.getValidDownloadOwnersForKey(downloadedItem.globalKey)).isNotEmpty) {
         return null;
       }
 
@@ -251,21 +291,24 @@ class PlaybackInitializationService {
   }
 
   Future<String?> _resolveCacheServerId(MediaItem metadata) async {
-    final liveClient = client;
-    if (liveClient != null) return liveClient.cacheServerId;
-
     final serverId = metadata.serverId;
     if (serverId == null) return null;
     final db = database;
-    if (db == null) return serverId;
+    if (db == null) return client?.cacheServerId ?? serverId;
 
     try {
+      final profile = activeProfileId;
+      if (profile != null && profile.isNotEmpty && metadata.backend.usesMediaBrowserApi) {
+        return await _playbackAccountScope(ServerId(serverId), profile);
+      }
+      final liveClient = client;
+      if (liveClient != null) return liveClient.cacheServerId;
       final row = await (db.select(
         db.downloadedMedia,
       )..where((tbl) => tbl.globalKey.equals(buildGlobalKey(ServerId(serverId), metadata.id)))).getSingleOrNull();
       return row?.clientScopeId ?? serverId;
     } catch (_) {
-      return serverId;
+      return metadata.backend.usesMediaBrowserApi ? null : serverId;
     }
   }
 

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:provider/provider.dart';
 import '../media/ids.dart';
+import '../utils/provider_extensions.dart';
 import '../focus/focusable_action_bar.dart';
 import '../media/library_query.dart';
 import '../media/media_item.dart';
@@ -144,6 +145,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
   @override
   List<FocusableAction> getAppBarActions() {
     if (widget.isOffline) return _downloadsFolderActions();
+    if (context.tryGetMediaClientWithFallback(serverIdOrNull(widget.collection.serverId)) == null) return [];
     final ruleKey = syncRuleKey;
     // Select the specific bool we care about so unrelated DownloadProvider
     // ticks (e.g. active download progress) don't rebuild the action row.
@@ -230,19 +232,22 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
   }
 
   Future<void> _deleteCollection() async {
-    final confirmed = await showDeleteConfirmation(
-      context,
-      title: t.collections.deleteCollection,
-      message: t.collections.deleteConfirm(title: widget.collection.displayTitle),
-    );
-
-    if (!confirmed) return;
-    if (!mounted) return;
-
+    final collection = widget.collection;
+    final serverId = serverIdOrNull(collection.serverId);
     try {
-      // Backend-neutral [deleteCollection] reads `libraryId` from the
-      // [MediaItem] for Plex's section-id; Jellyfin ignores it.
-      final success = await mediaClient.deleteCollection(widget.collection);
+      final owner = context.getOnlineMediaClientForServer(serverId);
+      final session = owner.authenticationSessionId;
+      final confirmed = await showDeleteConfirmation(
+        context,
+        title: t.collections.deleteCollection,
+        message: t.collections.deleteConfirm(title: collection.displayTitle),
+      );
+      if (!confirmed || !mounted) return;
+      if (!identical(context.getOnlineMediaClientForServer(serverId), owner) ||
+          !identical(owner.authenticationSessionId, session)) {
+        throw StateError(t.errors.noClientAvailable);
+      }
+      final success = await owner.deleteCollection(collection);
 
       if (!mounted) return;
 
@@ -284,7 +289,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
     return ClipRRect(
       borderRadius: BorderRadius.circular(16),
       child: OptimizedMediaImage(
-        client: widget.isOffline ? null : mediaClient,
+        client: context.getMediaClientForItemOrNull(widget.collection, isOffline: widget.isOffline),
         imagePath: widget.collection.thumbPath,
         localFilePath: _offlineArtworkPath(widget.collection.thumbPath),
         imageType: square ? ImageType.square : ImageType.poster,
@@ -406,7 +411,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
             mediaKey: widget.collection.globalKey,
             imagePaths: usePoster ? paths : widget.collection.heroRotationPaths(containerAspectRatio: containerAspect),
             fallbackImagePaths: paths,
-            client: widget.isOffline ? null : mediaClient,
+            client: context.getMediaClientForItemOrNull(widget.collection, isOffline: widget.isOffline),
             localArtworkPathResolver: widget.isOffline ? _offlineArtworkPath : null,
             allowNetwork: !widget.isOffline,
             width: size.width,

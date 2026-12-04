@@ -24,10 +24,10 @@ class _DownloadMetadataStore extends ChangeNotifier {
   String? _activeProfileId;
 
   void setActiveProfileId(String? profileId) {
-    if (_activeProfileId == profileId) return;
     _activeProfileId = profileId;
     _watchScopesByServer.clear();
     _watchStateStore
+      ..setHydratedPatches(const [])
       ..setActiveProfileId(profileId)
       ..setActiveClientScopesByServer(const {});
   }

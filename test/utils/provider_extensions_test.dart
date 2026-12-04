@@ -8,6 +8,7 @@ import 'package:plezy/media/media_backend.dart';
 import 'package:plezy/media/media_kind.dart';
 import 'package:plezy/media/media_library.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
+import 'package:plezy/providers/playback_state_provider.dart';
 import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/utils/provider_extensions.dart';
 import 'package:provider/provider.dart';
@@ -54,6 +55,43 @@ void main() {
     expect(capturedContext.tryGetPlexClientForServer(ServerId('server-1')), isNull);
   });
 
+  testWidgets('player widgets keep their captured account when the public slot switches and fail closed on removal', (
+    tester,
+  ) async {
+    final a = testEmbyClient(connection: testEmbyConnection(userId: 'a'));
+    final b = testEmbyClient(connection: testEmbyConnection(userId: 'b'));
+    final env = testMultiServer();
+    env.manager.debugRegisterJellyfinClientForTesting(a);
+    env.manager.debugRegisterJellyfinClientForTesting(b);
+    final queue = PlaybackStateProvider(playbackAccountScope: a.scopedServerId);
+    addTearDown(queue.dispose);
+    late BuildContext route;
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<MultiServerProvider>.value(value: env.provider),
+          ChangeNotifierProvider<PlaybackStateProvider>.value(value: queue),
+        ],
+        child: Builder(
+          builder: (context) {
+            route = context;
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+    expect(env.manager.getClient(b.serverId), same(b));
+    expect(route.tryGetMediaClientForServer(a.serverId), same(a));
+    expect(route.tryGetMediaClientWithFallback(null), same(a));
+    expect(route.getMediaClientWithFallback(a.serverId), same(a));
+    expect(route.getOnlineMediaClientForServer(a.serverId), same(a));
+    env.manager.removeJellyfinConnection(a.connection);
+    expect(route.tryGetMediaClientWithFallback(null), isNull);
+    expect(() => route.getOnlineMediaClientForServer(a.serverId), _throwsNoClientAvailable);
+    expect(route.tryGetMediaClientForServer(a.serverId), isNull);
+    expect(env.manager.getClient(b.serverId), same(b));
+  });
+
   testWidgets('library-qualified helpers reject a missing owner instead of returning another online server', (
     tester,
   ) async {
@@ -64,9 +102,7 @@ void main() {
     expect(() => context.getMediaClientForLibrary(_missingOwnerLibrary), _throwsNoClientAvailable);
   });
 
-  testWidgets('unqualified libraries fail while explicitly named fallback helpers still select an online server', (
-    tester,
-  ) async {
+  testWidgets('fallback helpers select an online server only for unqualified items', (tester) async {
     final replacement = testPlexClient(serverId: ServerId('server-b'));
     final context = await _pumpContext(tester, testMultiServer(clients: [replacement]).provider);
 
@@ -82,9 +118,12 @@ void main() {
       expect(() => context.getMediaClientForLibrary(library), _throwsNoClientAvailable);
     }
 
-    expect(context.getPlexClientWithFallback(ServerId('server-a')), same(replacement));
-    expect(context.getMediaClientWithFallback(ServerId('server-a')), same(replacement));
-    expect(context.tryGetMediaClientWithFallback(ServerId('server-a')), same(replacement));
+    expect(context.getPlexClientWithFallback(null), same(replacement));
+    expect(() => context.getPlexClientWithFallback(ServerId('server-a')), _throwsNoClientAvailable);
+    expect(context.getMediaClientWithFallback(null), same(replacement));
+    expect(() => context.getMediaClientWithFallback(ServerId('server-a')), _throwsNoClientAvailable);
+    expect(context.tryGetMediaClientWithFallback(null), same(replacement));
+    expect(context.tryGetMediaClientWithFallback(ServerId('server-a')), isNull);
   });
 
   testWidgets('library-qualified helpers return their registered owner even when it is marked offline', (tester) async {
@@ -97,6 +136,7 @@ void main() {
 
     expect(context.getPlexClientForLibrary(_missingOwnerLibrary), same(owner));
     expect(context.getMediaClientForLibrary(_missingOwnerLibrary), same(owner));
+    expect(() => context.getOnlineMediaClientForServer(ServerId('server-a')), _throwsNoClientAvailable);
   });
 }
 

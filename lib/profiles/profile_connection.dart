@@ -24,6 +24,7 @@ sealed class ProfileConnection with _$ProfileConnection {
     String? userToken,
     required String userIdentifier,
     @Default(false) bool isDefault,
+    @Default(false) bool isSelectedForServer,
     DateTime? tokenAcquiredAt,
     DateTime? lastUsedAt,
   }) = _ProfileConnection;

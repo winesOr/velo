@@ -2025,6 +2025,18 @@ void main() {
           );
     }
 
+    Future<void> bindOfflineAccount(String profileId, String userId) async {
+      await db
+          .into(db.profileConnections)
+          .insert(
+            ProfileConnectionsCompanion.insert(
+              profileId: profileId,
+              connectionId: 'jf-machine/$userId',
+              userIdentifier: userId,
+            ),
+          );
+    }
+
     Future<void> putPinnedItem(String scopeId, String userId, String itemId, Map<String, Object?> data) async {
       await JellyfinApiCache.instance.put(ServerId(scopeId), '/Users/$userId/Items/$itemId', data);
       await JellyfinApiCache.instance.pinForOffline(ServerId(scopeId), itemId);
@@ -2033,6 +2045,7 @@ void main() {
     test('loads parent metadata from the exact active Jellyfin user scope', () async {
       await insertJellyfinConnection('user-a');
       await insertJellyfinConnection('user-b');
+      await bindOfflineAccount('test-profile', 'user-a');
 
       await putPinnedItem('jf-machine/user-a', 'user-a', 'show-1', {
         'Id': 'show-1',
@@ -2077,7 +2090,12 @@ void main() {
         grandparentRatingKey: 'show-1',
         status: DownloadStatus.completed.index,
       );
-      await db.addDownloadOwner(profileId: 'test-profile', globalKey: 'jf-machine:ep-1');
+      await db.addDownloadOwner(
+        profileId: 'test-profile',
+        globalKey: 'jf-machine:ep-1',
+        backendId: 'jellyfin',
+        clientScopeId: 'jf-machine/user-a',
+      );
       testClientResolver = (serverId, {clientScopeId}) => serverId == 'jf-machine'
           ? _ScopedTestClient(serverId: ServerId('jf-machine'), scopedServerId: 'jf-machine/user-a')
           : null;
@@ -2101,6 +2119,7 @@ void main() {
     test('refreshMetadataFromCache prefers the active Jellyfin user scope', () async {
       await insertJellyfinConnection('user-a');
       await insertJellyfinConnection('user-b');
+      await bindOfflineAccount('test-profile', 'user-b');
       await putPinnedItem('jf-machine/user-a', 'user-a', 'ep-1', {
         'Id': 'ep-1',
         'Type': 'Episode',
@@ -2127,7 +2146,12 @@ void main() {
         grandparentRatingKey: 'show-1',
         status: DownloadStatus.completed.index,
       );
-      await db.addDownloadOwner(profileId: 'test-profile', globalKey: 'jf-machine:ep-1');
+      await db.addDownloadOwner(
+        profileId: 'test-profile',
+        globalKey: 'jf-machine:ep-1',
+        backendId: 'jellyfin',
+        clientScopeId: 'jf-machine/user-b',
+      );
       testClientResolver = (serverId, {clientScopeId}) {
         if (serverId == 'jf-machine') {
           return _ScopedTestClient(serverId: ServerId('jf-machine'), scopedServerId: 'jf-machine/user-b');
@@ -2153,6 +2177,7 @@ void main() {
     test('refreshMetadataFromCache applies scoped Jellyfin offline watch overlay', () async {
       await insertJellyfinConnection('user-a');
       await insertJellyfinConnection('user-b');
+      await bindOfflineAccount('test-profile', 'user-b');
       await putPinnedItem('jf-machine/user-b', 'user-b', 'ep-1', {
         'Id': 'ep-1',
         'Type': 'Episode',
@@ -2171,7 +2196,12 @@ void main() {
         grandparentRatingKey: 'show-1',
         status: DownloadStatus.completed.index,
       );
-      await db.addDownloadOwner(profileId: 'test-profile', globalKey: 'jf-machine:ep-1');
+      await db.addDownloadOwner(
+        profileId: 'test-profile',
+        globalKey: 'jf-machine:ep-1',
+        backendId: 'jellyfin',
+        clientScopeId: 'jf-machine/user-b',
+      );
       await db.insertWatchAction(
         profileId: 'test-profile',
         serverId: ServerId('jf-machine'),
@@ -2231,7 +2261,12 @@ void main() {
         grandparentRatingKey: 'show-1',
         status: DownloadStatus.completed.index,
       );
-      await db.addDownloadOwner(profileId: 'test-profile', globalKey: 'jf-machine:ep-1');
+      await db.addDownloadOwner(
+        profileId: 'test-profile',
+        globalKey: 'jf-machine:ep-1',
+        backendId: 'jellyfin',
+        clientScopeId: 'jf-machine/user-b',
+      );
       await db.insertWatchAction(
         profileId: 'test-profile',
         serverId: ServerId('jf-machine'),
@@ -2299,7 +2334,12 @@ void main() {
           grandparentRatingKey: 'show-1',
           status: DownloadStatus.completed.index,
         );
-        await db.addDownloadOwner(profileId: 'test-profile', globalKey: 'jf-machine:ep-$index');
+        await db.addDownloadOwner(
+          profileId: 'test-profile',
+          globalKey: 'jf-machine:ep-$index',
+          backendId: 'jellyfin',
+          clientScopeId: 'jf-machine/user-b',
+        );
       }
 
       Future<int> selectsToHydrate(int episodeCount) async {
@@ -2370,6 +2410,9 @@ void main() {
 
     test('profile switch discards an in-flight metadata refresh from the old scope', () async {
       await insertJellyfinConnection('user-a');
+      await insertJellyfinConnection('user-b');
+      await bindOfflineAccount('profile-a', 'user-a');
+      await bindOfflineAccount('profile-b', 'user-b');
       await db.insertDownload(
         serverId: ServerId('jf-machine'),
         clientScopeId: 'jf-machine/user-a',
@@ -2378,8 +2421,18 @@ void main() {
         type: 'movie',
         status: DownloadStatus.completed.index,
       );
-      await db.addDownloadOwner(profileId: 'profile-a', globalKey: 'jf-machine:movie-1');
-      await db.addDownloadOwner(profileId: 'profile-b', globalKey: 'jf-machine:movie-1');
+      await db.addDownloadOwner(
+        profileId: 'profile-a',
+        globalKey: 'jf-machine:movie-1',
+        backendId: 'jellyfin',
+        clientScopeId: 'jf-machine/user-a',
+      );
+      await db.addDownloadOwner(
+        profileId: 'profile-b',
+        globalKey: 'jf-machine:movie-1',
+        backendId: 'jellyfin',
+        clientScopeId: 'jf-machine/user-b',
+      );
 
       final fetchStarted = Completer<void>();
       final releaseFetch = Completer<void>();

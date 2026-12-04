@@ -41,8 +41,31 @@ void main() {
     final db = AppDatabase.forTesting(NativeDatabase.memory());
     final profile = Profile.local(id: 'local-owner', displayName: 'Owner', createdAt: DateTime(2026, 1, 1));
     final profiles = _FakeProfileRegistry(db, [profile]);
-    final connections = _FakeConnectionRegistry(db);
-    final profileConnections = _FakeProfileConnectionRegistry(db);
+    final users = [
+      for (final name in ['Alice', 'Bob'])
+        JellyfinConnection(
+          id: 'machine/$name',
+          deviceId: 'device-$name',
+          userId: name,
+          userName: name,
+          serverMachineId: 'machine',
+          serverName: 'Family',
+          accessToken: '',
+          baseUrl: 'https://media.invalid',
+          createdAt: DateTime(2026),
+        ),
+    ];
+    final connections = _FakeConnectionRegistry(db, users);
+    final profileConnections = _FakeProfileConnectionRegistry(db, [
+      for (final user in users)
+        ProfileConnection(
+          profileId: profile.id,
+          connectionId: user.id,
+          userIdentifier: user.userId,
+          isSelectedForServer: user.userId == 'Bob',
+          isDefault: user.userId == 'Alice',
+        ),
+    ]);
     final storage = await StorageService.getInstance();
     final plexHome = PlexHomeService(
       connections: connections,
@@ -102,6 +125,22 @@ void main() {
     await tester.tap(find.text('Open profile'));
     await tester.pumpAndSettle();
     expect(find.text(t.profiles.connectionsLabel), findsOneWidget);
+    expect(find.text('Family · Alice'), findsOneWidget);
+    expect(find.text('Family · Bob'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('machine/Bob')),
+        matching: find.text(t.connections.currentBrowsingAccount),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('machine/Alice')),
+        matching: find.text(t.connections.profileDefault),
+      ),
+      findsOneWidget,
+    );
     final fieldFinder = find.byType(TextField);
     expect(find.byKey(const Key('tv_virtual_keyboard_panel')), findsNothing);
     expect(tester.widget<TextField>(fieldFinder).readOnly, isFalse);
@@ -123,15 +162,17 @@ void main() {
 }
 
 class _FakeConnectionRegistry extends ConnectionRegistry {
-  _FakeConnectionRegistry(super.db);
+  _FakeConnectionRegistry(super.db, this.connections);
+
+  final List<Connection> connections;
 
   @override
-  Future<List<Connection>> list() async => const [];
+  Future<List<Connection>> list() async => connections;
 
   // Synthetic stream: a real drift watch leaves the stream store's
   // keep-alive timer pending when the test ends.
   @override
-  Stream<List<Connection>> watchConnections() => Stream.value(const []);
+  Stream<List<Connection>> watchConnections() => Stream.value(connections);
 }
 
 class _FakeProfileRegistry extends ProfileRegistry {
@@ -144,8 +185,10 @@ class _FakeProfileRegistry extends ProfileRegistry {
 }
 
 class _FakeProfileConnectionRegistry extends ProfileConnectionRegistry {
-  _FakeProfileConnectionRegistry(super.db);
+  _FakeProfileConnectionRegistry(super.db, this.bindings);
+
+  final List<ProfileConnection> bindings;
 
   @override
-  Stream<List<ProfileConnection>> watchForProfile(String profileId) => Stream.value(const []);
+  Stream<List<ProfileConnection>> watchForProfile(String profileId) => Stream.value(bindings);
 }

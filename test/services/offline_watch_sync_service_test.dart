@@ -18,7 +18,11 @@ import 'package:plezy/services/multi_server_manager.dart';
 import 'package:plezy/services/offline_mode_source.dart';
 import 'package:plezy/services/offline_watch_sync_service.dart';
 import 'package:plezy/services/plex_client.dart';
+import 'package:plezy/services/trackers/simkl/simkl_tracker.dart';
+import 'package:plezy/services/trackers/tracker_coordinator.dart';
+import 'package:plezy/services/trackers/tracker_session.dart';
 import 'package:plezy/utils/active_client_scope.dart';
+import 'package:plezy/utils/external_ids.dart';
 import 'package:plezy/utils/watch_state_notifier.dart';
 
 import '../test_helpers/backend_client_fixtures.dart';
@@ -116,6 +120,21 @@ class _RecordingMediaClient with PlaybackReportRecorder implements MediaServerCl
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _TrackerReplayClient extends _RecordingMediaClient {
+  _TrackerReplayClient(this.onServerMark) : super(serverId: ServerId('srv'), backend: MediaBackend.plex);
+
+  final void Function() onServerMark;
+
+  @override
+  Future<ExternalIds> fetchExternalIds(String itemId) async => const ExternalIds(tmdb: 41);
+
+  @override
+  Future<void> markWatched(MediaItem item) async {
+    watched.add(item.id);
+    onServerMark();
+  }
+}
+
 class _ScopedRecordingMediaClient extends _RecordingMediaClient implements ScopedMediaServerClient {
   _ScopedRecordingMediaClient({required super.serverId, required super.backend, required this.scopedServerId});
 
@@ -151,6 +170,26 @@ class _RecordingPlexClient extends _RecordingMediaClient implements PlexClient, 
     await db.close();
   });
   return (svc: svc, db: db, mgr: mgr);
+}
+
+Future<void> _bindAccount(AppDatabase db, String profile, String user) async {
+  final connection = _jellyfinConnection(user);
+  await db
+      .into(db.connections)
+      .insertOnConflictUpdate(
+        ConnectionsCompanion.insert(
+          id: connection.id,
+          kind: 'jellyfin',
+          displayName: user,
+          configJson: '{"serverMachineId":"jf-machine","userId":"$user"}',
+          createdAt: 0,
+        ),
+      );
+  await db
+      .into(db.profileConnections)
+      .insert(
+        ProfileConnectionsCompanion.insert(profileId: profile, connectionId: connection.id, userIdentifier: user),
+      );
 }
 
 JellyfinConnection _jellyfinConnection(String userId) => testJellyfinConnection(
@@ -410,10 +449,52 @@ void main() {
       expect(await db.getPendingSyncCount(), 1);
     });
 
+    test('only the original tracker session may receive a completed offline mark', () async {
+      final (svc: svc, db: db, mgr: mgr) = _makeService();
+      final coordinator = TrackerCoordinator.instance;
+      final simkl = SimklTracker.instance;
+      await simkl.setEnabled(true);
+      final posts = <String>[];
+      final httpClient = MockClient((request) async {
+        posts.add(request.url.path);
+        return http.Response('{}', 200);
+      });
+      simkl.rebindSession(
+        TrackerSession(accessToken: 'fixture', createdAt: DateTime.now().millisecondsSinceEpoch ~/ 1000),
+        onSessionInvalidated: () {},
+        httpClient: httpClient,
+      );
+      addTearDown(() async {
+        coordinator.onActiveProfileChanged('');
+        simkl.rebindSession(null, onSessionInvalidated: () {});
+        await simkl.setEnabled(false);
+      });
+      for (final switchBack in <bool?>[null, false, true]) {
+        svc.setActiveProfileId('p1');
+        coordinator.onActiveProfileChanged('p1');
+        final client = _TrackerReplayClient(() {
+          if (switchBack == null) return;
+          svc.setActiveProfileId('p2');
+          coordinator.onActiveProfileChanged('p2');
+          if (switchBack) {
+            svc.setActiveProfileId('p1');
+            coordinator.onActiveProfileChanged('p1');
+          }
+        });
+        mgr.debugRegisterClientForTesting(client);
+        await svc.queueMarkWatched(serverId: client.serverId, itemId: 'item-1');
+        await svc.syncPendingItems();
+        expect(client.watched, ['item-1']);
+        expect(await db.getPendingSyncCount(), 0);
+        expect(posts, ['/sync/history']);
+      }
+    });
+
     test('requeues remaining actions when the active profile changes mid-sync', () async {
       final (svc: svc, db: db, mgr: mgr) = _makeService();
 
       svc.setActiveProfileId('p1');
+      await _bindAccount(db, 'p1', 'user-a');
       final posts = <String>[];
       final client = JellyfinClient.forTesting(
         connection: _jellyfinConnection('user-a'),
@@ -503,6 +584,19 @@ void main() {
     // nothing purges the queue the way insertWatchAction does for the offline
     // mark. Replaying the stale row afterwards rewrites the resume position the
     // mark cleared, which pins the item to Continue Watching on MediaBrowser.
+    test('a broadcast for another profile’s persisted mark cannot purge this profile’s progress', () async {
+      final (svc: svc, db: db, mgr: _) = _makeService();
+      svc.setActiveProfileId('B');
+      await svc.queueProgressUpdate(serverId: ServerId('srv'), itemId: '42', viewOffset: 12, duration: 50);
+      final progress = (await db.getLatestWatchAction('srv:42'))!;
+      WatchStateNotifier().notifyWatched(
+        item: itemFor('42'),
+        patchId: WatchPatchId.offlineAction(profileId: 'A', rowId: 8, revision: progress.updatedAt + 1),
+      );
+      await pumpEventQueue();
+      expect((await db.getLatestWatchAction('srv:42'))?.id, progress.id);
+    });
+
     test('a watched event drops the queued progress row for that item', () async {
       final (svc: svc, db: db, mgr: _) = _makeService();
 
@@ -752,7 +846,7 @@ void main() {
       mgr.debugRegisterClientForTesting(clientA);
 
       final queuedScope = await svc.queueMarkWatched(serverId: ServerId('plex-machine'), itemId: 'item-1');
-      expect(queuedScope.clientScopeId, clientA.profileScopeId);
+      expect(queuedScope?.clientScopeId, clientA.profileScopeId);
       expect((await db.getPendingWatchActions()).single.clientScopeId, clientA.profileScopeId);
 
       await svc.syncPendingItems();
@@ -783,7 +877,7 @@ void main() {
   });
 
   group('Jellyfin scoped sync', () {
-    test('empty active scope falls back to the downloaded scope during client pre-bind', () async {
+    test('pre-bind actions never borrow a shared physical download creator', () async {
       final (svc: svc, db: db, mgr: mgr) = _makeService();
 
       await db.insertDownload(
@@ -805,11 +899,11 @@ void main() {
       final returnedScope = await svc.queueMarkWatched(serverId: ServerId('jf-machine'), itemId: 'item-1');
 
       final queued = await db.getPendingWatchActions();
-      expect(returnedScope.clientScopeId, 'jf-machine/user-a');
-      expect(queued.single.clientScopeId, 'jf-machine/user-a');
+      expect(returnedScope?.clientScopeId, isNull);
+      expect(queued, isEmpty);
     });
 
-    test('queues with downloaded Jellyfin source scope when no active client is registered', () async {
+    test('declines unowned pre-bind actions while the logical owner is unknown', () async {
       final (svc: svc, db: db, mgr: _) = _makeService();
 
       await db.insertDownload(
@@ -824,8 +918,50 @@ void main() {
       await svc.queueMarkWatched(serverId: ServerId('jf-machine'), itemId: 'item-1');
 
       final queued = await db.getPendingWatchActions();
-      expect(queued.single.clientScopeId, 'jf-machine/user-a');
+      expect(queued, isEmpty);
     });
+
+    test(
+      'a removed captured account cannot enqueue progress or marks, even after its last connection is deleted',
+      () async {
+        final (svc: svc, db: db, mgr: _) = _makeService();
+        svc.setActiveProfileId('viewer');
+        await _bindAccount(db, 'viewer', 'user-a');
+        await _bindAccount(db, 'viewer', 'user-b');
+        final captured = (
+          profileId: 'viewer',
+          generation: svc.watchOwner(ServerId('jf-machine')).generation,
+          clientScopeId: 'jf-machine/user-a',
+        );
+        expect(
+          await svc.queueProgressUpdate(
+            serverId: ServerId('jf-machine'),
+            itemId: 'one',
+            duration: 100,
+            viewOffset: 50,
+            owner: captured,
+          ),
+          isNotNull,
+        );
+        await db.transaction(() async {
+          await db.customStatement("DELETE FROM profile_connections WHERE connection_id = 'jf-machine/user-a'");
+          await db.clearOfflineDataForProfileScope('viewer', 'jf-machine/user-a');
+          await db.customStatement("DELETE FROM connections WHERE id = 'jf-machine/user-a'");
+        });
+        expect(
+          await svc.queueProgressUpdate(
+            serverId: ServerId('jf-machine'),
+            itemId: 'late',
+            duration: 100,
+            viewOffset: 75,
+            owner: captured,
+          ),
+          isNull,
+        );
+        expect(await svc.queueMarkWatched(serverId: ServerId('jf-machine'), itemId: 'late', owner: captured), isNull);
+        expect(await db.getPendingSyncCount(), 0);
+      },
+    );
 
     test('local status and resume offset use active scope over downloaded source scope', () async {
       final (svc: svc, db: db, mgr: mgr) = _makeService();
@@ -872,6 +1008,8 @@ void main() {
     test('queues with active Jellyfin user instead of downloaded source scope', () async {
       final (svc: svc, db: db, mgr: mgr) = _makeService();
 
+      svc.setActiveProfileId('p1');
+      await _bindAccount(db, 'p1', 'user-b');
       await db.insertDownload(
         serverId: ServerId('jf-machine'),
         clientScopeId: 'jf-machine/user-a',
@@ -891,13 +1029,14 @@ void main() {
       final returnedScope = await svc.queueMarkWatched(serverId: ServerId('jf-machine'), itemId: 'item-1');
 
       final queued = await db.getPendingWatchActions();
-      expect(returnedScope.clientScopeId, 'jf-machine/user-b');
+      expect(returnedScope?.clientScopeId, 'jf-machine/user-b');
       expect(queued.single.clientScopeId, 'jf-machine/user-b');
     });
 
     test('replays through the queued Jellyfin user after active user changes', () async {
       final (svc: svc, db: db, mgr: mgr) = _makeService();
       svc.setActiveProfileId('p1');
+      await _bindAccount(db, 'p1', 'user-a');
 
       final pathsByUser = <String, List<String>>{'user-a': [], 'user-b': []};
 
@@ -1056,7 +1195,12 @@ void main() {
         type: 'movie',
         status: 3,
       );
-      await db.addDownloadOwner(profileId: 'profile-b', globalKey: 'jf-machine:item-1');
+      await db.addDownloadOwner(
+        profileId: 'profile-b',
+        globalKey: 'jf-machine:item-1',
+        backendId: 'jellyfin',
+        clientScopeId: 'jf-machine/user-b',
+      );
       svc.setActiveProfileId('profile-b');
 
       mgr.debugRegisterJellyfinClientForTesting(userA);
@@ -1100,7 +1244,12 @@ void main() {
         type: 'movie',
         status: 3,
       );
-      await db.addDownloadOwner(profileId: 'profile-b', globalKey: 'jf-machine:item-1');
+      await db.addDownloadOwner(
+        profileId: 'profile-b',
+        globalKey: 'jf-machine:item-1',
+        backendId: 'jellyfin',
+        clientScopeId: 'jf-machine/user-b',
+      );
       svc.setActiveProfileId('profile-b');
 
       mgr.debugRegisterJellyfinClientForTesting(userB);
@@ -1157,7 +1306,12 @@ void main() {
         parentRatingKey: 'season-1',
         status: 3,
       );
-      await db.addDownloadOwner(profileId: 'profile-b', globalKey: 'jf-machine:ep-1');
+      await db.addDownloadOwner(
+        profileId: 'profile-b',
+        globalKey: 'jf-machine:ep-1',
+        backendId: 'jellyfin',
+        clientScopeId: 'jf-machine/user-b',
+      );
       svc.setActiveProfileId('profile-b');
 
       mgr.debugRegisterJellyfinClientForTesting(userA);
@@ -1189,7 +1343,12 @@ void main() {
         type: 'movie',
         status: 3,
       );
-      await db.addDownloadOwner(profileId: 'profile-a', globalKey: 'jf-machine:item-1');
+      await db.addDownloadOwner(
+        profileId: 'profile-a',
+        globalKey: 'jf-machine:item-1',
+        backendId: 'jellyfin',
+        clientScopeId: 'jf-machine/user-a',
+      );
       svc.setActiveProfileId('profile-b');
 
       mgr.debugRegisterJellyfinClientForTesting(userB);
@@ -1232,7 +1391,12 @@ void main() {
           type: 'movie',
           status: 3,
         );
-        await db.addDownloadOwner(profileId: 'profile-b', globalKey: 'jf-machine:$itemId');
+        await db.addDownloadOwner(
+          profileId: 'profile-b',
+          globalKey: 'jf-machine:$itemId',
+          backendId: 'jellyfin',
+          clientScopeId: 'jf-machine/user-b',
+        );
       }
       svc.setActiveProfileId('profile-b');
 
@@ -1273,7 +1437,12 @@ void main() {
         status: 3,
       );
       for (final profileId in ['profile-a', 'profile-b']) {
-        await db.addDownloadOwner(profileId: profileId, globalKey: 'jf-machine:item-1');
+        await db.addDownloadOwner(
+          profileId: profileId,
+          globalKey: 'jf-machine:item-1',
+          backendId: 'jellyfin',
+          clientScopeId: 'jf-machine/user-a',
+        );
       }
       mgr.debugRegisterJellyfinClientForTesting(userA);
 

@@ -815,7 +815,10 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
     return fetchItem(id);
   }
 
-  Future<MediaItem?> _fetchItemOnce(String id) async {
+  @override
+  Future<MediaItem?> fetchLiveItem(String id) => _fetchItemOnce(id, liveOnly: true);
+
+  Future<MediaItem?> _fetchItemOnce(String id, {bool liveOnly = false}) async {
     final endpoint = '/Users/${_segment(connection.userId)}/Items/${_segment(id)}';
     // Contract:
     //   - 200 with parseable Map → MediaItem
@@ -828,6 +831,7 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
     //   - Pure transport errors (no HTTP response) → fall back to cached row
     //     when present, otherwise rethrow.
     if (isOfflineMode) {
+      if (liveOnly) throw StateError('Live metadata is unavailable offline');
       final cached = await cache.get(ServerId(cacheServerId), endpoint);
       if (cached is Map<String, dynamic>) return _mapItem(cached);
       return null;
@@ -853,12 +857,13 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
       // timeout) carry no status code — and the HTTP layer wraps them into
       // [MediaServerHttpException], so they arrive here rather than in the
       // generic catch below. Apply the documented cache fallback (#1867).
-      if (e.statusCode != null || e.isCancellation) rethrow;
+      if (liveOnly || e.statusCode != null || e.isCancellation) rethrow;
       appLogger.w('JellyfinClient.fetchItem network call failed', error: e);
       final cached = await _cachedItemFallback(endpoint);
       if (cached != null) return cached;
       rethrow;
     } catch (e) {
+      if (liveOnly) rethrow;
       // Non-HTTP failure while handling the response (e.g. mapping). Same
       // best-effort fallback before surfacing.
       appLogger.w('JellyfinClient.fetchItem network call failed', error: e);
@@ -884,6 +889,9 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
   @override
   Future<List<MediaItem>> fetchChildren(String parentId) => _fetchChildrenInternal(parentId);
 
+  @override
+  Future<List<MediaItem>> fetchLiveChildren(String parentId) => _fetchChildrenInternal(parentId, liveOnly: true);
+
   /// [fetchChildren] plus incremental delivery: [onPage] receives the
   /// accumulated items after each intermediate page of the generic
   /// direct-children query — never for single-page listings, the final page,
@@ -891,6 +899,7 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
   Future<List<MediaItem>> _fetchChildrenInternal(
     String parentId, {
     void Function(List<MediaItem> itemsSoFar)? onPage,
+    bool liveOnly = false,
   }) async {
     // Cache keys include userId so two users on the same server don't share
     // per-user UserData (watched state) baked into the response.
@@ -898,6 +907,7 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
     final childrenKey = '/Items?ParentId=$parentId&userId=${connection.userId}';
 
     if (isOfflineMode) {
+      if (liveOnly) throw StateError('Live children are unavailable offline');
       final cachedSeasons = await cache.get(ServerId(cacheServerId), seasonsKey);
       if (cachedSeasons != null) {
         final items = _itemsArray(cachedSeasons);
@@ -914,25 +924,29 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
     // episode expansion). Match Findroid: showsApi.getSeasons(seriesId)
     // → /Shows/{seriesId}/Seasons. If the parent isn't a series this
     // returns an empty list (or 404), so we fall through.
-    try {
-      final seasons = await _http.get(
-        '/Shows/${_segment(parentId)}/Seasons',
-        queryParameters: {'userId': connection.userId, 'Fields': _browseFields, ...jellyfinImageQueryParameters},
-      );
-      if (seasons.statusCode == 200) {
-        final data = seasons.data;
-        final items = _itemsArray(data);
-        if (items.isNotEmpty && data is Map<String, dynamic>) {
-          await cache.put(ServerId(cacheServerId), seasonsKey, data);
-          return _mapItems(items);
+    if (!liveOnly) {
+      try {
+        final seasons = await _http.get(
+          '/Shows/${_segment(parentId)}/Seasons',
+          queryParameters: {'userId': connection.userId, 'Fields': _browseFields, ...jellyfinImageQueryParameters},
+        );
+        if (seasons.statusCode == 200) {
+          final data = seasons.data;
+          final items = _itemsArray(data);
+          if (items.isNotEmpty && data is Map<String, dynamic>) {
+            await cache.put(ServerId(cacheServerId), seasonsKey, data);
+            return _mapItems(items);
+          }
         }
+      } on MediaServerHttpException {
+        // Not a series — fall through to the generic ParentId query.
       }
-    } on MediaServerHttpException {
-      // Not a series — fall through to the generic ParentId query.
     }
     // Generic direct-children query: works for season → episodes,
     // collection → items, etc. Page it so large seasons/folders don't truncate
     // at Jellyfin's per-request limit.
+    int? expectedTotal;
+    final seenLiveIds = <String>{};
     final allRaw = await drainPages<Map<String, dynamic>>(
       (start, size) async {
         final response = await _http.get(
@@ -943,23 +957,44 @@ mixin _JellyfinBrowseMethods on _JellyfinClientInternals {
             'Fields': _episodeRowFields,
             'StartIndex': '$start',
             'Limit': '$size',
+            if (liveOnly) 'EnableTotalRecordCount': 'true',
             ..._episodeOrderQueryParameters,
             ...jellyfinImageQueryParameters,
           },
         );
         throwIfHttpError(response);
-        return _pagedItems(response.data, offset: start, requestedSize: size, map: (rows) => rows);
+        final data = response.data;
+        if (liveOnly) {
+          if (data is! Map || data['Items'] is! List || data['TotalRecordCount'] is! int) {
+            throw const FormatException('Missing live children list or total');
+          }
+          final rows = data['Items'] as List;
+          final total = data['TotalRecordCount'] as int;
+          if ((expectedTotal != null && expectedTotal != total) ||
+              rows.any((row) => row is! Map || row['Id'] is! String || !seenLiveIds.add(row['Id'] as String)) ||
+              (rows.isEmpty && start < total) ||
+              start + rows.length > total) {
+            throw const FormatException('Incomplete live children page');
+          }
+          expectedTotal = total;
+        }
+        return _pagedItems(data, offset: start, requestedSize: size, map: (rows) => rows);
       },
       pageSize: _childrenPageSize,
-      stopOnShortPage: true,
+      stopOnShortPage: !liveOnly,
       onPage: onPage == null ? null : (raw) => onPage(_mapItems(raw)),
     );
+    final items = _mapItems(allRaw);
+    if (liveOnly) {
+      if (items.length != allRaw.length) throw const FormatException('Unidentified live child');
+      return items;
+    }
     try {
       await cache.put(ServerId(cacheServerId), childrenKey, {'Items': allRaw, 'TotalRecordCount': allRaw.length});
     } catch (e, st) {
       appLogger.w('JellyfinClient.fetchChildren cache write failed', error: e, stackTrace: st);
     }
-    return _mapItems(allRaw);
+    return items;
   }
 
   @override

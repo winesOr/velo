@@ -483,5 +483,8 @@ class _CompletedDownloads extends ChangeNotifier implements DownloadProvider {
 
 class _OfflineWatchSync extends ChangeNotifier implements OfflineWatchSyncService {
   @override
+  OfflineWatchOwner watchOwner(ServerId serverId) => (profileId: null, generation: 0, clientScopeId: null);
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

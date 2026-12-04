@@ -17,7 +17,15 @@ class PlaybackSourceResolver {
   final MultiServerManager serverManager;
   final AppDatabase database;
 
-  const PlaybackSourceResolver({required this.serverManager, required this.database});
+  final String? activeProfileId;
+  final String? clientScopeId;
+
+  const PlaybackSourceResolver({
+    required this.serverManager,
+    required this.database,
+    this.activeProfileId,
+    this.clientScopeId,
+  });
 
   static final _recentDirectPlayback = Expando<PlaybackPreparationCache<Object, PlaybackInitializationResult>>();
 
@@ -90,7 +98,12 @@ class PlaybackSourceResolver {
       );
     }
 
-    final service = PlaybackInitializationService(client: reportingClient, database: database);
+    final service = PlaybackInitializationService(
+      client: reportingClient,
+      database: database,
+      activeProfileId: activeProfileId,
+      clientScopeId: clientScopeId,
+    );
     final result = await service.getPlaybackData(
       options,
       preferOffline: offlineLibraryMode || options.qualityPreset.isOriginal || downloadOutranksQuality,
@@ -158,9 +171,14 @@ class PlaybackSourceResolver {
   }
 
   MediaServerClient? _playbackClient(ServerId? serverId, {required bool offlineLibraryMode}) {
-    if (serverId == null ||
-        !serverManager.isServerVisible(serverId) ||
-        serverManager.refusedServerIds.contains(serverId)) {
+    if (serverId == null) return null;
+    if (clientScopeId != null) {
+      final client = serverManager.getClientByScope(clientScopeId!);
+      if (client == null || client.serverId != serverId || serverManager.isClientRefused(client)) return null;
+      if (offlineLibraryMode && !serverManager.isClientOnline(serverId, clientScopeId: clientScopeId)) return null;
+      return client;
+    }
+    if (!serverManager.isServerVisible(serverId) || serverManager.refusedServerIds.contains(serverId)) {
       return null;
     }
     final client = serverManager.getClient(serverId);

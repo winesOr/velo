@@ -283,7 +283,7 @@ void main() {
   });
 
   group('pinForOffline', () {
-    test('pins by user-segment wildcard so a single call covers any user', () async {
+    test('bare scope cannot pin another account’s metadata', () async {
       const machineId = 'jf-machine';
       await putItemRow(serverId: ServerId(machineId), userId: 'user-a', itemId: 'item-1');
       await putItemRow(serverId: ServerId(machineId), userId: 'user-b', itemId: 'item-1');
@@ -291,10 +291,20 @@ void main() {
 
       await cache.pinForOffline(ServerId(machineId), 'item-1');
 
-      // Both per-user rows for item-1 get pinned, item-2 stays unpinned.
+      // A physical server alone identifies no owner.
       final rows = await db.select(db.apiCache).get();
       final pinnedKeys = rows.where((r) => r.pinned).map((r) => r.cacheKey).toSet();
-      expect(pinnedKeys, {'$machineId:/Users/user-a/Items/item-1', '$machineId:/Users/user-b/Items/item-1'});
+      expect(pinnedKeys, isEmpty);
+    });
+
+    test('deleting a bare server preserves both accounts, deleting A preserves B', () async {
+      for (final user in ['a', 'b']) {
+        await putItemRow(serverId: ServerId('srv/$user'), userId: user, itemId: 'i');
+      }
+      await cache.deleteForItem(ServerId('srv'), 'i');
+      expect(await db.select(db.apiCache).get(), hasLength(2));
+      await cache.deleteForItem(ServerId('srv/a'), 'i');
+      expect((await db.select(db.apiCache).get()).single.cacheKey, 'srv/b:/Users/b/Items/i');
     });
 
     test('pins only the requested compound Jellyfin user scope', () async {

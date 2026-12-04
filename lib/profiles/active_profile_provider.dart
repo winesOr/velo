@@ -334,7 +334,8 @@ class ActiveProfileProvider extends ChangeNotifier with DisposableChangeNotifier
         for (final candidate in other) {
           if (row.profileId == candidate.profileId &&
               row.connectionId == candidate.connectionId &&
-              row.userIdentifier == candidate.userIdentifier) {
+              row.userIdentifier == candidate.userIdentifier &&
+              row.isSelectedForServer == candidate.isSelectedForServer) {
             hasSameFingerprint = true;
             break;
           }

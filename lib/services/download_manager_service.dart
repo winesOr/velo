@@ -5,6 +5,7 @@ import '../media/ids.dart';
 import 'dart:io';
 import 'package:background_downloader/background_downloader.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:drift/drift.dart' show BooleanExpressionOperators, innerJoin;
 import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:path/path.dart' as path;
 import 'package:plezy/utils/media_server_http_client.dart';
@@ -111,6 +112,12 @@ bool isRelocatedRootTaskDirectory({
 
 const bool _tvosBuild = bool.fromEnvironment('TVOS_BUILD');
 
+class _NativeSubmission {
+  _NativeSubmission(this.taskId);
+  final String taskId;
+  bool revoked = false;
+}
+
 class _DownloadContext {
   final MediaItem metadata;
   final DownloadQueueItem queueItem;
@@ -203,6 +210,9 @@ class DownloadManagerService {
 
   // Keys currently being paused — prevents holding queue from promoting them
   final Set<String> _pausingKeys = {};
+
+  // A pause can arrive before the native enqueue Future reports acceptance.
+  final Map<String, _NativeSubmission> _submittingTasks = {};
 
   // Keys currently being cancelled — prevents queue promotion/completion races.
   final Set<String> _cancellingKeys = {};
@@ -572,8 +582,10 @@ class DownloadManagerService {
 
   Future<String?> _profileScopeIdForBackend(MediaBackend backend, ServerId serverId, String activeProfileId) async {
     if (backend.usesMediaBrowserApi) {
-      final persisted = await JellyfinCacheResolver(_database).findProfileScopeId(serverId, activeProfileId);
-      return persisted ?? activeClientScopeIdForServer(serverId);
+      final resolver = JellyfinCacheResolver(_database);
+      final persisted = await resolver.findProfileScopeId(serverId, activeProfileId);
+      if (persisted != null || await resolver.hasMediaBrowserMachine(serverId)) return persisted;
+      return activeClientScopeIdForServer(serverId);
     }
     return buildPlexProfileScopeId(serverId: serverId, profileId: activeProfileId);
   }
@@ -611,7 +623,10 @@ class DownloadManagerService {
     if (activeProfileId == null || activeProfileId.isEmpty) {
       return (items: const <String, MediaItem>{}, scopesByServer: const <String, String?>{});
     }
-    final ownerKeys = await _database.getDownloadOwnerKeysForProfile(activeProfileId);
+    final ownerKeys = await _database.getVisibleDownloadKeys(
+      activeProfileId,
+      (id) => profileClientScopeIdForServer(id, activeProfileId),
+    );
     final serverIds = <String>{
       for (final row in await getAllDownloads())
         if (ownerKeys.contains(row.globalKey)) row.serverId,
@@ -1861,6 +1876,9 @@ class DownloadManagerService {
     return id.isEmpty ? null : id;
   }
 
+  @visibleForTesting
+  Future<void> debugDrainQueue(MediaServerClient client) => _processQueue(client);
+
   /// Process the download queue — prepares and enqueues items with background_downloader.
   /// Non-blocking: returns after all queued items are enqueued (downloads run natively).
   Future<void> _processQueue(MediaServerClient client) async {
@@ -1895,7 +1913,9 @@ class DownloadManagerService {
             break;
           }
 
-          final nextItem = await _database.getNextQueueItem(excludedGlobalKeys: skippedGlobalKeys);
+          final nextItem = await _database.getNextQueueItem(
+            excludedGlobalKeys: {...skippedGlobalKeys, ..._pausingKeys, ..._cancellingKeys},
+          );
           if (nextItem == null) break;
 
           // Resolve the correct client for the item's server/scope — skip if unavailable.
@@ -1936,10 +1956,20 @@ class DownloadManagerService {
     await _database.updateDownloadProgress(globalKey, 0, 0, 0);
   }
 
-  Future<void> _requeueDownload(String globalKey, {MediaServerClient? fallbackClient}) async {
-    final row = await _database.getDownloadedMedia(globalKey);
-    await _transitionStatus(globalKey, DownloadStatus.queued, progress: row == null ? null : _storedPartsPercent(row));
-    await _database.addToQueue(mediaGlobalKey: globalKey);
+  Future<void> _requeueDownload(
+    String globalKey, {
+    required Set<DownloadStatus> from,
+    MediaServerClient? fallbackClient,
+  }) async {
+    final row = await _database.transaction(() async {
+      final row = await _database.getDownloadedMedia(globalKey);
+      if (row == null || _enqueueBlocked(globalKey) || !from.any((status) => status.index == row.status)) return null;
+      await _database.updateDownloadStatus(globalKey, DownloadStatus.queued.index);
+      if (await _queueItemFor(globalKey) == null) await _database.addToQueue(mediaGlobalKey: globalKey);
+      return row;
+    });
+    if (row == null || _enqueueBlocked(globalKey)) return;
+    _emitProgress(globalKey, DownloadStatus.queued, _storedPartsPercent(row));
     final client = await _getClientForDownloadKey(globalKey) ?? fallbackClient;
     if (client != null) unawaited(_processQueue(client));
   }
@@ -2006,43 +2036,60 @@ class DownloadManagerService {
     return status == TaskStatus.enqueued || status == TaskStatus.running || status == TaskStatus.waitingToRetry;
   }
 
-  Future<bool> _isInactiveForEnqueue(String globalKey) async {
-    if (_cancellingKeys.contains(globalKey)) return true;
-    final existing = await _database.getDownloadedMedia(globalKey);
-    return existing == null ||
-        existing.status == DownloadStatus.completed.index ||
-        existing.status == DownloadStatus.cancelled.index;
+  bool _enqueueBlocked(String key) =>
+      _disposed || _queueBlockedByStorageFailure || _pausingKeys.contains(key) || _cancellingKeys.contains(key);
+
+  /// A new queue admission has a fresh autoincrement id, even if the same
+  /// download was paused and resumed while an old preparation was awaiting I/O.
+  Future<DownloadedMediaItem?> _preparationRow(DownloadQueueItem attempt, DownloadStatus status) async {
+    if (_enqueueBlocked(attempt.mediaGlobalKey)) return null;
+    final media = _database.downloadedMedia;
+    final queue = _database.downloadQueue;
+    final query = _database.select(media).join([innerJoin(queue, queue.mediaGlobalKey.equalsExp(media.globalKey))])
+      ..where(queue.id.equals(attempt.id) & media.status.equals(status.index));
+    final result = await query.getSingleOrNull();
+    return _enqueueBlocked(attempt.mediaGlobalKey) ? null : result?.readTable(media);
   }
 
-  Future<bool> _isCancelledOrDeleted(String globalKey) async {
-    if (_cancellingKeys.contains(globalKey)) return true;
-    final existing = await _database.getDownloadedMedia(globalKey);
-    return existing == null || existing.status == DownloadStatus.cancelled.index;
-  }
+  Future<void> _forgetSubmittedTask(String key, String taskId) => _database.transaction(() async {
+    if (await _database.getBgTaskId(key) == taskId) await _database.updateBgTaskId(key, null);
+  });
 
-  Future<bool> _cancelEnqueuedTaskIfInactive(String globalKey, String taskId) async {
-    if (!await _isCancelledOrDeleted(globalKey)) return false;
-    if (downloadsSupported) {
-      await FileDownloader().cancelTaskWithId(taskId);
+  Future<void> _enqueuePreparedTask(_DownloadContext context, Task task, String kind) async {
+    final attempt = context.queueItem;
+    final key = attempt.mediaGlobalKey;
+    final submission = _NativeSubmission(task.taskId);
+    _submittingTasks[key] = submission;
+    final bool accepted;
+    try {
+      final registered = await _database.transaction(() async {
+        if (await _preparationRow(attempt, DownloadStatus.downloading) == null) return false;
+        await _database.updateBgTaskId(key, task.taskId);
+        return true;
+      });
+      if (!registered) return;
+      if (await _preparationRow(attempt, DownloadStatus.downloading) == null || submission.revoked) {
+        await _forgetSubmittedTask(key, task.taskId);
+        return;
+      }
+      _pendingDownloadContext[key] = context;
+      accepted = await (_enqueueTaskOverride ?? FileDownloader().enqueue)(task);
+    } finally {
+      if (identical(_submittingTasks[key], submission)) _submittingTasks.remove(key);
     }
-    await _database.updateBgTaskId(globalKey, null);
-    await _database.removeFromQueue(globalKey);
-    _pendingDownloadContext.remove(globalKey);
-    return true;
-  }
-
-  /// Hand a prepared task to the native downloader, recording its id first so a
-  /// concurrent cancel can find it. Returns true if the download went inactive
-  /// while enqueueing and the task was dropped again.
-  Future<bool> _enqueuePreparedTask(String globalKey, Task task, String kind) async {
-    await _database.updateBgTaskId(globalKey, task.taskId);
-    final success = await (_enqueueTaskOverride ?? FileDownloader().enqueue)(task);
-    if (!success) throw Exception('Failed to enqueue $kind task');
-    if (await _cancelEnqueuedTaskIfInactive(globalKey, task.taskId)) {
-      return true;
+    // The downloader can deliver completion (and start a stacked file) before
+    // enqueue returns. Only withdraw a revoked task; leave successor state and
+    // a normal native pause's resume data alone.
+    final row = await _database.getDownloadedMedia(key);
+    if (submission.revoked || row == null || row.status == DownloadStatus.cancelled.index) {
+      if (accepted) await _cancelNativeTask(key, task.taskId, reason: 'superseded enqueue');
+      await _forgetSubmittedTask(key, task.taskId);
+      if (identical(_pendingDownloadContext[key], context)) _pendingDownloadContext.remove(key);
+      return;
     }
-    appLogger.i('Enqueued $kind task ${task.taskId} for $globalKey');
-    return false;
+    if (!identical(_pendingDownloadContext[key], context) || row.bgTaskId != task.taskId) return;
+    if (!accepted) throw StateError('Failed to enqueue $kind task');
+    appLogger.i('Enqueued $kind task ${task.taskId} for $key');
   }
 
   /// Resolve metadata, video URL, and file path, then enqueue a background download task.
@@ -2053,31 +2100,18 @@ class DownloadManagerService {
     DownloadQueueItem queueItem,
   ) async {
     if (_skipDownloadsUnsupported('download enqueue')) return false;
-    if (_cancellingKeys.contains(globalKey)) return true;
-    if (_queueBlockedByStorageFailure) return true;
-
     try {
-      // Guard: don't re-enqueue an item that's already completed or was deleted
-      final existing = await _database.getDownloadedMedia(globalKey);
-      if (_cancellingKeys.contains(globalKey) ||
-          existing == null ||
-          existing.status == DownloadStatus.completed.index ||
-          existing.status == DownloadStatus.cancelled.index) {
-        appLogger.d('Skipping enqueue for $globalKey: already completed or deleted');
-        await _database.removeFromQueue(globalKey);
-        return true;
-      }
-
+      final existing = await _database.transaction(() async {
+        final queued = await _preparationRow(queueItem, DownloadStatus.queued);
+        if (queued == null) return null;
+        await _database.updateDownloadStatus(globalKey, DownloadStatus.downloading.index);
+        return queued;
+      });
+      if (existing == null || _enqueueBlocked(globalKey)) return true;
+      _emitProgress(globalKey, DownloadStatus.downloading, _storedPartsPercent(existing));
       appLogger.i('Preparing download for $globalKey');
       await _cleanupStaleDownload(globalKey);
-      if (await _isInactiveForEnqueue(globalKey)) {
-        appLogger.d('Skipping enqueue for $globalKey: inactive before transition');
-        await _database.removeFromQueue(globalKey);
-        return true;
-      }
-      if (_queueBlockedByStorageFailure) return true;
-      // A stacked download resuming at a later file keeps what its stored files earned.
-      await _transitionStatus(globalKey, DownloadStatus.downloading, progress: _storedPartsPercent(existing));
+      if (await _preparationRow(queueItem, DownloadStatus.downloading) == null) return true;
 
       final parsed = parseGlobalKey(globalKey);
       if (parsed == null) throw Exception('Invalid globalKey: $globalKey');
@@ -2117,15 +2151,9 @@ class DownloadManagerService {
         );
         if (resolution.videoUrl == null) throw Exception('Could not get video URL for $globalKey');
       }
+      if (await _preparationRow(queueItem, DownloadStatus.downloading) == null) return true;
       if (resolution.mediaSourceId != null && resolution.mediaSourceId != existing.mediaSourceId) {
         await _database.updateDownloadMediaSource(globalKey, resolution.mediaSourceId);
-      }
-
-      if (await _isCancelledOrDeleted(globalKey)) {
-        appLogger.d('Skipping enqueue for $globalKey: cancelled during preparation');
-        await _database.removeFromQueue(globalKey);
-        _pendingDownloadContext.remove(globalKey);
-        return true;
       }
 
       final partIndex = await _partToDownload(globalKey, resolution);
@@ -2145,42 +2173,29 @@ class DownloadManagerService {
       );
       return true;
     } catch (e, st) {
-      return _handleEnqueueFailure(globalKey, client, e, st);
+      return _handleEnqueueFailure(queueItem, e, st);
     }
   }
 
   /// Fail — or schedule an app-level retry of — a download whose next task
   /// could not be prepared. Returns true when the download had already gone
   /// inactive, so the failure does not count against the queue.
-  Future<bool> _handleEnqueueFailure(String globalKey, MediaServerClient client, Object e, StackTrace st) async {
-    if (await _isCancelledOrDeleted(globalKey)) {
-      appLogger.d('Ignoring enqueue failure for inactive download $globalKey', error: e);
-      await _database.removeFromQueue(globalKey);
-      _pendingDownloadContext.remove(globalKey);
-      return true;
-    }
-    appLogger.e('Failed to prepare download for $globalKey', error: e, stackTrace: st);
-    // `toString()` carries the runtime type, request host and path; the row
-    // gets the localized reason and the log keeps the detail.
+  Future<bool> _handleEnqueueFailure(DownloadQueueItem attempt, Object e, StackTrace st) async {
+    final key = attempt.mediaGlobalKey;
     final errorMessage = t.downloads.errorDownloadFailedWithReason(reason: localizedErrorReason(e));
-    final existing = await _database.getDownloadedMedia(globalKey);
-    if (_isRetryablePrepareFailure(e) &&
-        existing != null &&
-        existing.retryCount < _maxAppRetries &&
-        existing.status != DownloadStatus.completed.index &&
-        existing.status != DownloadStatus.cancelled.index) {
-      await _scheduleDownloadRetry(
-        globalKey,
-        client,
-        existing.retryCount,
-        errorMessage,
-        processQueueAfterProgress: false,
-      );
-    } else {
-      await _transitionStatus(globalKey, DownloadStatus.failed, errorMessage: errorMessage);
-      await _database.removeFromQueue(globalKey);
-    }
-    _pendingDownloadContext.remove(globalKey);
+    final retry = await _database.transaction(() async {
+      final existing = await _preparationRow(attempt, DownloadStatus.downloading);
+      if (existing == null) return null;
+      await _database.updateDownloadStatus(key, DownloadStatus.failed.index);
+      await _database.updateDownloadError(key, errorMessage);
+      await _database.removeFromQueue(key);
+      return _isRetryablePrepareFailure(e) && existing.retryCount < _maxAppRetries;
+    });
+    if (retry == null || _enqueueBlocked(key)) return true;
+    appLogger.e('Failed to prepare download for $key', error: e, stackTrace: st);
+    _emitProgress(key, DownloadStatus.failed, 0, errorMessage: errorMessage);
+    _pendingDownloadContext.remove(key);
+    if (retry) _armDownloadRetry(key);
     return false;
   }
 
@@ -2267,7 +2282,7 @@ class DownloadManagerService {
     final requiresWiFi = settings.read(SettingsService.downloadOnWifiOnly);
 
     await _serializeSafOwnership(() async {
-      if (_queueBlockedByStorageFailure) return true;
+      if (await _preparationRow(queueItem, DownloadStatus.downloading) == null) return;
       final safBaseUri = _storageService.safBaseUri;
       final DownloadTask task;
       final String filePath;
@@ -2352,7 +2367,7 @@ class DownloadManagerService {
         safRootUri = null;
       }
 
-      _pendingDownloadContext[globalKey] = _DownloadContext(
+      final context = _DownloadContext(
         metadata: metadata,
         queueItem: queueItem,
         filePath: filePath,
@@ -2365,7 +2380,7 @@ class DownloadManagerService {
         safRootUri: safRootUri,
       );
 
-      return _enqueuePreparedTask(globalKey, task, safRootUri != null ? 'SAF download' : 'download');
+      await _enqueuePreparedTask(context, task, safRootUri != null ? 'SAF download' : 'download');
     });
   }
 
@@ -2386,11 +2401,7 @@ class DownloadManagerService {
       }
       if (ctx == null || !await _storedPartsMatchCurrentLocation(row)) {
         appLogger.i('Re-queueing $globalKey for file ${partIndex + 1} of ${row.partCount}');
-        await _transitionStatus(globalKey, DownloadStatus.queued, progress: _storedPartsPercent(row));
-        // The retained queue row carries the supplementary-download policy.
-        if (await _queueItemFor(globalKey) == null) await _database.addToQueue(mediaGlobalKey: globalKey);
-        final client = ctx?.client ?? await _getClientForDownloadKey(globalKey);
-        if (client != null) unawaited(_processQueue(client));
+        await _requeueDownload(globalKey, from: const {DownloadStatus.downloading}, fallbackClient: ctx?.client);
         return;
       }
       appLogger.i('Downloading file ${partIndex + 1} of ${row.partCount} for $globalKey');
@@ -2405,7 +2416,7 @@ class DownloadManagerService {
           showYear: ctx.showYear,
         );
       } catch (e, st) {
-        await _handleEnqueueFailure(globalKey, ctx.client, e, st);
+        await _handleEnqueueFailure(ctx.queueItem, e, st);
       }
     } catch (e, st) {
       appLogger.e('Failed to continue stacked download $globalKey', error: e, stackTrace: st);
@@ -2596,7 +2607,7 @@ class DownloadManagerService {
   /// context of the download that is leaving the downloading state. Returns
   /// the current row, or null when the event must be ignored.
   Future<DownloadedMediaItem?> _claimTerminalEvent(String globalKey, String taskId, {required String event}) async {
-    if (_cancellingKeys.contains(globalKey)) {
+    if (_pausingKeys.contains(globalKey) || _cancellingKeys.contains(globalKey)) {
       appLogger.d('Ignoring $event for $globalKey: cancellation in progress');
       return null;
     }
@@ -2611,7 +2622,7 @@ class DownloadManagerService {
       event: event,
       requiredStatus: DownloadStatus.downloading,
     );
-    if (existing == null) return null;
+    if (existing == null || _pausingKeys.contains(globalKey) || _cancellingKeys.contains(globalKey)) return null;
 
     _cancelDownloadTimers(globalKey);
     _pendingDownloadContext.remove(globalKey);
@@ -2624,7 +2635,7 @@ class DownloadManagerService {
 
     appLogger.w('Download cancelled by system for $globalKey, re-queuing');
     await _database.updateBgTaskId(globalKey, null);
-    await _requeueDownload(globalKey);
+    await _requeueDownload(globalKey, from: const {DownloadStatus.downloading});
   }
 
   /// Re-arms the queue for a user action (new download, resume, retry): lifts a
@@ -2693,13 +2704,16 @@ class DownloadManagerService {
     );
     await _transitionStatus(globalKey, DownloadStatus.failed, errorMessage: errorMessage);
     await _database.removeFromQueue(globalKey);
+    _armDownloadRetry(globalKey);
+    if (processQueueAfterProgress) unawaited(_processQueue(client));
+  }
+
+  void _armDownloadRetry(String globalKey) {
     _autoRetryTimers.remove(globalKey)?.cancel();
     _autoRetryTimers[globalKey] = Timer(_autoRetryDelay, () {
       _autoRetryTimers.remove(globalKey);
       unawaited(_performAutoRetry(globalKey));
     });
-
-    if (processQueueAfterProgress) unawaited(_processQueue(client));
   }
 
   bool _isStorageFullDownloadFailure(TaskException? exception) {
@@ -2850,7 +2864,7 @@ class DownloadManagerService {
     // The retry delay already throttles preparation failures; do not let the
     // immediate queue circuit breaker suppress the next scheduled attempt.
     _consecutiveQueueFailures = 0;
-    await _requeueDownload(globalKey, fallbackClient: client);
+    await _requeueDownload(globalKey, from: const {DownloadStatus.failed}, fallbackClient: client);
   }
 
   /// Handle a completed file download — store its path, then either fetch the
@@ -3447,12 +3461,19 @@ class DownloadManagerService {
     // Mark as pausing synchronously so callbacks from holding-queue promotions
     // can detect and cancel promoted tasks before any await yields.
     _pausingKeys.add(globalKey);
+    final submitting = _submittingTasks[globalKey];
+    submitting?.revoked = true;
 
     try {
       _cancelDownloadTimers(globalKey);
       final bgTaskId = await _database.getBgTaskId(globalKey);
       await _cancelNativeTasksForGlobalKey(globalKey, exceptTaskId: bgTaskId, reason: 'duplicate task before pause');
-      if (bgTaskId != null && downloadsSupported) {
+      if (bgTaskId != null && submitting?.taskId == bgTaskId) {
+        // Pending submission has no resumable data yet. A late acceptance is
+        // cancelled again by _enqueuePreparedTask against this exact task id.
+        await _cancelNativeTask(globalKey, bgTaskId, reason: 'pause during enqueue');
+        await _forgetSubmittedTask(globalKey, bgTaskId);
+      } else if (bgTaskId != null && downloadsSupported) {
         final task = await FileDownloader().taskForId(bgTaskId);
         if (task != null && task is DownloadTask) {
           // Normal mode: native pause support. A task the downloader cannot
@@ -3469,8 +3490,21 @@ class DownloadManagerService {
         await _database.updateBgTaskId(globalKey, null);
       }
       _pendingDownloadContext.remove(globalKey);
-      await _transitionStatus(globalKey, DownloadStatus.paused);
-      await _database.removeFromQueue(globalKey);
+      await _database.transaction(() async {
+        final prior = await _queueItemFor(globalKey);
+        await _database.updateDownloadStatus(globalKey, DownloadStatus.paused.index);
+        // Keep the durable priority/subtitle/artwork choices, but retire the
+        // old admission id so an interrupted preparation cannot act on resume.
+        if (prior != null) {
+          await _database.addToQueue(
+            mediaGlobalKey: globalKey,
+            priority: prior.priority,
+            downloadSubtitles: prior.downloadSubtitles,
+            downloadArtwork: prior.downloadArtwork,
+          );
+        }
+      });
+      _emitProgress(globalKey, DownloadStatus.paused, 0);
     } finally {
       _pausingKeys.remove(globalKey);
     }
@@ -3488,7 +3522,7 @@ class DownloadManagerService {
 
     // Native resume failed or not supported (SAF mode) — re-enqueue from scratch
     await _cleanupStaleDownload(globalKey);
-    await _requeueDownload(globalKey, fallbackClient: client);
+    await _requeueDownload(globalKey, from: const {DownloadStatus.paused}, fallbackClient: client);
   }
 
   Future<bool> _tryResumeNativeTask(
@@ -3541,7 +3575,11 @@ class DownloadManagerService {
     _autoRetryTimers.remove(globalKey)?.cancel();
     await _cleanupStaleDownload(globalKey);
     await _database.clearDownloadError(globalKey);
-    await _requeueDownload(globalKey, fallbackClient: client);
+    await _requeueDownload(
+      globalKey,
+      from: const {DownloadStatus.failed, DownloadStatus.cancelled, DownloadStatus.partial},
+      fallbackClient: client,
+    );
   }
 
   /// Runs [body] with [globalKey] marked as cancelling — queue promotion and
@@ -3553,6 +3591,7 @@ class DownloadManagerService {
     required Future<void> Function() body,
   }) async {
     _cancellingKeys.add(globalKey);
+    _submittingTasks[globalKey]?.revoked = true;
     try {
       _cancelDownloadTimers(globalKey);
       final bgTaskId = await _database.getBgTaskId(globalKey);

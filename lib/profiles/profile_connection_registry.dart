@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:drift/drift.dart';
 
 import '../database/app_database.dart';
+import '../database/media_browser_account_selection.dart';
 import '../services/credential_vault.dart';
 import '../utils/app_logger.dart';
 import 'profile_connection.dart';
@@ -64,35 +65,52 @@ class ProfileConnectionRegistry {
   /// or this is the first row for [pc.profileId], the row becomes the
   /// default for that profile.
   ///
-  /// Fast path: when no default-flip is requested, skips the transaction
-  /// (one cheap SELECT to detect first-row, then a single insert).
-  Future<void> upsert(ProfileConnection pc, {bool makeDefault = false}) async {
-    await _db.runIdentityMutation(() async {
+  /// A new MediaBrowser account takes its server slot only if empty.
+  /// Reauthentication preserves the existing selection.
+  Future<void> upsert(ProfileConnection pc, {bool makeDefault = false}) => _db.runIdentityMutation(
+    () => _db.transaction(() async {
+      final table = _db.profileConnections;
+      final existing = await (_db.select(
+        table,
+      )..where((t) => t.profileId.equals(pc.profileId) & t.connectionId.equals(pc.connectionId))).getSingleOrNull();
       final wantsDefault = makeDefault || pc.isDefault;
-      if (!wantsDefault) {
-        // Preserve the row's existing `isDefault` on update so token/metadata
-        // refreshes don't clobber the default flag. First-row inserts inherit
-        // default automatically.
-        final existing = await get(pc.profileId, pc.connectionId);
-        final bool isDefault;
-        if (existing != null) {
-          isDefault = existing.isDefault;
-        } else {
-          isDefault = !await _hasAnyForProfile(pc.profileId);
-        }
-        await _db.into(_db.profileConnections).insertOnConflictUpdate(await _companion(pc, isDefault: isDefault));
-        appLogger.d('ProfileConnectionRegistry: upserted ${pc.profileId}/${pc.connectionId}');
-        return;
-      }
-      await _db.transaction(() async {
-        await (_db.update(_db.profileConnections)..where((t) => t.profileId.equals(pc.profileId))).write(
+      final isDefault = wantsDefault || (existing?.isDefault ?? !await _hasAnyForProfile(pc.profileId));
+      if (wantsDefault) {
+        await (_db.update(table)..where((t) => t.profileId.equals(pc.profileId) & t.isDefault)).write(
           const ProfileConnectionsCompanion(isDefault: Value(false)),
         );
-        await _db.into(_db.profileConnections).insertOnConflictUpdate(await _companion(pc, isDefault: true));
-      });
-      appLogger.d('ProfileConnectionRegistry: upserted ${pc.profileId}/${pc.connectionId} (default)');
-    });
-  }
+      }
+
+      final slot = await mediaBrowserServerKey(_db, pc.connectionId);
+      String? selection;
+      if (slot != null) {
+        final selected = await (_db.select(
+          table,
+        )..where((t) => t.profileId.equals(pc.profileId) & t.selectedServerKey.equals(slot))).getSingleOrNull();
+        if (selected == null || selected.connectionId == pc.connectionId) selection = slot;
+      }
+      await _db.into(table).insertOnConflictUpdate(await _companion(pc, isDefault: isDefault, selection: selection));
+    }),
+  );
+
+  /// Select only an already-bound account and preserve the profile's global
+  /// default and all other server selections.
+  Future<void> selectMediaBrowserAccount(String profileId, String connectionId) => _db.runIdentityMutation(
+    () => _db.transaction(() async {
+      final table = _db.profileConnections;
+      final slot = await mediaBrowserServerKey(_db, connectionId);
+      final target = await (_db.select(
+        table,
+      )..where((t) => t.profileId.equals(profileId) & t.connectionId.equals(connectionId))).getSingleOrNull();
+      if (slot == null || target == null) throw StateError('The bound MediaBrowser account is unavailable.');
+      if (target.selectedServerKey == slot) return;
+      await (_db.update(table)..where((t) => t.profileId.equals(profileId) & t.selectedServerKey.equals(slot))).write(
+        const ProfileConnectionsCompanion(selectedServerKey: Value(null)),
+      );
+      await (_db.update(table)..where((t) => t.profileId.equals(profileId) & t.connectionId.equals(connectionId)))
+          .write(ProfileConnectionsCompanion(selectedServerKey: Value(slot)));
+    }),
+  );
 
   Future<bool> _hasAnyForProfile(String profileId) async {
     final row =
@@ -104,7 +122,11 @@ class ProfileConnectionRegistry {
     return row != null;
   }
 
-  Future<ProfileConnectionsCompanion> _companion(ProfileConnection pc, {bool? isDefault}) async {
+  Future<ProfileConnectionsCompanion> _companion(
+    ProfileConnection pc, {
+    required bool isDefault,
+    required String? selection,
+  }) async {
     final protectedToken = pc.userToken == null ? '' : await CredentialVault.protect(pc.userToken!);
     return ProfileConnectionsCompanion(
       profileId: Value(pc.profileId),
@@ -114,7 +136,8 @@ class ProfileConnectionRegistry {
       // so existing rows and inserts share representation.
       userToken: Value(protectedToken),
       userIdentifier: Value(pc.userIdentifier),
-      isDefault: Value(isDefault ?? pc.isDefault),
+      isDefault: Value(isDefault),
+      selectedServerKey: Value(selection),
       tokenAcquiredAt: Value(pc.tokenAcquiredAt?.millisecondsSinceEpoch),
       lastUsedAt: Value(pc.lastUsedAt?.millisecondsSinceEpoch),
     );
@@ -135,15 +158,44 @@ class ProfileConnectionRegistry {
     });
   }
 
-  /// Reset the stored token to the empty-string lazy-fetch sentinel (used
-  /// when the vault can no longer decrypt it).
-  Future<void> _clearToken(String profileId, String connectionId) async {
-    await _db.runIdentityMutation(() async {
-      await (_db.update(_db.profileConnections)
-            ..where((t) => t.profileId.equals(profileId) & t.connectionId.equals(connectionId)))
-          .write(const ProfileConnectionsCompanion(userToken: Value(''), tokenAcquiredAt: Value(null)));
-    });
-  }
+  /// A Plex resources refusal applies only to the token actually sent.
+  /// Compare plaintext after vault decryption, then guard the SQL write
+  /// with the observed ciphertext so a rotation cannot be overwritten.
+  Future<bool> clearRejectedToken(
+    String profileId,
+    String connectionId,
+    String rejected, {
+    required bool Function() isCurrent,
+  }) => _db.runIdentityMutation(
+    () => _db.transaction(() async {
+      if (rejected.isEmpty || !isCurrent()) return false;
+      final row = await (_db.select(
+        _db.profileConnections,
+      )..where((t) => t.profileId.equals(profileId) & t.connectionId.equals(connectionId))).getSingleOrNull();
+      if (row == null ||
+          row.userToken.isEmpty ||
+          await CredentialVault.reveal(row.userToken) != rejected ||
+          !isCurrent()) {
+        return false;
+      }
+      final count = await _replaceObservedToken(
+        row,
+        const ProfileConnectionsCompanion(userToken: Value(''), tokenAcquiredAt: Value(null)),
+      );
+      return count == 1;
+    }),
+  );
+
+  Future<int> _replaceObservedToken(ProfileConnectionRow row, ProfileConnectionsCompanion changes) =>
+      (_db.update(_db.profileConnections)..where(
+            (t) =>
+                t.profileId.equals(row.profileId) &
+                t.connectionId.equals(row.connectionId) &
+                t.userToken.equals(row.userToken) &
+                t.userIdentifier.equals(row.userIdentifier) &
+                t.tokenAcquiredAt.equalsNullable(row.tokenAcquiredAt),
+          ))
+          .write(changes);
 
   /// Mark the row as recently used.
   Future<void> markUsed(String profileId, String connectionId) async {
@@ -155,12 +207,15 @@ class ProfileConnectionRegistry {
   }
 
   Future<void> remove(String profileId, String connectionId) async {
-    await _db.runIdentityMutation(() async {
-      await (_db.delete(
-        _db.profileConnections,
-      )..where((t) => t.profileId.equals(profileId) & t.connectionId.equals(connectionId))).go();
-      await _promoteDefaultIfMissing(profileId);
-    });
+    await _db.runIdentityMutation(
+      () => _db.transaction(() async {
+        final removed = await (_db.delete(
+          _db.profileConnections,
+        )..where((t) => t.profileId.equals(profileId) & t.connectionId.equals(connectionId))).go();
+        if (removed != 0) await clearUnboundMediaBrowserOfflineData(_db, profileId, connectionId);
+        await _promoteDefaultIfMissing(profileId);
+      }),
+    );
   }
 
   /// Re-promote a default for [profileId] when it has join rows but none is
@@ -216,13 +271,21 @@ class ProfileConnectionRegistry {
   /// stays the explicit path for callers that drop the rows first, and either
   /// way repairs any profile the removal left without a default.
   Future<int> removeAllForConnection(String connectionId) async {
-    return _db.runIdentityMutation(() async {
-      final removed = await (_db.delete(
-        _db.profileConnections,
-      )..where((t) => t.connectionId.equals(connectionId))).go();
-      await promoteMissingDefaults();
-      return removed;
-    });
+    return _db.runIdentityMutation(
+      () => _db.transaction(() async {
+        final bindings = await (_db.select(
+          _db.profileConnections,
+        )..where((t) => t.connectionId.equals(connectionId))).get();
+        final removed = await (_db.delete(
+          _db.profileConnections,
+        )..where((t) => t.connectionId.equals(connectionId))).go();
+        for (final binding in bindings) {
+          await clearUnboundMediaBrowserOfflineData(_db, binding.profileId, connectionId);
+        }
+        await promoteMissingDefaults();
+        return removed;
+      }),
+    );
   }
 
   /// Wipe the entire join table. Used by sign-out so a fresh sign-in starts
@@ -237,13 +300,21 @@ class ProfileConnectionRegistry {
     final hasPlaintextToken = row.userToken.isNotEmpty && !CredentialVault.isProtected(row.userToken);
     final userToken = row.userToken.isEmpty ? null : await CredentialVault.reveal(row.userToken);
     if (hasPlaintextToken) {
-      unawaited(recordToken(row.profileId, row.connectionId, userToken!));
+      final protected = await CredentialVault.protect(userToken!);
+      await _db.runIdentityMutation(
+        () => _replaceObservedToken(row, ProfileConnectionsCompanion(userToken: Value(protected))),
+      );
     } else if (userToken == null && row.userToken.isNotEmpty) {
       // Vault couldn't decrypt the stored token (key/ciphertext divergence).
       // Clear it to the empty-string lazy-fetch sentinel so the binder
       // re-acquires a token on next use instead of re-failing every boot.
       appLogger.w('ProfileConnectionRegistry: clearing undecryptable token for ${row.profileId}/${row.connectionId}');
-      await _clearToken(row.profileId, row.connectionId);
+      await _db.runIdentityMutation(
+        () => _replaceObservedToken(
+          row,
+          const ProfileConnectionsCompanion(userToken: Value(''), tokenAcquiredAt: Value(null)),
+        ),
+      );
     }
     return ProfileConnection(
       profileId: row.profileId,
@@ -253,6 +324,7 @@ class ProfileConnectionRegistry {
       userToken: userToken,
       userIdentifier: row.userIdentifier,
       isDefault: row.isDefault,
+      isSelectedForServer: row.selectedServerKey != null,
       tokenAcquiredAt: row.tokenAcquiredAt == null ? null : DateTime.fromMillisecondsSinceEpoch(row.tokenAcquiredAt!),
       lastUsedAt: row.lastUsedAt == null ? null : DateTime.fromMillisecondsSinceEpoch(row.lastUsedAt!),
     );

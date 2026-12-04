@@ -7,41 +7,14 @@ import '../media/media_server_client.dart';
 import '../services/plex_client.dart';
 import '../i18n/strings.g.dart';
 import '../providers/multi_server_provider.dart';
-import 'app_logger.dart';
+import '../providers/playback_state_provider.dart';
 
 extension ProviderExtensions on BuildContext {
-  /// Internal: resolve a [PlexClient] from a serverId or fall back to the
-  /// first online server. Returns null if neither yields a Plex client.
-  /// Non-Plex servers (Jellyfin) are skipped — these helpers exist for
-  /// Plex-only flows that have no neutral equivalent (DVR tuning, match).
-  /// Backend-agnostic flows use the [_resolveMediaClient]
-  /// helpers below.
-  PlexClient? _resolveClient(ServerId? serverId) {
-    final provider = Provider.of<MultiServerProvider>(this, listen: false);
-    return _resolvePrioritized(serverId, provider.onlineServerIds, provider.getPlexClientForServer);
-  }
-
-  /// Internal: like [_resolveClient] but throws a localized exception when
-  /// no client is available. The thrown message is the canonical
-  /// `t.errors.noClientAvailable` so callers can surface it directly.
-  PlexClient _requireClient(ServerId? serverId, {bool fallback = true}) {
-    final provider = Provider.of<MultiServerProvider>(this, listen: false);
-    if (serverId != null) {
-      final client = provider.getPlexClientForServer(serverId);
-      if (client != null) return client;
-      if (!fallback) {
-        appLogger.e('No Plex client found for server $serverId');
-        throw Exception(t.errors.noClientAvailable);
-      }
-    }
-    final client = _resolveClient(null);
-    if (client == null) {
-      throw Exception(t.errors.noClientAvailable);
-    }
+  PlexClient getPlexClientForServer(ServerId serverId) {
+    final client = read<MultiServerProvider>().getPlexClientForServer(serverId);
+    if (client == null) throw Exception(t.errors.noClientAvailable);
     return client;
   }
-
-  PlexClient getPlexClientForServer(ServerId serverId) => _requireClient(serverId, fallback: false);
 
   PlexClient? tryGetPlexClientForServer(ServerId? serverId) {
     if (serverId == null) return null;
@@ -55,7 +28,12 @@ extension ProviderExtensions on BuildContext {
     return getPlexClientForServer(serverId);
   }
 
-  PlexClient getPlexClientWithFallback(ServerId? serverId) => _requireClient(serverId);
+  PlexClient getPlexClientWithFallback(ServerId? serverId) {
+    final provider = read<MultiServerProvider>();
+    final client = _resolvePrioritized(serverId, provider.onlineServerIds, provider.getPlexClientForServer);
+    if (client == null) throw Exception(t.errors.noClientAvailable);
+    return client;
+  }
 
   // ── Backend-neutral helpers ──────────────────────────────────────
   // These return [MediaServerClient] regardless of backend kind so callers
@@ -64,14 +42,14 @@ extension ProviderExtensions on BuildContext {
   // when you specifically need a [PlexClient] (Plex-only flows like Live TV or
   // match/fix-match).
 
-  MediaServerClient? _resolveMediaClient(ServerId? serverId) {
-    final provider = Provider.of<MultiServerProvider>(this, listen: false);
-    return _resolvePrioritized(serverId, provider.onlineServerIds, provider.getClientForServer);
-  }
-
   MediaServerClient? tryGetMediaClientForServer(ServerId? serverId) {
     if (serverId == null) return null;
     final provider = Provider.of<MultiServerProvider?>(this, listen: false);
+    final scope = read<PlaybackStateProvider?>()?.playbackAccountScope;
+    if (scope != null) {
+      final client = provider?.serverManager.getClientByScope(scope);
+      return client?.serverId == serverId ? client : null;
+    }
     return provider?.getClientForServer(serverId);
   }
 
@@ -79,10 +57,21 @@ extension ProviderExtensions on BuildContext {
   /// server isn't registered or is offline. Mirrors the throwing variant of
   /// the Plex-typed [getPlexClientForServer] helpers.
   MediaServerClient getMediaClientForServer(ServerId serverId) {
-    final provider = Provider.of<MultiServerProvider>(this, listen: false);
-    final c = provider.getClientForServer(serverId);
+    final c = tryGetMediaClientForServer(serverId);
     if (c == null) throw Exception(t.errors.noClientAvailable);
     return c;
+  }
+
+  /// Re-resolve the owner after a confirmation dialog, before issuing a mutation.
+  MediaServerClient getOnlineMediaClientForServer(ServerId? serverId) {
+    final provider = read<MultiServerProvider>();
+    if (serverId == null) throw Exception(t.errors.noClientAvailable);
+    final scope = read<PlaybackStateProvider?>()?.playbackAccountScope;
+    final online = scope == null
+        ? provider.isServerOnline(serverId)
+        : provider.serverManager.isClientOnline(serverId, clientScopeId: scope);
+    if (!online) throw Exception(t.errors.noClientAvailable);
+    return getMediaClientForServer(serverId);
   }
 
   MediaServerClient getMediaClientForLibrary(MediaLibrary library) {
@@ -99,9 +88,9 @@ extension ProviderExtensions on BuildContext {
   }
 
   /// Get a [MediaServerClient] for [serverId], falling back to the first
-  /// online server when not found. Throws if no client is available.
+  /// online server only for an unqualified item. Throws if no client is available.
   MediaServerClient getMediaClientWithFallback(ServerId? serverId) {
-    final c = _resolveMediaClient(serverId);
+    final c = tryGetMediaClientWithFallback(serverId);
     if (c == null) throw Exception(t.errors.noClientAvailable);
     return c;
   }
@@ -113,17 +102,20 @@ extension ProviderExtensions on BuildContext {
   MediaServerClient? tryGetMediaClientWithFallback(ServerId? serverId) {
     final provider = Provider.of<MultiServerProvider?>(this, listen: false);
     if (provider == null) return null;
+    final scope = read<PlaybackStateProvider?>()?.playbackAccountScope;
+    if (scope != null) {
+      final client = provider.serverManager.getClientByScope(scope);
+      return serverId == null || client?.serverId == serverId ? client : null;
+    }
     return _resolvePrioritized(serverId, provider.onlineServerIds, provider.getClientForServer);
   }
 }
 
-/// Try [preferred] first, then fall back through [fallbacks] in order. Returns
-/// the first non-null result from [resolve], or `null` if every candidate
-/// resolves to null.
+/// Resolve a qualified reference on its owner. Only unqualified references
+/// may select an online server.
 T? _resolvePrioritized<T>(String? preferred, Iterable<String> fallbacks, T? Function(ServerId) resolve) {
   if (preferred != null) {
-    final c = resolve(ServerId(preferred));
-    if (c != null) return c;
+    return resolve(ServerId(preferred));
   }
   for (final id in fallbacks) {
     final c = resolve(ServerId(id));

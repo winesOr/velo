@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show setEquals;
+
 import '../media/media_item.dart';
 import '../media/media_kind.dart';
 import '../media/media_server_client.dart';
@@ -66,19 +68,16 @@ class DeleteImpact {
 /// fabricates one file-less part when the payload carried none) all fail here,
 /// which is the intent.
 Set<String>? completePartFiles(List<MediaVersion> versions) {
-  // No early return for an empty list: the `sawPart` gate below already
-  // rejects it, and every other "nothing to trust" shape with it.
   final files = <String>{};
-  var sawPart = false;
   for (final version in versions) {
+    if (version.parts.isEmpty) return null;
     for (final part in version.parts) {
-      sawPart = true;
       final file = part.file;
       if (file == null || file.isEmpty) return null;
       files.add(file);
     }
   }
-  return sawPart ? files : null;
+  return files.isEmpty ? null : files;
 }
 
 /// Cooperative stop signal. `Future.timeout` completes the future the caller
@@ -128,19 +127,35 @@ Future<DeleteImpact> resolveDeleteImpact({
 const _abandoned = DeleteImpact._unverified(DeleteImpactUnverifiedReason.probeFailed);
 
 Future<DeleteImpact> _resolve(MediaItem item, MediaServerClient client, _ProbeCancellation cancellation) async {
+  final isEpisode = item.kind == MediaKind.episode;
+  final parentId = item.parentId;
+  if (isEpisode && (parentId == null || parentId.trim().isEmpty)) {
+    return const DeleteImpact._unverified(DeleteImpactUnverifiedReason.noFileInfo);
+  }
   final own = await _completeFilesFor(item, client);
   // Cancelled while the item's own lookup was outstanding: stop before asking
   // the server for the season's children.
   if (cancellation.isCancelled) return _abandoned;
-  final ownFiles = own.$1;
+  var ownFiles = own.$1;
   if (ownFiles == null) return DeleteImpact._unverified(own.$2!);
 
   // Only an episode can be one of several items sharing a file. A movie's
   // blast radius is its own part list.
-  final parentId = item.kind == MediaKind.episode ? item.parentId : null;
-  if (parentId == null) return _verified(ownFiles, const []);
+  if (!isEpisode) return _verified(ownFiles, const []);
 
-  final siblings = (await client.fetchChildren(parentId)).where((sibling) => sibling.id != item.id).toList();
+  final children = await client.fetchLiveChildren(parentId!);
+  if (cancellation.isCancelled) return _abandoned;
+  final liveTarget = children.where((child) => child.id == item.id).firstOrNull;
+  if (liveTarget == null) return const DeleteImpact._unverified(DeleteImpactUnverifiedReason.probeFailed);
+  // A season row can omit parts, and the original browse row may be stale.
+  // If they disagree, only a live detail lookup can resolve the discrepancy.
+  final listedFiles = completePartFiles(liveTarget.mediaVersions ?? const []);
+  if (!setEquals(ownFiles, listedFiles) && completePartFiles(item.mediaVersions ?? const []) != null) {
+    final (files, reason) = await _fetchLiveFiles(item, client);
+    if (files == null) return DeleteImpact._unverified(reason!);
+    ownFiles = files;
+  }
+  final siblings = children.where((sibling) => sibling.id != item.id);
 
   // Resolved one sibling at a time, bailing on the first whose paths stay
   // unknown. Both backends normally carry paths on browse rows (Plex
@@ -178,11 +193,13 @@ Future<(Set<String>?, DeleteImpactUnverifiedReason?)> _completeFilesFor(
   MediaServerClient client,
 ) async {
   final inline = completePartFiles(item.mediaVersions ?? const <MediaVersion>[]);
-  if (inline != null) return (inline, null);
+  return inline != null ? (inline, null) : _fetchLiveFiles(item, client);
+}
 
+Future<(Set<String>?, DeleteImpactUnverifiedReason?)> _fetchLiveFiles(MediaItem item, MediaServerClient client) async {
   final MediaItem? full;
   try {
-    full = await client.fetchItem(item.id);
+    full = await client.fetchLiveItem(item.id);
   } catch (e, st) {
     appLogger.w('Delete impact: failed to resolve files for item ${item.id}', error: e, stackTrace: st);
     return (null, DeleteImpactUnverifiedReason.probeFailed);

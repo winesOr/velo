@@ -20,6 +20,7 @@ import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/utils/active_client_scope.dart';
 import 'package:plezy/utils/media_server_http_client.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
+import 'package:sqlite3/sqlite3.dart' as sqlite;
 
 import '../test_helpers/download_fixtures.dart';
 import '../test_helpers/prefs.dart';
@@ -833,6 +834,11 @@ class _AppDatabaseTestSuite {
             await seeded.addDownloadOwner(profileId: profileId, globalKey: 'plex-server:plex-item');
             await seeded.addDownloadOwner(profileId: profileId, globalKey: 'jf-machine:jf-item');
           }
+          await seeded.into(seeded.downloadedMedia).insert(DownloadedMediaCompanion.insert(
+            serverId: 'jf-machine', ratingKey: 'ambiguous', globalKey: 'jf-machine:ambiguous',
+            type: 'movie', status: DownloadStatus.completed.index,
+          ));
+          await seeded.addDownloadOwner(profileId: 'profile-a', globalKey: 'jf-machine:ambiguous');
           await seeded.addDownloadOwner(profileId: 'profile-literal', globalKey: 'jf%_machine:literal-item');
           await seeded.addDownloadOwner(profileId: 'profile-unrelated', globalKey: 'jf%_machine:literal-item');
           await seeded.customStatement('ALTER TABLE download_owners DROP COLUMN backend');
@@ -862,7 +868,8 @@ class _AppDatabaseTestSuite {
           expect(owner('profile-b', 'plex-server:plex-item').backend, 'plex');
           expect(owner('profile-b', 'plex-server:plex-item').clientScopeId, 'plex-server/~plex-profile/profile-b');
           expect(owner('profile-a', 'jf-machine:jf-item').backend, 'jellyfin');
-          expect(owner('profile-a', 'jf-machine:jf-item').clientScopeId, 'jf-machine/user-z');
+          expect(owner('profile-a', 'jf-machine:jf-item').clientScopeId, 'jf-machine/user-a');
+          expect(owner('profile-a', 'jf-machine:ambiguous').clientScopeId, isNull);
           expect(owner('profile-b', 'jf-machine:jf-item').backend, 'jellyfin');
           expect(owner('profile-b', 'jf-machine:jf-item').clientScopeId, 'jf-machine/user-b');
           expect(owner('profile-c', 'jf-machine:jf-item').backend, 'jellyfin');
@@ -1225,153 +1232,107 @@ class _AppDatabaseTestSuite {
         expect(await target.exists(), isFalse);
       });
 
-      test('rename happy path moves the file and preserves content', () async {
-        final source = File('${tempDir.path}/Documents/plezy_downloads.db');
-        final target = File('${tempDir.path}/AppData/plezy_downloads.db');
-        await source.parent.create(recursive: true);
-        await target.parent.create(recursive: true);
-        await source.writeAsBytes([1, 2, 3, 4, 5]);
-
-        await migrateLegacyDesktopDatabase(sourceOverride: source, target: target);
-
-        expect(await source.exists(), isFalse);
-        expect(await target.exists(), isTrue);
-        expect(await target.readAsBytes(), [1, 2, 3, 4, 5]);
-      });
-
-      test('cross-drive rename failure falls back to copy + delete', () async {
-        // Simulate Windows ERROR_NOT_SAME_DEVICE by throwing the same
-        // exception shape `File.rename` would emit when source and target
-        // live on different volumes.
-        final source = File('${tempDir.path}/Documents/plezy_downloads.db');
-        final target = File('${tempDir.path}/AppData/plezy_downloads.db');
-        await source.parent.create(recursive: true);
-        await target.parent.create(recursive: true);
-        await source.writeAsBytes([9, 8, 7]);
-
-        await migrateLegacyDesktopDatabase(
-          sourceOverride: source,
-          target: target,
-          renameOverride: (_, _) => throw const FileSystemException(
-            'Cannot rename file across drives',
-            '',
-            OSError('The system cannot move the file to a different disk drive', 17),
-          ),
-        );
-
-        expect(await source.exists(), isFalse, reason: 'source should be deleted after successful copy');
-        expect(await target.exists(), isTrue);
-        expect(await target.readAsBytes(), [9, 8, 7]);
-      });
-
-      test('interrupted fallback copy leaves no canonical partial file and retry succeeds', () async {
-        final source = File('${tempDir.path}/Documents/plezy_downloads.db');
-        final target = File('${tempDir.path}/AppData/plezy_downloads.db');
-        const sourceBytes = [0xAA, 0xBB, 0xCC, 0xDD];
-        await source.parent.create(recursive: true);
-        await target.parent.create(recursive: true);
-        await source.writeAsBytes(sourceBytes);
-
-        File? partialTemporary;
-        await expectLater(
-          migrateLegacyDesktopDatabase(
-            sourceOverride: source,
-            target: target,
-            renameOverride: (_, _) => throw const FileSystemException('cross-drive', ''),
-            copyOverride: (_, temporary) async {
-              partialTemporary = temporary;
-              final output = await temporary.open(mode: FileMode.writeOnly);
-              try {
-                await output.writeFrom(sourceBytes, 0, 2);
-                await output.flush();
-              } finally {
-                await output.close();
-              }
-              throw const FileSystemException('interrupted copy', '');
-            },
-          ),
-          completes,
-        );
-
-        expect(await source.exists(), isTrue, reason: 'the intact legacy database must remain retryable');
-        expect(await source.readAsBytes(), sourceBytes);
-        expect(await target.exists(), isFalse, reason: 'a partial copy must never become canonical');
-        expect(partialTemporary, isNotNull);
-        expect(await partialTemporary!.exists(), isFalse, reason: 'failed temporary copies must be cleaned');
-
-        await migrateLegacyDesktopDatabase(
-          sourceOverride: source,
-          target: target,
-          renameOverride: (_, _) => throw const FileSystemException('cross-drive', ''),
-        );
-
-        expect(await source.exists(), isFalse, reason: 'successful retry removes the legacy database');
-        expect(await target.readAsBytes(), sourceBytes);
-      });
-
-      test('overlapping fallback publisher cannot replace canonical updates with its stale copy', () async {
-        final staleSource = File('${tempDir.path}/Documents/stale.db');
-        final winnerSource = File('${tempDir.path}/Documents/winner.db');
-        final target = File('${tempDir.path}/AppData/plezy_downloads.db');
-        const staleBytes = [0x10, 0x20, 0x30];
-        const winnerBytes = [0x40, 0x50, 0x60];
-        const updatedCanonicalBytes = [0x70, 0x80, 0x90];
-        await staleSource.parent.create(recursive: true);
-        await target.parent.create(recursive: true);
-        await staleSource.writeAsBytes(staleBytes);
-        await winnerSource.writeAsBytes(winnerBytes);
-
-        final staleCopyReady = Completer<void>();
-        final releaseStaleCopy = Completer<void>();
-        final staleCopyReleased = Completer<void>();
-        final winnerPublished = Completer<void>();
-        var stalePublishAttempted = false;
-
-        Future<void> failCrossDriveRename(File _, String _) async {
-          throw const FileSystemException('cross-drive', '');
+      Future<File> createSource(String name, String value) async {
+        final file = File('${tempDir.path}/Documents/$name.db');
+        await file.parent.create(recursive: true);
+        final db = sqlite.sqlite3.open(file.path);
+        try {
+          db.execute('CREATE TABLE payload(value TEXT)');
+          db.execute('INSERT INTO payload VALUES (?)', [value]);
+        } finally {
+          db.close();
         }
+        return file;
+      }
 
-        final staleMigration = migrateLegacyDesktopDatabase(
-          sourceOverride: staleSource,
+      List<Object?> contents(File file) {
+        final db = sqlite.sqlite3.open(file.path, mode: sqlite.OpenMode.readOnly);
+        try {
+          return db.select('SELECT value FROM payload ORDER BY rowid').map((row) => row['value']).toList();
+        } finally {
+          db.close();
+        }
+      }
+
+      test('publishes committed WAL rows and retires the legacy database', () async {
+        final live = await createSource('live', 'checkpointed');
+        final db = sqlite.sqlite3.open(live.path);
+        final source = File('${tempDir.path}/legacy.db');
+        // Capture the exact files left by an unclean shutdown. Closing the
+        // writer first would checkpoint the WAL and mask the regression.
+        try {
+          db.execute('PRAGMA journal_mode=WAL');
+          db.execute('PRAGMA wal_autocheckpoint=0');
+          db.execute("INSERT INTO payload VALUES ('wal-only')");
+          await live.copy(source.path);
+          await File('${live.path}-wal').copy('${source.path}-wal');
+        } finally {
+          db.close();
+        }
+        final target = File('${tempDir.path}/canonical.db');
+        await migrateLegacyDesktopDatabase(sourceOverride: source, target: target);
+        expect(contents(target), ['checkpointed', 'wal-only']);
+        for (final suffix in ['', '-wal', '-shm']) {
+          expect(await File('${source.path}$suffix').exists(), isFalse);
+        }
+      });
+
+      test('interrupted publication leaves the legacy database usable and retryable', () async {
+        final source = await createSource('old', 'original');
+        final target = File('${tempDir.path}/canonical.db');
+        final selected = await migrateLegacyDesktopDatabase(
+          sourceOverride: source,
           target: target,
-          renameOverride: failCrossDriveRename,
-          copyOverride: (source, temporary) async {
-            await temporary.writeAsBytes(await source.readAsBytes(), flush: true);
-            staleCopyReady.complete();
-            await releaseStaleCopy.future;
-            staleCopyReleased.complete();
-          },
-          publishOverride: (temporary, canonical) async {
-            stalePublishAttempted = true;
-            await temporary.rename(canonical.path);
-          },
+          publishOverride: (_, _) => throw const FileSystemException('interrupted'),
         );
-        await staleCopyReady.future;
+        expect(selected.path, source.path);
+        expect(contents(selected), ['original']);
+        expect(target.existsSync(), isFalse);
+        expect(tempDir.listSync().whereType<Directory>().where((d) => d.path.contains('.legacy-migration-')), isEmpty);
+        await migrateLegacyDesktopDatabase(sourceOverride: source, target: target);
+        expect(contents(target), ['original']);
+      });
 
-        final winnerMigration = migrateLegacyDesktopDatabase(
-          sourceOverride: winnerSource,
+      test('active legacy writer prevents publication of an incomplete snapshot', () async {
+        final source = await createSource('active', 'original');
+        final target = File('${tempDir.path}/canonical.db');
+        final writer = sqlite.sqlite3.open(source.path);
+        try {
+          writer.execute('PRAGMA journal_mode=WAL');
+          writer.execute('BEGIN IMMEDIATE');
+          writer.execute("INSERT INTO payload VALUES ('pending')");
+          final selected = await migrateLegacyDesktopDatabase(sourceOverride: source, target: target);
+          expect(selected.path, source.path);
+          expect(target.existsSync(), isFalse);
+          writer.execute('COMMIT');
+        } finally {
+          writer.close();
+        }
+        await migrateLegacyDesktopDatabase(sourceOverride: source, target: target);
+        expect(contents(target), ['original', 'pending']);
+      });
+
+      test('overlapping publisher leaves the canonical database and losing source intact', () async {
+        final first = await createSource('first', 'first');
+        final second = await createSource('second', 'second');
+        final target = File('${tempDir.path}/canonical.db');
+        final ready = Completer<void>();
+        final release = Completer<void>();
+        final winner = migrateLegacyDesktopDatabase(
+          sourceOverride: first,
           target: target,
-          renameOverride: failCrossDriveRename,
-          publishOverride: (temporary, canonical) async {
-            await temporary.rename(canonical.path);
-            winnerPublished.complete();
-            await staleCopyReleased.future;
-            await canonical.writeAsBytes(updatedCanonicalBytes, flush: true);
+          beforePublish: (_) async {
+            ready.complete();
+            await release.future;
           },
         );
-        await winnerPublished.future;
-
-        releaseStaleCopy.complete();
-        await Future.wait([winnerMigration, staleMigration]);
-
-        expect(stalePublishAttempted, isFalse);
-        expect(await target.readAsBytes(), updatedCanonicalBytes);
-        expect(await winnerSource.exists(), isFalse, reason: 'the winning source is removed after publication');
-        expect(await staleSource.readAsBytes(), staleBytes, reason: 'the skipped stale source remains retryable');
-        final leakedTemporaries = target.parent.listSync().whereType<File>().where(
-          (file) => file.path.endsWith('.tmp'),
-        );
-        expect(leakedTemporaries, isEmpty, reason: 'both publishers clean their sibling temporary copies');
+        await ready.future;
+        final loser = migrateLegacyDesktopDatabase(sourceOverride: second, target: target);
+        release.complete();
+        await Future.wait([winner, loser]);
+        expect(contents(target), ['first']);
+        expect(first.existsSync(), isFalse);
+        expect(contents(second), ['second']);
       });
 
       test('documents directory lookup failure is a silent no-op', () async {
@@ -1578,7 +1539,7 @@ class _AppDatabaseTestSuite {
       });
 
       test(
-        'ownerless Jellyfin download adopts the profile connection scope instead of the removed user scope',
+        'ownerless Jellyfin download from a removed account requires a new explicit claim',
         () async {
           final now = DateTime.now().millisecondsSinceEpoch;
           await db
@@ -1623,9 +1584,8 @@ class _AppDatabaseTestSuite {
 
           final row = await db.getDownloadedMedia('jf-machine:ownerless');
           final owner = await db.getDownloadOwner(profileId: 'profile-b', globalKey: 'jf-machine:ownerless');
-          expect(row?.clientScopeId, 'jf-machine/user-b');
-          expect(owner?.backend, 'jellyfin');
-          expect(owner?.clientScopeId, 'jf-machine/user-b');
+          expect(row?.clientScopeId, 'jf-machine/user-a');
+          expect(owner, isNull);
         },
       );
 

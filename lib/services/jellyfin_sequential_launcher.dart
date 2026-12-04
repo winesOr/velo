@@ -232,6 +232,7 @@ class JellyfinSequentialLauncher extends MediaListPlaybackLauncher {
           context: context,
           playbackState: playbackState,
           queue: LocalPlayQueue(items: items, currentIndex: startIndex),
+          clientScopeId: client.cacheServerId,
           shuffle: shuffle,
           isCurrent: launchCurrent,
           contextKey: contextKey,

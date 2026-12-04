@@ -99,11 +99,16 @@ JellyfinConnectionAuthService _jellyfinAuthServiceForBareHost() {
   );
 }
 
-JellyfinConnectionAuthService _successfulAuthService({required bool quickConnect}) {
+JellyfinConnectionAuthService _successfulAuthService({
+  required bool quickConnect,
+  String userId = 'opaque-user',
+  MediaBrowserDialect dialect = MediaBrowserDialect.jellyfin,
+  List<String>? authenticatedDevices,
+}) {
   Map<String, Object?> authResponse() => {
     'AccessToken': '',
     'User': {
-      'Id': 'opaque-user',
+      'Id': userId,
       'Name': 'Opaque User',
       'Policy': {'IsAdministrator': false},
     },
@@ -113,11 +118,17 @@ JellyfinConnectionAuthService _successfulAuthService({required bool quickConnect
     clientName: 'Plezy',
     clientVersion: 'test',
     deviceName: 'Opaque Device',
+    dialect: dialect,
     testHttpClientFactory: () => MockClient((request) async {
       switch (request.url.path) {
         case '/System/Info/Public':
           return http.Response(
-            jsonEncode({'Id': 'opaque-machine', 'ServerName': 'Opaque Server', 'Version': '10.9.0'}),
+            jsonEncode({
+              'Id': 'opaque-machine',
+              'ServerName': 'Opaque Server',
+              'Version': '10.9.0',
+              'ProductName': dialect.productName,
+            }),
             200,
             headers: {'content-type': 'application/json'},
           );
@@ -133,6 +144,8 @@ JellyfinConnectionAuthService _successfulAuthService({required bool quickConnect
           return http.Response(jsonEncode({'Authenticated': true}), 200, headers: {'content-type': 'application/json'});
         case '/Users/AuthenticateByName':
         case '/Users/AuthenticateWithQuickConnect':
+          final identity = request.headers['Authorization']!;
+          authenticatedDevices?.add(RegExp(r'DeviceId="([^"]+)"').firstMatch(identity)!.group(1)!);
           return http.Response(jsonEncode(authResponse()), 200, headers: {'content-type': 'application/json'});
       }
       return http.Response('', 404);
@@ -272,7 +285,7 @@ class _RouteHarness {
     );
   }
 
-  Widget app({required bool quickConnect, required ValueChanged<Future<bool?>> onRoute}) {
+  Widget app({required bool quickConnect, required ValueChanged<Future<bool?>> onRoute, WidgetBuilder? routeBuilder}) {
     return MultiProvider(
       providers: [
         Provider<AppDatabase>.value(value: db),
@@ -290,10 +303,12 @@ class _RouteHarness {
             onPressed: () => onRoute(
               Navigator.of(context).push<bool>(
                 MaterialPageRoute(
-                  builder: (_) => AddJellyfinScreen(
-                    authServiceFactory: () => _successfulAuthService(quickConnect: quickConnect),
-                    localDiscoveryFactory: _noLocalServers,
-                  ),
+                  builder:
+                      routeBuilder ??
+                      (_) => AddJellyfinScreen(
+                        authServiceFactory: () => _successfulAuthService(quickConnect: quickConnect),
+                        localDiscoveryFactory: _noLocalServers,
+                      ),
                 ),
               ),
             ),
@@ -877,6 +892,120 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await harness.dispose();
   });
+
+  for (final (dialect, sameUser, legacyId, sharedDevice) in [
+    (MediaBrowserDialect.emby, true, false, false),
+    (MediaBrowserDialect.emby, false, true, false),
+    (MediaBrowserDialect.jellyfin, true, true, false),
+    (MediaBrowserDialect.jellyfin, false, false, false),
+    (MediaBrowserDialect.emby, true, false, true),
+  ]) {
+    final quickConnect = dialect.supportsQuickConnect;
+    testWidgets(
+      '${dialect.productName} renews only the authenticated account (same user: $sameUser, legacy ID: $legacyId, shared device: $sharedDevice)',
+      (tester) async {
+        resetSharedPreferencesForTest();
+        CredentialVault.resetKeyForTesting();
+        final harness = await _RouteHarness.create();
+        final profile = _profile('profile');
+        final existing = JellyfinConnection(
+          id: legacyId ? 'opaque-machine' : 'opaque-machine/alice',
+          deviceId: 'legacy-device',
+          userId: 'alice',
+          userName: 'Alice',
+          serverMachineId: 'opaque-machine',
+          serverName: 'Opaque Server',
+          accessToken: '',
+          baseUrl: 'https://media.invalid',
+          createdAt: DateTime(2026),
+          dialect: dialect,
+        );
+        await tester.runAsync(() async {
+          await CredentialVault.protect('opaque-vault-warmup');
+          await harness.profiles.upsert(profile);
+          await harness.connections.upsert(existing);
+          await harness.profileConnections.upsert(
+            ProfileConnection(profileId: profile.id, connectionId: existing.id, userIdentifier: existing.userId),
+          );
+          if (sharedDevice) {
+            final sibling = existing.copyWith(id: 'opaque-machine/bob', userId: 'bob', userName: 'Bob');
+            await harness.connections.upsert(sibling);
+            await harness.profileConnections.upsert(
+              ProfileConnection(profileId: profile.id, connectionId: sibling.id, userIdentifier: sibling.userId),
+            );
+          }
+        });
+        final devices = <String>[];
+        late Future<bool?> routeResult;
+        await tester.pumpWidget(
+          harness.app(
+            quickConnect: quickConnect,
+            onRoute: (result) => routeResult = result,
+            routeBuilder: (_) => AddJellyfinScreen(
+              knownServer: existing,
+              reauthConnectionId: existing.id,
+              targetProfile: profile,
+              dialect: dialect,
+              authServiceFactory: () => _successfulAuthService(
+                quickConnect: quickConnect,
+                dialect: dialect,
+                userId: sameUser ? 'alice' : 'bob',
+                authenticatedDevices: devices,
+              ),
+              localDiscoveryFactory: _noLocalServers,
+            ),
+          ),
+        );
+        await tester.tap(find.text('Open route'));
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(find.byType(TextField).at(1)).controller!.text, 'Alice');
+        if (quickConnect) {
+          await tester.tap(find.text('Use Quick Connect'));
+        } else {
+          if (!sameUser) await tester.enterText(find.byType(TextField).at(1), 'Bob');
+          await tester.enterText(find.byType(TextField).at(2), 'opaque-password');
+          await tester.tap(find.text('Sign in'));
+        }
+        // The sign-in spinner remains visible behind the account choice.
+        for (var i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        if (!sameUser) {
+          expect(find.text('Account added'), findsOneWidget);
+          await tester.tap(find.text('Keep current account'));
+          await tester.pumpAndSettle();
+        }
+        expect(await routeResult, isTrue);
+        expect(devices.first, isNot('legacy-device'));
+        final connections = await tester.runAsync(harness.connections.list);
+        final bindings = await tester.runAsync(() => harness.profileConnections.listForProfile(profile.id));
+        expect(bindings!.singleWhere((row) => row.isSelectedForServer).connectionId, existing.id);
+        final persistedDevice = (connections!.singleWhere((c) => c.id == existing.id) as JellyfinConnection).deviceId;
+        expect(persistedDevice, sharedDevice ? devices.single : 'legacy-device');
+        if (sharedDevice) {
+          expect(connections, hasLength(2));
+          expect(bindings, hasLength(2));
+          expect(
+            (connections.singleWhere((c) => c.id == 'opaque-machine/bob') as JellyfinConnection).deviceId,
+            'legacy-device',
+          );
+        } else if (sameUser) {
+          expect(devices, hasLength(2));
+          expect(devices.last, 'legacy-device');
+          expect(connections, hasLength(1));
+        } else {
+          expect(devices, hasLength(1));
+          expect(bindings, hasLength(2));
+          expect(
+            (connections.singleWhere((c) => c.id == 'opaque-machine/bob') as JellyfinConnection).deviceId,
+            devices.single,
+          );
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+        await harness.dispose();
+      },
+    );
+  }
 
   testWidgets('Quick Connect commits one complete bundle and binds once', (tester) async {
     resetSharedPreferencesForTest();

@@ -12,6 +12,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:plezy/media/ids.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/connection/connection.dart';
 import 'package:plezy/focus/input_mode_tracker.dart';
@@ -33,6 +34,7 @@ import 'package:plezy/navigation/navigation_tabs.dart';
 import 'package:plezy/mixins/refreshable.dart';
 import 'package:plezy/mixins/tab_visibility_aware.dart';
 import 'package:plezy/profiles/active_profile_provider.dart';
+import 'package:plezy/profiles/active_profile_binder.dart';
 import 'package:plezy/profiles/plex_home_service.dart';
 import 'package:plezy/profiles/profile.dart';
 import 'package:plezy/profiles/profile_connection.dart';
@@ -1138,7 +1140,7 @@ void main() {
     });
   }
 
-  testWidgets('Continue Watching uses alternate series artwork or a visible icon for missing thumbnails', (
+  testWidgets('Continue Watching uses alternate series artwork or a wide Velo placeholder for missing thumbnails', (
     tester,
   ) async {
     await (await SettingsService.getInstance()).write(SettingsService.showHeroSection, false);
@@ -1169,7 +1171,12 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.descendant(of: card(withoutArt), matching: find.byIcon(Symbols.movie_rounded)), findsOneWidget);
+    final artwork = find.descendant(of: card(withoutArt), matching: find.byType(OptimizedMediaImage));
+    final placeholder = find.descendant(of: artwork, matching: find.byType(SvgPicture));
+    expect(placeholder, findsOneWidget);
+    final loader = tester.widget<SvgPicture>(placeholder).bytesLoader as SvgAssetLoader;
+    expect(loader.assetName, 'assets/velo_placeholder_wide.svg');
+    expect(tester.getSize(placeholder).isEmpty, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -1341,6 +1348,51 @@ void main() {
     expect(opened, second.globalKey);
     await tester.pumpWidget(const SizedBox());
   });
+
+  for (final tv in [false, true]) {
+    testWidgets('home source menu selects a specific same-server account (TV: $tv)', (tester) async {
+      final accounts = _MenuAccountFixture();
+      final binder = _MenuAccountBinder();
+      addTearDown(accounts.dispose);
+      await _pumpDiscoverShell(
+        tester,
+        isTv: tv,
+        size: tv ? const Size(1280, 720) : const Size(390, 844),
+        wrap: (screen) => MultiProvider(
+          providers: [
+            ChangeNotifierProvider<ActiveProfileProvider>.value(value: accounts),
+            Provider<ActiveProfileBinder>.value(value: binder),
+          ],
+          child: MainScreenFocusScope(
+            focusSidebar: () {},
+            sideNavigationWidth: 0,
+            hasTopNavigation: true,
+            child: screen,
+          ),
+        ),
+      );
+      await tester.tap(find.byTooltip(t.libraries.allSources));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Family · Alice'), findsOneWidget);
+      final bob = find.text('Family · Bob');
+      expect(bob, findsOneWidget);
+      if (tv) {
+        Focus.of(tester.element(find.text('Family · Alice'))).requestFocus();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pump();
+        expect(Focus.of(tester.element(bob)).hasPrimaryFocus, isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      } else {
+        final tile = find.ancestor(of: bob, matching: find.byType(GestureDetector)).first;
+        await tester.ensureVisible(tile);
+        await tester.tap(tile);
+      }
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(binder.selected, ('household', 'machine/Bob'));
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   testWidgets('home source selector uses actual protocol logos and filters the loaded hero', (tester) async {
     final settings = await SettingsService.getInstance();
@@ -2943,6 +2995,57 @@ class _GatedHubsFakeClient implements MediaServerClient {
   /// Releases any gate still open so teardown cannot leave a fetch hanging.
   @override
   void close() => release();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _MenuAccountFixture extends ChangeNotifier implements ActiveProfileProvider {
+  @override
+  final Profile active = Profile.local(id: 'household', displayName: 'Household', createdAt: DateTime(2026));
+  @override
+  String get activeId => active.id;
+  @override
+  List<Profile> get profiles => [active];
+  @override
+  bool get isBinding => false;
+  @override
+  final Map<String, JellyfinConnection> connectionsById = {
+    for (final name in ['Alice', 'Bob'])
+      'machine/$name': JellyfinConnection(
+        id: 'machine/$name',
+        baseUrl: 'https://media.invalid',
+        serverName: 'Family',
+        serverMachineId: 'machine',
+        userId: name,
+        userName: name,
+        accessToken: '',
+        deviceId: 'device-$name',
+        createdAt: DateTime(2026),
+      ),
+  };
+  @override
+  Map<String, List<ProfileConnection>> get connectionsByProfile => {
+    active.id: [
+      for (final account in connectionsById.values)
+        ProfileConnection(
+          profileId: active.id,
+          connectionId: account.id,
+          userIdentifier: account.userId,
+          isSelectedForServer: account.userId == 'Alice',
+        ),
+    ],
+  };
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _MenuAccountBinder implements ActiveProfileBinder {
+  (String, String)? selected;
+  @override
+  Future<void> selectMediaBrowserAccount(String profileId, String connectionId) async {
+    selected = (profileId, connectionId);
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

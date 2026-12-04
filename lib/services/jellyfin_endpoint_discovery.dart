@@ -29,6 +29,10 @@ class JellyfinServerInfo {
   const JellyfinServerInfo({required this.serverName, required this.machineId, required this.version, this.dialect});
 }
 
+class JellyfinEndpointIdentityMismatch extends MediaServerUrlException {
+  const JellyfinEndpointIdentityMismatch(super.message, {super.display});
+}
+
 class JellyfinEndpointRaceResult {
   final String activeBaseUrl;
 
@@ -127,6 +131,23 @@ class JellyfinEndpointDiscovery {
     return result.serverInfo;
   }
 
+  /// A redirect can prove the identity of its destination only. Admission of
+  /// a stored endpoint requires that the response identifies that very URL.
+  Future<String> verifiedBaseUrl(String baseUrl, String expectedId, {AbortController? abort}) async {
+    final result = await _probeServer(baseUrl, timeout: MediaServerTimeouts.jellyfinProbe, abort: abort);
+    if (result.serverInfo.machineId != expectedId) {
+      throw JellyfinEndpointIdentityMismatch(
+        'The URL does not match this ${dialect.productName} server',
+        display: t.addServer.urlDoesNotMatchServer(product: dialect.productName),
+      );
+    }
+    return result.effectiveBaseUrl;
+  }
+
+  Future<bool> matchesEndpoint(String baseUrl, String expectedId, {AbortController? abort}) async {
+    return await verifiedBaseUrl(baseUrl, expectedId, abort: abort) == normalizeBaseUrl(baseUrl);
+  }
+
   Future<({JellyfinServerInfo serverInfo, String effectiveBaseUrl})> _probeServer(
     String baseUrl, {
     required Duration timeout,
@@ -208,12 +229,20 @@ class JellyfinEndpointDiscovery {
     final preferred = preferredUrl == null || preferredUrl.trim().isEmpty ? null : normalizeBaseUrl(preferredUrl);
     final candidates = [for (var i = 0; i < urls.length; i++) JellyfinEndpointCandidate(url: urls[i], index: i)];
     final identityResults = <JellyfinEndpointCandidate, JellyfinEndpointProbeResult>{};
+    final expectedMachineIdTrimmed = expectedMachineId?.trim();
+    final hasExpectedMachineId = expectedMachineIdTrimmed?.isNotEmpty == true;
     final phaseOneIdentityProbes = <Future<JellyfinEndpointProbeResult>>[];
     JellyfinEndpointProbeResult recordIdentity(
       JellyfinEndpointCandidate candidate,
       JellyfinEndpointProbeResult result,
     ) {
-      if (result.serverInfo != null) identityResults[candidate] = result;
+      final previous = identityResults[candidate]?.serverInfo;
+      // Keep a confirmed conflict even if another measurement later reaches
+      // the expected machine through the same unstable address.
+      if (result.serverInfo != null &&
+          (!hasExpectedMachineId || previous == null || previous.machineId == expectedMachineIdTrimmed)) {
+        identityResults[candidate] = result;
+      }
       return result;
     }
 
@@ -234,8 +263,14 @@ class JellyfinEndpointDiscovery {
         phaseOneIdentityProbes.add(identityProbe);
         return identityProbe;
       },
-      measure: (candidate) async =>
-          recordIdentity(candidate, await _probeWithAverageLatency(candidate.url, attempts: 2)),
+      measure: (candidate) async => recordIdentity(
+        candidate,
+        await _probeWithAverageLatency(
+          candidate.url,
+          attempts: 2,
+          onProbe: (result) => recordIdentity(candidate, result),
+        ),
+      ),
       isSuccess: (result) => result.success,
       selectBestCandidate: (results) => _selectLowestLatencyCandidate(results),
     )) {
@@ -260,16 +295,14 @@ class JellyfinEndpointDiscovery {
       );
     }
 
-    final Map<JellyfinEndpointCandidate, JellyfinEndpointProbeResult> successfulResults =
-        bestSelection?.successfulResults ?? firstSelection?.successfulResults ?? const {};
     var selectedCandidate = selected.candidate;
     var selectedResult = selected.result;
 
-    final expectedMachineIdTrimmed = expectedMachineId?.trim();
-    final hasExpectedMachineId = expectedMachineIdTrimmed?.isNotEmpty == true;
     if (hasExpectedMachineId) {
       final matchingResults = Map<JellyfinEndpointCandidate, JellyfinEndpointProbeResult>.fromEntries(
-        successfulResults.entries.where((entry) => entry.value.serverInfo?.machineId == expectedMachineIdTrimmed),
+        identityResults.entries.where(
+          (entry) => entry.value.success && entry.value.serverInfo?.machineId == expectedMachineIdTrimmed,
+        ),
       );
       final matchingCandidate = _selectLowestLatencyCandidate(matchingResults);
       final matchingResult = matchingCandidate == null ? null : matchingResults[matchingCandidate];
@@ -298,7 +331,7 @@ class JellyfinEndpointDiscovery {
           final candidate = _selectValidationCandidate(groupResults, expectedMachineId: expectedMachineIdTrimmed);
           final info = candidate == null ? null : groupResults[candidate]?.serverInfo;
           if (info != null && info.machineId != expected) {
-            throw MediaServerUrlException(
+            throw JellyfinEndpointIdentityMismatch(
               'The URLs point to different ${dialect.productName} servers',
               display: t.addServer.urlsPointToDifferentServers(product: dialect.productName),
             );
@@ -310,7 +343,7 @@ class JellyfinEndpointDiscovery {
         if (!validateUrlSet.contains(entry.key.url)) continue;
         final info = entry.value.serverInfo;
         if (info != null && info.machineId != expected) {
-          throw MediaServerUrlException(
+          throw JellyfinEndpointIdentityMismatch(
             'The URLs point to different ${dialect.productName} servers',
             display: t.addServer.urlsPointToDifferentServers(product: dialect.productName),
           );
@@ -318,8 +351,8 @@ class JellyfinEndpointDiscovery {
       }
     }
 
-    if (selectedInfo.machineId != expected) {
-      throw MediaServerUrlException(
+    if (selectedInfo.machineId != expected || identityResults[selectedCandidate]?.serverInfo?.machineId != expected) {
+      throw JellyfinEndpointIdentityMismatch(
         'The URL does not match this ${dialect.productName} server',
         display: t.addServer.urlDoesNotMatchServer(product: dialect.productName),
       );
@@ -374,12 +407,17 @@ class JellyfinEndpointDiscovery {
     }
   }
 
-  Future<JellyfinEndpointProbeResult> _probeWithAverageLatency(String baseUrl, {required int attempts}) async {
+  Future<JellyfinEndpointProbeResult> _probeWithAverageLatency(
+    String baseUrl, {
+    required int attempts,
+    required void Function(JellyfinEndpointProbeResult) onProbe,
+  }) async {
     final results = <JellyfinEndpointProbeResult>[];
     JellyfinServerInfo? info;
     String? effectiveBaseUrl;
     for (var i = 0; i < attempts; i++) {
       final result = await _probeWithLatency(baseUrl, timeout: MediaServerTimeouts.connectionRace);
+      onProbe(result);
       if (!result.success) {
         return JellyfinEndpointProbeResult(
           success: false,

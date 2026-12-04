@@ -1402,7 +1402,7 @@ void main() {
       expect(server.discoveryCalls, 1);
       expect(manager.debugHasPendingRelayEscapeForTesting(ServerId('escape-server')), isTrue);
 
-      fakeAsync((async) {
+      final timerClock = fakeAsync((async) {
         // Fire the bind-scheduled probe (its real timer lives outside this zone).
         unawaited(manager.debugFireRelayEscapeForTesting(ServerId('escape-server')));
         async.flushMicrotasks();
@@ -1417,15 +1417,19 @@ void main() {
         async.flushMicrotasks();
 
         expect(server.discoveryCalls, 3);
-        expect(client.config.baseUrl, direct.uri);
-        expect(storage.getServerEndpoint(ServerId('escape-server')), direct.uri);
-        expect(manager.debugHasPendingRelayEscapeForTesting(ServerId('escape-server')), isFalse);
-
-        // Off relay: the prober stays stopped.
-        async.elapse(const Duration(minutes: 10));
-        async.flushMicrotasks();
-        expect(server.discoveryCalls, 3);
+        return async;
       });
+
+      // The preference queue was created during the real-async bind. Let its
+      // already-scheduled microtasks settle before finishing the promotion
+      // and checking the timers started in the fake zone.
+      await pumpEventQueue();
+      timerClock.flushMicrotasks();
+      expect(client.config.baseUrl, direct.uri);
+      expect(storage.getServerEndpoint(ServerId('escape-server')), direct.uri);
+      expect(manager.debugHasPendingRelayEscapeForTesting(ServerId('escape-server')), isFalse);
+      timerClock.elapse(const Duration(minutes: 10));
+      expect(server.discoveryCalls, 3);
     });
 
     test('removing a relay-connected server cancels its escape prober', () async {
@@ -1792,6 +1796,38 @@ void main() {
       expect(m.getJellyfinClientByCompoundId('jf-machine/user-a'), same(newClient));
     });
 
+    for (final operation in ['sweep', 'reuse', 'reconnect']) {
+      test('a replaced compound client retains its scoped health during $operation', () async {
+        final started = Completer<void>();
+        final release = Completer<void>();
+        final previous = JellyfinClient.forTesting(
+          connection: _jellyfinConnection('user-a'),
+          httpClient: MockClient((_) async {
+            started.complete();
+            await release.future;
+            return http.Response('', 403);
+          }),
+        );
+        addTearDown(previous.close);
+        final manager = MultiServerManager();
+        addTearDown(manager.dispose);
+        manager.debugRegisterJellyfinClientForTesting(previous, online: operation != 'reconnect');
+        final pending = switch (operation) {
+          'sweep' => manager.checkServerHealth(),
+          'reuse' => manager.addJellyfinConnection(previous.connection).then<void>((_) {}),
+          _ => manager.reconnectOfflineServers(),
+        };
+        await started.future;
+        final replacement = _jellyfinClient('user-a');
+        manager.debugRegisterJellyfinClientForTesting(replacement);
+        release.complete();
+        await pending;
+        expect(manager.isServerOnline(replacement.serverId), isTrue);
+        expect(manager.isClientOnline(replacement.serverId, clientScopeId: replacement.connection.id), isTrue);
+        expect(manager.refusedServerIds, isEmpty);
+      });
+    }
+
     test('ignores stale health status when active Jellyfin user changes mid-check', () async {
       final requestStarted = Completer<void>();
       final allowResponse = Completer<void>();
@@ -1820,7 +1856,105 @@ void main() {
     });
   });
 
+  test('a legacy bare connection is reachable only through its exact account scope', () {
+    final manager = MultiServerManager();
+    addTearDown(manager.dispose);
+    final legacy = testJellyfinClient(connection: _jellyfinConnection('a').copyWith(id: 'jf-machine'));
+    final newer = testJellyfinClient(connection: _jellyfinConnection('b'));
+    manager.configureMediaBrowserAccounts(
+      {'jf-machine': legacy.connection.id},
+      {legacy.connection.id, newer.connection.id},
+      scopes: {'jf-machine': legacy.scopedServerId},
+    );
+    manager.debugRegisterJellyfinClientForTesting(legacy);
+    expect(legacy.scopedServerId, 'jf-machine/a');
+    expect(manager.isSelectedMediaBrowserAccount(legacy.connection), isTrue);
+    expect(manager.getClientByScope('jf-machine/a'), same(legacy));
+    expect(manager.getClientByScope('jf-machine'), isNull);
+    expect(manager.getClientByScope('jf-machine/b'), isNull);
+    expect(manager.isClientOnline(legacy.serverId, clientScopeId: 'jf-machine/a'), isTrue);
+    expect(manager.selectedMediaBrowserAccount(legacy.serverId), 'jf-machine/a');
+  });
+
+  test('a late Emby refusal stays with its account while another user and another machine browse', () async {
+    final started = Completer<void>();
+    final release = Completer<void>();
+    final a = JellyfinClient.forTesting(
+      connection: testEmbyConnection(userId: 'a'),
+      httpClient: MockClient((_) async {
+        started.complete();
+        await release.future;
+        return http.Response('', 401);
+      }),
+    );
+    JellyfinClient healthy(JellyfinConnection connection) => JellyfinClient.forTesting(
+      connection: connection,
+      httpClient: MockClient((_) async => http.Response('{}', 200, headers: {'content-type': 'application/json'})),
+    );
+    final b = healthy(testEmbyConnection(userId: 'b'));
+    final other = healthy(testJellyfinConnection(machineId: 'other-machine'));
+    final manager = MultiServerManager();
+    addTearDown(manager.dispose);
+    for (final client in [a, b, other]) {
+      manager.debugRegisterJellyfinClientForTesting(client);
+    }
+    final bound = {
+      for (final client in [a, b, other]) client.connection.id,
+    };
+    manager.configureMediaBrowserAccounts({a.serverId: a.connection.id, other.serverId: other.connection.id}, bound);
+    final pending = manager.addJellyfinConnection(a.connection);
+    await started.future;
+    manager.configureMediaBrowserAccounts({b.serverId: b.connection.id, other.serverId: other.connection.id}, bound);
+    await Future.wait([manager.addJellyfinConnection(b.connection), manager.addJellyfinConnection(other.connection)]);
+    release.complete();
+    await pending;
+    expect(manager.getClient(a.serverId), same(b));
+    expect(manager.getClientByScope(a.connection.id), same(a));
+    expect(manager.isClientOnline(a.serverId, clientScopeId: a.connection.id), isFalse);
+    expect(manager.onlineServerIds, unorderedEquals([b.serverId, other.serverId]));
+    expect(manager.authErrorServerIds, isEmpty);
+    manager.configureMediaBrowserAccounts({b.serverId: b.connection.id}, {b.connection.id});
+    expect(manager.getClientByScope(a.connection.id), isNull);
+    expect(manager.getClient(other.serverId), isNull);
+    expect(manager.getClient(b.serverId), same(b));
+  });
+
   group('addJellyfinConnection endpoint trust admission', () {
+    test('initial authenticated probe cannot overwrite a replacement with the same compound id', () async {
+      final previous = HttpOverrides.current;
+      HttpOverrides.global = null;
+      addTearDown(() => HttpOverrides.global = previous);
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final started = Completer<void>();
+      final release = Completer<void>();
+      server.listen((request) async {
+        if (request.uri.path.endsWith('/System/Info/Public')) {
+          request.response.headers.contentType = ContentType.json;
+          request.response.write(jsonEncode({'Id': 'jf-machine', 'ServerName': 'Home'}));
+        } else {
+          started.complete();
+          await release.future;
+          request.response.statusCode = 403;
+        }
+        await request.response.close();
+      });
+      final url = 'http://127.0.0.1:${server.port}';
+      final connection = _jellyfinConnection('user-a').copyWith(baseUrl: url, baseUrls: [url]);
+      final manager = MultiServerManager();
+      addTearDown(manager.dispose);
+      final pending = manager.addJellyfinConnection(connection);
+      await started.future;
+      final original = manager.getJellyfinClientByCompoundId(connection.id)!;
+      addTearDown(original.close);
+      final replacement = _jellyfinClient('user-a');
+      manager.debugRegisterJellyfinClientForTesting(replacement);
+      release.complete();
+      expect(await pending, isFalse);
+      expect(manager.isClientOnline(replacement.serverId, clientScopeId: connection.id), isTrue);
+      expect(manager.refusedServerIds, isEmpty);
+    });
+
     test('manual route bypasses racing and retains stored alternate addresses', () async {
       final previousHttpOverrides = HttpOverrides.current;
       HttpOverrides.global = null;
@@ -1850,7 +1984,7 @@ void main() {
       expect(live.connection.baseUrl, selected.baseUrl);
       expect(live.connection.baseUrls, [selected.baseUrl]);
       expect(primary.requests, isEmpty);
-      expect(selected.requests.where((r) => r.path == '/System/Info/Public'), isEmpty);
+      expect(selected.requests.first, (path: '/System/Info/Public', authenticated: false));
       expect(updates, isNotEmpty);
       expect(updates.last.baseUrls.toSet(), {primary.baseUrl, selected.baseUrl});
       expect(updates.last.baseUrl, primary.baseUrl);
@@ -1953,7 +2087,7 @@ void main() {
       expect(stored.baseUrls, [fallback.baseUrl, active.baseUrl]);
     });
 
-    test('unvalidated endpoint race preserves full persisted fallback set during admin refresh', () async {
+    test('identity conflicts reject the entire bind without credentialed traffic', () async {
       final previousHttpOverrides = HttpOverrides.current;
       HttpOverrides.global = null;
       addTearDown(() => HttpOverrides.global = previousHttpOverrides);
@@ -1969,14 +2103,26 @@ void main() {
       final manager = MultiServerManager()..onJellyfinConnectionUpdated = updates.add;
       addTearDown(manager.dispose);
 
-      expect(await manager.addJellyfinConnection(historic), isTrue);
+      expect(await manager.addJellyfinConnection(historic), isFalse);
+      expect(manager.getJellyfinClientByCompoundId(historic.id), isNull);
+      expect(updates, isEmpty);
+      expect([
+        ...active.requests,
+        ...fallback.requests,
+      ], everyElement((path: '/System/Info/Public', authenticated: false)));
+    });
 
-      final live = manager.getJellyfinClientByCompoundId(historic.id)!;
-      expect(live.connection.baseUrls, [active.baseUrl]);
-      expect(live.connection.isAdministrator, isTrue);
-      expect(updates, hasLength(1));
-      expect(updates.single.isAdministrator, isTrue);
-      expect(updates.single.baseUrls, [active.baseUrl, fallback.baseUrl]);
+    test('single stored endpoint must prove its identity before the health request', () async {
+      final previous = HttpOverrides.current;
+      HttpOverrides.global = null;
+      addTearDown(() => HttpOverrides.global = previous);
+      final wrong = await _LoopbackJellyfinServer.start(machineId: 'another-server');
+      addTearDown(wrong.close);
+      final connection = _jellyfinConnection('user-a').copyWith(baseUrl: wrong.baseUrl, baseUrls: [wrong.baseUrl]);
+      final manager = MultiServerManager();
+      addTearDown(manager.dispose);
+      expect(await manager.addJellyfinConnection(connection), isFalse);
+      expect(wrong.requests, [(path: '/System/Info/Public', authenticated: false)]);
     });
 
     test('same-machine pair remains eligible for validated authenticated failover', () async {

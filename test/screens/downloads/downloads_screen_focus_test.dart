@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -13,6 +14,7 @@ import 'package:plezy/focus/input_mode_tracker.dart';
 import 'package:plezy/media/ids.dart';
 import 'package:plezy/media/media_item.dart';
 import 'package:plezy/media/media_kind.dart';
+import 'package:plezy/media/media_server_client.dart';
 import 'package:plezy/models/download_models.dart';
 import 'package:plezy/navigation/main_screen_scope.dart';
 import 'package:plezy/providers/download_provider.dart';
@@ -30,6 +32,7 @@ import 'package:plezy/widgets/focusable_media_card.dart';
 import 'package:provider/provider.dart';
 
 import '../../test_helpers/prefs.dart';
+import '../../test_helpers/backend_client_fixtures.dart';
 import '../../test_helpers/media_items.dart';
 import '../../test_helpers/io_fakes.dart';
 import '../../test_helpers/multi_server_fixtures.dart';
@@ -40,6 +43,20 @@ class _FakeConnectionRegistry extends ConnectionRegistry {
 
   @override
   Stream<List<Connection>> watchConnections() => Stream.value(const []);
+}
+
+class _DelayedRetryProvider extends DownloadProvider {
+  _DelayedRetryProvider(DownloadManagerService manager, AppDatabase db)
+    : super.forTesting(downloadManager: manager, database: db);
+
+  final gate = Completer<void>();
+  final retried = <String>[];
+
+  @override
+  Future<void> retryDownload(String globalKey, MediaServerClient client) async {
+    retried.add(globalKey);
+    await gate.future;
+  }
 }
 
 void main() {
@@ -138,6 +155,28 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(find.text('Sync rules'), findsOneWidget);
+  });
+
+  testWidgets('leaving downloads during a bulk retry still resolves and retries the next item', (tester) async {
+    final provider = _DelayedRetryProvider(downloadManager, db);
+    addTearDown(provider.dispose);
+    await provider.ensureInitialized();
+    final movies = List.generate(2, _downloadedMovie);
+    final keys = movies.map((movie) => movie.globalKey).toList();
+    final client = testJellyfinClient(connection: testJellyfinConnection(machineId: 'downloads-layout-server'));
+    addTearDown(client.close);
+    serverManager.debugRegisterClientForTesting(client);
+    provider.debugSeedState(
+      downloads: {for (final key in keys) key: DownloadProgress(globalKey: key, status: DownloadStatus.failed)},
+      metadata: {for (final movie in movies) movie.globalKey: movie},
+    );
+    await _pumpScreen(tester, db, provider, multiServerProvider, screenKey: GlobalKey<DownloadsScreenState>());
+    await tester.tap(find.byTooltip('Retry failed downloads'));
+    expect(provider.retried, [keys.first]);
+    await tester.pumpWidget(const SizedBox.shrink());
+    provider.gate.complete();
+    await tester.pump();
+    expect(provider.retried, keys);
   });
 
   testWidgets('grid view renders downloaded offline cards in a bounded sliver grid', (tester) async {

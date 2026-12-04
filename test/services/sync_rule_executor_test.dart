@@ -11,6 +11,8 @@ import 'package:plezy/media/media_backend.dart';
 import 'package:plezy/media/media_item.dart';
 import 'package:plezy/media/media_kind.dart';
 import 'package:plezy/media/media_server_client.dart';
+import 'package:plezy/media/media_version.dart';
+import 'package:plezy/media/media_version_preference.dart';
 import 'package:plezy/media/server_capabilities.dart';
 import 'package:plezy/models/download_models.dart';
 import 'package:plezy/services/jellyfin_api_cache.dart';
@@ -79,6 +81,7 @@ void main() {
     manager.debugRegisterJellyfinClientForTesting(userA);
 
     await db.insertSyncRule(
+      clientScopeId: 'jf-machine/user-a',
       profileId: 'profile-a',
       serverId: ServerId('jf-machine'),
       ratingKey: 'show-1',
@@ -157,6 +160,7 @@ void main() {
     manager.debugRegisterJellyfinClientForTesting(userA);
 
     await db.insertSyncRule(
+      clientScopeId: 'jf-machine/user-a',
       profileId: 'profile-a',
       serverId: ServerId('jf-machine'),
       ratingKey: 'show-1',
@@ -214,6 +218,7 @@ void main() {
     manager.debugRegisterJellyfinClientForTesting(userB);
 
     await db.insertSyncRule(
+      clientScopeId: 'jf-machine/user-a',
       profileId: 'profile-a',
       serverId: ServerId('jf-machine'),
       ratingKey: 'show-1',
@@ -273,6 +278,7 @@ void main() {
     manager.debugRegisterJellyfinClientForTesting(userB);
 
     await db.insertSyncRule(
+      clientScopeId: 'jf-machine/user-b',
       profileId: 'profile-b',
       serverId: ServerId('jf-machine'),
       ratingKey: 'show-1',
@@ -355,6 +361,89 @@ void main() {
     expect(client.fetchPlayableDescendantsCalls, ['show-1']);
   });
 
+  test('persisted edition follows episode order; index-only edits and legacy rules use their index', () async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    final manager = MultiServerManager();
+    addTearDown(() async {
+      manager.dispose();
+      await db.close();
+    });
+    const hd = MediaVersion(id: 'hd', videoResolution: '1080', videoCodec: 'h264');
+    const uhd = MediaVersion(id: 'uhd', videoResolution: '4k', videoCodec: 'hevc');
+    const siblingUhd = MediaVersion(id: '2-uhd', videoResolution: '4k', videoCodec: 'hevc');
+    final sibling = _episode('ep-2', parentIndex: 1, index: 2);
+    final client = _PlayableDescendantsClient(
+      [
+        _episode('ep-1', parentIndex: 1, index: 1).copyWith(mediaVersions: [hd, uhd]),
+        sibling,
+      ],
+      details: {
+        sibling.id: sibling.copyWith(mediaVersions: [siblingUhd, hd]),
+      },
+    );
+    manager.debugRegisterClientForTesting(client);
+    const ruleKey = 'profile-a|plex-machine:show-1';
+    final show = testMediaItem(id: 'show-1', backend: MediaBackend.plex, kind: MediaKind.show);
+    Future<void> saveRule() => db.insertSyncRule(
+      profileId: 'profile-a',
+      serverId: client.serverId,
+      ratingKey: show.id,
+      globalKey: ruleKey,
+      targetType: 'show',
+      episodeCount: 0,
+      mediaIndex: 1,
+    );
+    Future<List<int>> run() async {
+      final queued = <int>[];
+      await SyncRuleExecutor(database: db).executeSyncRules(
+        profileId: 'profile-a',
+        serverManager: manager,
+        downloads: const {},
+        metadata: {ruleKey: show},
+        associateDownload: (_, _) async {},
+        queueSingleDownload: (item, client, {int mediaIndex = 0}) async {
+          queued.add(mediaIndex);
+          return true;
+        },
+        isOffline: false,
+        force: true,
+      );
+      return queued;
+    }
+
+    await saveRule();
+    expect(await run(), [1, 1]);
+    await db.saveSyncRuleWithVersion(
+      globalKey: ruleKey,
+      preference: MediaVersionPreference.forVersion(uhd, 1),
+      saveRule: saveRule,
+    );
+    expect(await run(), [1, 0]);
+    await expectLater(
+      db.saveSyncRuleWithVersion(
+        globalKey: ruleKey,
+        preference: MediaVersionPreference.forVersion(hd, 0),
+        saveRule: () async {
+          await db.deleteSyncRule(ruleKey);
+          throw StateError('save failed');
+        },
+      ),
+      throwsStateError,
+    );
+    expect(await run(), [1, 0]);
+    final rule = (await db.getSyncRule(ruleKey))!;
+    await db.updateSyncRuleOptions(rule, mediaIndex: 0, checkCurrent: () {});
+    expect(await run(), [0, 0]);
+
+    await db.saveSyncRuleWithVersion(
+      globalKey: ruleKey,
+      preference: MediaVersionPreference.forVersion(uhd, 1),
+      saveRule: saveRule,
+    );
+    await db.deleteSyncRule(ruleKey);
+    expect(await db.versionForSyncRule(rule), isNull);
+  });
+
   test('Jellyfin playlist sync associates an already-downloaded member', () async {
     final db = AppDatabase.forTesting(NativeDatabase.memory());
     final manager = MultiServerManager();
@@ -367,6 +456,7 @@ void main() {
     manager.debugRegisterClientForTesting(client);
     const ruleKey = 'profile-a|jf-machine:playlist-1';
     await db.insertSyncRule(
+      clientScopeId: 'jf-machine/user-a',
       profileId: 'profile-a',
       serverId: ServerId('jf-machine'),
       ratingKey: 'playlist-1',
@@ -660,7 +750,9 @@ class _ShowCollectionClient implements MediaServerClient {
 }
 
 class _PlayableDescendantsClient implements MediaServerClient {
-  _PlayableDescendantsClient(this.leaves);
+  _PlayableDescendantsClient(this.leaves, {this.details = const {}});
+
+  final Map<String, MediaItem> details;
 
   final List<MediaItem> leaves;
   final fetchPlayableDescendantsCalls = <String>[];
@@ -684,7 +776,7 @@ class _PlayableDescendantsClient implements MediaServerClient {
   void close() {}
 
   @override
-  Future<MediaItem?> fetchItem(String id) async => null;
+  Future<MediaItem?> fetchItem(String id) async => details[id];
 
   @override
   Future<List<MediaItem>> fetchPlayableDescendants(String parentId) async {
@@ -696,7 +788,9 @@ class _PlayableDescendantsClient implements MediaServerClient {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _PlaylistPagingClient implements MediaServerClient {
+class _PlaylistPagingClient implements MediaServerClient, ScopedMediaServerClient {
+  @override
+  String get scopedServerId => 'jf-machine/user-a';
   final playlistPageCalls = <({int? start, int? size})>[];
 
   @override

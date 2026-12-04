@@ -111,9 +111,9 @@ class DownloadsScreenState extends State<DownloadsScreen>
   /// The live client of the server a download (`serverId:ratingKey`) came
   /// from. Backend-neutral: Jellyfin and Emby downloads resume and retry
   /// through the same [MediaServerClient] path as Plex.
-  MediaServerClient? _clientForDownload(String globalKey) {
-    final serverId = parseGlobalKey(globalKey)?.serverId ?? globalKey;
-    return context.read<MultiServerProvider>().serverManager.getClient(ServerId(serverId));
+  MediaServerClient? Function(String) get _clientForDownload {
+    final manager = context.read<MultiServerProvider>().serverManager;
+    return (globalKey) => manager.getClient(ServerId(parseGlobalKey(globalKey)?.serverId ?? globalKey));
   }
 
   void _retryDownloads(List<String> globalKeys) {

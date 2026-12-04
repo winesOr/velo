@@ -47,6 +47,30 @@ class MultiServerProvider extends ChangeNotifier with DisposableChangeNotifierMi
   /// again.
   Map<String, ({MediaServerClient client, Object authentication})> _liveTvProbes = {};
 
+  String? _selectionProfileId;
+  Map<String, String> _selectedAccounts = const {};
+  final browsingIdentity = ValueNotifier<int>(0);
+
+  /// Signal a change even when the public list of online machines is identical.
+  void configureMediaBrowserAccounts(
+    String? profileId,
+    Map<String, String> selected,
+    Set<String> bound, {
+    Map<String, String>? scopes,
+  }) {
+    final changed =
+        profileId != null &&
+        profileId == _selectionProfileId &&
+        _selectedAccounts.entries.any((entry) => selected[entry.key] != entry.value);
+    _serverManager.configureMediaBrowserAccounts(selected, bound, scopes: scopes);
+    _selectedAccounts = selected;
+    _selectionProfileId = profileId;
+    if (changed) {
+      browsingIdentity.value++;
+      safeNotifyListeners();
+    }
+  }
+
   /// Previously-seen set of online server IDs, used to detect new servers
   Set<String> _previousOnlineServerIds = {};
   int _liveTvCheckGeneration = 0;
@@ -190,7 +214,7 @@ class MultiServerProvider extends ChangeNotifier with DisposableChangeNotifierMi
   DataAggregationService get aggregationService => _aggregationService;
 
   MediaServerClient? getClientForServer(ServerId serverId) {
-    return _serverManager.getClient(serverId);
+    return _serverManager.isServerVisible(serverId) ? _serverManager.getClient(serverId) : null;
   }
 
   /// Get the [PlexClient] for a server, or `null` if the server is Jellyfin
@@ -359,6 +383,7 @@ class MultiServerProvider extends ChangeNotifier with DisposableChangeNotifierMi
 
   @override
   void dispose() {
+    browsingIdentity.dispose();
     ++_liveTvCheckGeneration;
     _statusSubscription?.cancel();
     super.dispose();

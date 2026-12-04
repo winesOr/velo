@@ -9,6 +9,7 @@ import 'app_database.dart';
 import '../models/download_models.dart';
 import '../profiles/profile.dart';
 import '../utils/active_client_scope.dart';
+import '../utils/global_key_utils.dart';
 
 enum QueueDownloadOutcome {
   /// A missing or retryable row was durably admitted to the queue.
@@ -29,36 +30,72 @@ extension DownloadDatabaseOperations on AppDatabase {
     String? clientScopeId,
   }) async {
     if (profileId.isEmpty) return;
-    await customUpdate(
-      '''
+    final serverId = parseGlobalKey(globalKey)?.serverId;
+    final accountKey =
+        serverId != null &&
+            clientScopeId != null &&
+            isJellyfinUserScopeId(serverId: serverId, cacheServerId: clientScopeId)
+        ? clientScopeId
+        : '';
+    await transaction(() async {
+      if (accountKey.isNotEmpty) {
+        // Previously a profile's single owner could be populated in steps.
+        // Promote just that unscoped row when the caller supplies the identity.
+        await customUpdate(
+          "UPDATE OR IGNORE download_owners SET owner_scope_key = ? "
+          "WHERE profile_id = ? AND global_key = ? AND owner_scope_key = '' "
+          "AND (backend IS NULL OR backend IN ('emby', 'jellyfin'))",
+          variables: [Variable<String>(accountKey), Variable<String>(profileId), Variable<String>(globalKey)],
+          updates: {downloadOwners},
+        );
+      }
+      await customUpdate(
+        '''
       INSERT INTO download_owners (
         profile_id,
         global_key,
+        owner_scope_key,
         backend,
         client_scope_id,
         created_at
-      ) VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(profile_id, global_key) DO UPDATE SET
+      ) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(profile_id, owner_scope_key, global_key) DO UPDATE SET
         backend = COALESCE(excluded.backend, download_owners.backend),
         client_scope_id = COALESCE(excluded.client_scope_id, download_owners.client_scope_id)
       ''',
-      variables: [
-        Variable<String>(profileId),
-        Variable<String>(globalKey),
-        Variable<String>(backendId),
-        Variable<String>(clientScopeId),
-        Variable<int>(DateTime.now().millisecondsSinceEpoch),
-      ],
-      updates: {downloadOwners},
-    );
+        variables: [
+          Variable<String>(profileId),
+          Variable<String>(globalKey),
+          Variable<String>(accountKey),
+          Variable<String>(backendId),
+          Variable<String>(clientScopeId),
+          Variable<int>(DateTime.now().millisecondsSinceEpoch),
+        ],
+        updates: {downloadOwners},
+      );
+    });
   }
 
-  Future<void> removeDownloadOwner({required String profileId, required String globalKey}) {
+  Future<void> removeDownloadOwner({required String profileId, required String globalKey, String? ownerScopeKey}) {
     return transaction(() async {
+      final owner = await getDownloadOwner(profileId: profileId, globalKey: globalKey, ownerScopeKey: ownerScopeKey);
+      if (owner == null) return;
+      final rules = selectOnly(syncRules)
+        ..addColumns([syncRules.id])
+        ..where(
+          syncRules.profileId.equals(profileId) &
+              syncRules.clientScopeId.equalsNullable(owner.ownerScopeKey.isEmpty ? null : owner.ownerScopeKey),
+        );
       await (delete(
         syncRuleDownloads,
-      )..where((t) => t.profileId.equals(profileId) & t.downloadGlobalKey.equals(globalKey))).go();
-      await (delete(downloadOwners)..where((t) => t.profileId.equals(profileId) & t.globalKey.equals(globalKey))).go();
+      )..where((t) => t.syncRuleId.isInQuery(rules) & t.downloadGlobalKey.equals(globalKey))).go();
+      await (delete(downloadOwners)..where(
+            (t) =>
+                t.profileId.equals(profileId) &
+                t.globalKey.equals(globalKey) &
+                t.ownerScopeKey.equals(owner.ownerScopeKey),
+          ))
+          .go();
     });
   }
 
@@ -69,17 +106,28 @@ extension DownloadDatabaseOperations on AppDatabase {
   /// can delete the physical download before releasing its final durable
   /// owner. Selection, scope rebinding, and owner removal share a transaction.
   Future<({DownloadOwnerItem? removedOwner, bool hasRemainingOwner})>
-  removeSharedDownloadOwnerAndRebindIncompleteMedia({required String profileId, required String globalKey}) {
+  removeSharedDownloadOwnerAndRebindIncompleteMedia({
+    required String profileId,
+    required String globalKey,
+    String? ownerScopeKey,
+  }) {
     return transaction(() async {
-      final departingOwner = await getDownloadOwner(profileId: profileId, globalKey: globalKey);
-      final remainingOwners = (await _validDownloadOwnerRows(globalKey, excludingProfileId: profileId)).toList()
-        ..sort((a, b) {
-          final aHasScope = a.clientScopeId?.isNotEmpty ?? false;
-          final bHasScope = b.clientScopeId?.isNotEmpty ?? false;
-          if (aHasScope != bHasScope) return aHasScope ? -1 : 1;
-          final createdAtComparison = a.createdAt.compareTo(b.createdAt);
-          return createdAtComparison != 0 ? createdAtComparison : a.profileId.compareTo(b.profileId);
-        });
+      final departingOwner = await getDownloadOwner(
+        profileId: profileId,
+        globalKey: globalKey,
+        ownerScopeKey: ownerScopeKey,
+      );
+      final remainingOwners =
+          (await _validDownloadOwnerRows(
+              globalKey,
+            )).where((row) => row.profileId != profileId || row.ownerScopeKey != departingOwner?.ownerScopeKey).toList()
+            ..sort((a, b) {
+              final aHasScope = a.clientScopeId?.isNotEmpty ?? false;
+              final bHasScope = b.clientScopeId?.isNotEmpty ?? false;
+              if (aHasScope != bHasScope) return aHasScope ? -1 : 1;
+              final createdAtComparison = a.createdAt.compareTo(b.createdAt);
+              return createdAtComparison != 0 ? createdAtComparison : a.profileId.compareTo(b.profileId);
+            });
       if (remainingOwners.isEmpty) {
         return (removedOwner: null, hasRemainingOwner: false);
       }
@@ -97,16 +145,55 @@ extension DownloadDatabaseOperations on AppDatabase {
             await updateDownloadedMediaClientScope(globalKey, replacementScope);
           }
         }
-        await removeDownloadOwner(profileId: profileId, globalKey: globalKey);
+        await removeDownloadOwner(
+          profileId: profileId,
+          globalKey: globalKey,
+          ownerScopeKey: departingOwner.ownerScopeKey,
+        );
       }
       return (removedOwner: departingOwner, hasRemainingOwner: true);
     });
   }
 
-  Future<DownloadOwnerItem?> getDownloadOwner({required String profileId, required String globalKey}) {
-    return (select(
-      downloadOwners,
-    )..where((t) => t.profileId.equals(profileId) & t.globalKey.equals(globalKey))).getSingleOrNull();
+  Future<DownloadOwnerItem?> getDownloadOwner({
+    required String profileId,
+    required String globalKey,
+    String? ownerScopeKey,
+  }) async {
+    final query = select(downloadOwners)..where((t) => t.profileId.equals(profileId) & t.globalKey.equals(globalKey));
+    if (ownerScopeKey != null) query.where((t) => t.ownerScopeKey.equals(ownerScopeKey));
+    final matches = await query.get();
+    return matches.length == 1 ? matches.single : null;
+  }
+
+  Future<List<DownloadOwnerItem>> getVisibleDownloadOwners(
+    String profileId,
+    Future<String?> Function(ServerId) scopeForServer,
+  ) async {
+    final selected = <ServerId, String?>{};
+    final visible = <DownloadOwnerItem>[];
+    for (final owner in await getDownloadOwnersForProfile(profileId)) {
+      final serverId = parseGlobalKey(owner.globalKey)?.serverId;
+      if (serverId == null) continue;
+      if (!selected.containsKey(serverId)) selected[serverId] = await scopeForServer(serverId);
+      final scope = selected[serverId];
+      if (owner.ownerScopeKey.isNotEmpty) {
+        if (owner.ownerScopeKey == scope) visible.add(owner);
+      } else if (owner.backend != MediaBackend.emby.id &&
+          owner.backend != MediaBackend.jellyfin.id &&
+          (scope == null || !isJellyfinUserScopeId(serverId: serverId, cacheServerId: scope))) {
+        visible.add(owner);
+      }
+    }
+    return visible;
+  }
+
+  Future<Set<String>> getVisibleDownloadKeys(
+    String profileId,
+    Future<String?> Function(ServerId) scopeForServer,
+  ) async {
+    final owners = await getVisibleDownloadOwners(profileId, scopeForServer);
+    return owners.map((row) => row.globalKey).toSet();
   }
 
   Future<void> clearAllDownloadOwners() {
@@ -255,6 +342,11 @@ extension DownloadDatabaseOperations on AppDatabase {
             const <({String scopeId, String backendId})>{};
         if (mediaBrowserScopes.length == 1) {
           final adopting = mediaBrowserScopes.single;
+          if (scopeId != null &&
+              isJellyfinUserScopeId(serverId: ServerId(row.serverId), cacheServerId: scopeId) &&
+              scopeId != adopting.scopeId) {
+            continue;
+          }
           await transaction(() async {
             if (isStillActive != null && !isStillActive()) return;
             await updateDownloadedMediaClientScope(row.globalKey, adopting.scopeId);

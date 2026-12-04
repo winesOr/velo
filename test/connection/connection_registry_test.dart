@@ -86,6 +86,42 @@ void main() {
   });
 
   group('ConnectionRegistry', () {
+    for (final remove in [true, false]) {
+      test('validated refresh loses to a concurrent ${remove ? 'logout' : 'credential rotation'}', () async {
+        final original = _plex();
+        await registry.upsert(original);
+        final stored = (await registry.getPlexAccount(original.id))!;
+        final replacement = original.copyWith(accountToken: 'reauthenticated');
+        final replacementJson = jsonEncode(
+          await CredentialVault.protectConnectionConfig('plex', replacement.toConfigJson()),
+        );
+        Future<void>? mutation;
+        final refresh = registry.upsert(
+          stored.copyWith(servers: []),
+          expected: stored,
+          checkCurrent: () {
+            // The registry has already selected the row. Queue a second writer
+            // while the refresh decrypts the expectation and encrypts new data.
+            mutation ??= remove
+                ? db.customStatement('DELETE FROM connections WHERE id = ?', [stored.id])
+                : db.customStatement('UPDATE connections SET config_json = ? WHERE id = ?', [
+                    replacementJson,
+                    stored.id,
+                  ]);
+          },
+        );
+        await expectLater(refresh, throwsStateError);
+        await mutation;
+        final result = await registry.getPlexAccount(stored.id);
+        if (remove) {
+          expect(result, isNull);
+        } else {
+          expect(result?.accountToken, replacement.accountToken);
+          expect(result?.servers, hasLength(1));
+        }
+      });
+    }
+
     test('route names and manual selection survive stale token refreshes', () async {
       final original = _jellyfin();
       await registry.upsert(original);
@@ -124,6 +160,22 @@ void main() {
       expect(cleared.serverRoutes[original.serverMachineId]!.effectiveUrl, isNull);
       expect(cleared.baseUrls, original.baseUrls);
       expect(cleared.accessToken, refreshedToken);
+    });
+
+    test('a late MediaBrowser probe cannot resurrect a removed login or restore its retired token', () async {
+      final original = _emby();
+      await registry.upsert(original);
+      final probe = original.copyWith(isAdministrator: true);
+      await registry.updateMediaBrowserSession(probe);
+      expect((await registry.get(original.id) as JellyfinConnection).isAdministrator, isTrue);
+      await registry.upsert(original.copyWith(accessToken: 'renewed', deviceId: 'new-device'));
+      await registry.updateMediaBrowserSession(probe);
+      final renewed = await registry.get(original.id) as JellyfinConnection;
+      expect(renewed.accessToken, 'renewed');
+      expect(renewed.isAdministrator, isFalse);
+      await registry.remove(original.id);
+      await registry.updateMediaBrowserSession(probe);
+      expect(await registry.get(original.id), isNull);
     });
 
     test('list() returns empty when no connections stored', () async {

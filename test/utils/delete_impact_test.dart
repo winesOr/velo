@@ -16,6 +16,7 @@ import 'package:plezy/media/media_server_client.dart';
 import 'package:plezy/media/media_version.dart';
 import 'package:plezy/models/plex/plex_config.dart';
 import 'package:plezy/services/plex_api_cache.dart';
+import 'package:plezy/services/jellyfin_api_cache.dart';
 import 'package:plezy/services/plex_client.dart';
 import 'package:plezy/utils/delete_impact.dart';
 
@@ -189,6 +190,90 @@ void main() {
     expect(impact.scope, DeleteImpactScope.exclusive);
     expect(impact.sharedWith, isEmpty);
   });
+
+  test('an episode without a season cannot verify the sharing scope', () async {
+    final plex = plexClient((_) async => container([]));
+    for (final parent in [null, ' ']) {
+      final impact = await resolveDeleteImpact(
+        item: thinEpisode.copyWith(parentId: parent),
+        client: plex.client,
+      );
+      expect(impact.isUnverified, isTrue);
+    }
+    expect(plex.paths, isEmpty);
+  });
+
+  test('a cached season cannot verify scope after the live lookup fails', () async {
+    var online = true;
+    final plex = plexClient((path) async {
+      if (path.endsWith('/children') && !online) throw http.ClientException('offline');
+      return container([episodeMetadata(id: 'ep-2', index: 2, file: sharedFile)]);
+    });
+    expect(await plex.client.fetchChildren('season-1'), hasLength(1));
+    online = false;
+    final impact = await resolveDeleteImpact(item: thinEpisode, client: plex.client);
+    expect(impact.isUnverified, isTrue);
+  });
+
+  for (final connection in [testJellyfinConnection(), testEmbyConnection()]) {
+    test('${connection.dialect.name} verifies every live page even if the server caps the page size', () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      JellyfinApiCache.initialize(db);
+      addTearDown(db.close);
+      final starts = <String?>[];
+      final client = testJellyfinClient(
+        connection: connection,
+        handler: (request) async {
+          if (request.url.path.endsWith('/Items/ep-2')) {
+            return http.Response(
+              jsonEncode({
+                'Id': 'ep-2',
+                'Type': 'Episode',
+                'Name': 'Fresh target',
+                'MediaSources': [
+                  {'Id': 'source', 'Path': sharedFile},
+                ],
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          final start = request.url.queryParameters['StartIndex'];
+          starts.add(start);
+          return http.Response(
+            jsonEncode({
+              'TotalRecordCount': 2,
+              'Items': [
+                {
+                  'Id': start == '0' ? 'ep-2' : 'ep-3',
+                  'Type': 'Episode',
+                  'Name': 'Episode',
+                  'MediaSources': [
+                    {'Id': 'source', 'Path': sharedFile},
+                  ],
+                },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        },
+      );
+      addTearDown(client.close);
+      final target = thinEpisode.copyWith(
+        mediaVersions: const [
+          MediaVersion(
+            id: 'old',
+            parts: [MediaPart(id: 'old', file: '/obsolete.mkv')],
+          ),
+        ],
+      );
+      final impact = await resolveDeleteImpact(item: target, client: client);
+      expect(starts, ['0', '1']);
+      expect(impact.isBroad, isTrue);
+      expect(impact.sharedWith.map((item) => item.id), ['ep-3']);
+    });
+  }
 
   test('a multi-part episode counts every file it will destroy', () async {
     const parts = ['/tv/bb/S01E02-cd1.mkv', '/tv/bb/S01E02-cd2.mkv'];
@@ -583,13 +668,13 @@ class _GatedClient implements MediaServerClient {
   );
 
   @override
-  Future<List<MediaItem>> fetchChildren(String parentId) async {
+  Future<List<MediaItem>> fetchLiveChildren(String parentId) async {
     childrenFetches++;
     return children;
   }
 
   @override
-  Future<MediaItem?> fetchItem(String id) {
+  Future<MediaItem?> fetchLiveItem(String id) {
     itemFetches++;
     if (autoRelease) return Future.value(_detail());
     final completer = Completer<MediaItem?>();

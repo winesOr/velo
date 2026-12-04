@@ -21,6 +21,7 @@ import 'content_utils.dart';
 import 'dialogs.dart';
 import 'download_version_utils.dart';
 import 'platform_detector.dart';
+import 'provider_extensions.dart';
 import 'snackbar_helper.dart';
 import '../utils/error_message_utils.dart';
 
@@ -177,17 +178,26 @@ Future<DownloadResult?> showDownloadOptionsAndQueue(
   bool syncRuleUpdated = false;
   if (keepSynced) {
     final syncCount = maxCount ?? 0; // 0 means "all unwatched" for the rule
-    final ruleKey = downloadProvider.syncRuleKeyFor(ServerId(metadata.serverId ?? client.serverId), metadata.id);
+    final serverId = ServerId(metadata.serverId ?? client.serverId);
+    final ruleKey = downloadProvider.syncRuleKeyFor(serverId, metadata.id);
     syncRuleUpdated = downloadProvider.hasSyncRule(ruleKey);
-
-    await downloadProvider.createSyncRule(
-      serverId: ServerId(metadata.serverId ?? client.serverId),
-      ratingKey: metadata.id,
-      targetType: metadata.kind.id.isNotEmpty ? metadata.kind.id : ContentTypes.show,
-      episodeCount: syncCount,
-      mediaIndex: versionConfig.mediaIndex,
-      includeSpecials: includeSpecials,
-      targetMetadata: metadata,
+    await context.read<AppDatabase>().saveSyncRuleWithVersion(
+      globalKey: ruleKey,
+      preference: versionConfig.preference,
+      saveRule: () {
+        if (downloadProvider.syncRuleKeyFor(serverId, metadata.id) != ruleKey) {
+          throw StateError('Download profile changed');
+        }
+        return downloadProvider.createSyncRule(
+          serverId: serverId,
+          ratingKey: metadata.id,
+          targetType: metadata.kind.id.isNotEmpty ? metadata.kind.id : ContentTypes.show,
+          episodeCount: syncCount,
+          mediaIndex: versionConfig.mediaIndex,
+          includeSpecials: includeSpecials,
+          targetMetadata: metadata,
+        );
+      },
     );
   }
 
@@ -649,7 +659,8 @@ Future<void> deletePlaylistWithConfirm(
 
   bool success = false;
   try {
-    success = await client.deletePlaylist(playlist);
+    final owner = context.getOnlineMediaClientForServer(serverIdOrNull(playlist.serverId));
+    if (identical(owner, client)) success = await owner.deletePlaylist(playlist);
   } catch (e) {
     appLogger.e('Failed to delete playlist', error: e);
   }

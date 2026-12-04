@@ -344,12 +344,36 @@ class JellyfinClient
     final http = FailoverHttpClient(
       baseUrl: connection.baseUrl,
       defaultHeaders: headers,
+      admitEndpoint: (url, abort) async {
+        if (client._verifiedEndpoint == url) return;
+        try {
+          if (!await endpointDiscovery.matchesEndpoint(url, connection.serverMachineId, abort: abort)) {
+            throw EndpointIdentityRejected();
+          }
+        } on JellyfinEndpointIdentityMismatch {
+          throw EndpointIdentityRejected();
+        } on MediaServerUrlException {
+          // Transport failure may still use an independently verified alternate.
+          throw MediaServerHttpException(
+            type: MediaServerHttpErrorType.connectionError,
+            message: 'Server identity unavailable',
+          );
+        }
+        client._verifiedEndpoint = url;
+      },
       logLabel: 'Jellyfin',
       prioritizedEndpoints: connection.baseUrls,
       onEndpointSwitch: (newBaseUrl, {required persist}) => client._handleEndpointSwitch(newBaseUrl, persist: persist),
       onAllEndpointsExhausted: onAllEndpointsExhausted,
-      validateCandidate: (candidateBaseUrl, abort) async =>
-          (await endpointDiscovery.probe(candidateBaseUrl, abort: abort)).machineId == connection.serverMachineId,
+      validateCandidate: (candidateBaseUrl, abort) async {
+        final matches = await endpointDiscovery.matchesEndpoint(
+          candidateBaseUrl,
+          connection.serverMachineId,
+          abort: abort,
+        );
+        if (matches) client._verifiedEndpoint = candidateBaseUrl;
+        return matches;
+      },
     );
     client = JellyfinClient._(connection: connection, http: http, favoritesRepository: favoritesRepository);
     return client;
@@ -378,8 +402,15 @@ class JellyfinClient
       prioritizedEndpoints: connection.baseUrls,
       onEndpointSwitch: (newBaseUrl, {required persist}) => client._handleEndpointSwitch(newBaseUrl, persist: persist),
       onAllEndpointsExhausted: onAllEndpointsExhausted,
-      validateCandidate: (candidateBaseUrl, abort) async =>
-          (await endpointDiscovery.probe(candidateBaseUrl, abort: abort)).machineId == connection.serverMachineId,
+      validateCandidate: (candidateBaseUrl, abort) async {
+        final matches = await endpointDiscovery.matchesEndpoint(
+          candidateBaseUrl,
+          connection.serverMachineId,
+          abort: abort,
+        );
+        if (matches) client._verifiedEndpoint = candidateBaseUrl;
+        return matches;
+      },
       client: httpClient,
     );
     client = JellyfinClient._(connection: connection, http: mediaHttp, favoritesRepository: favoritesRepository);
@@ -408,6 +439,7 @@ class JellyfinClient
   final FailoverHttpClient _http;
   final FavoriteChannelsRepository _favoritesRepository;
   bool _offlineMode = false;
+  String? _verifiedEndpoint;
 
   /// Fired when the live `connection` snapshot diverges from the cached one
   /// (currently only on admin-status change). [MultiServerManager] uses this
@@ -469,7 +501,7 @@ class JellyfinClient
   ServerId get serverId => ServerId(connection.serverMachineId);
 
   @override
-  String get scopedServerId => connection.id;
+  String get scopedServerId => connection.accountScopeId;
 
   @override
   final Object authenticationSessionId = Object();
@@ -572,6 +604,7 @@ class JellyfinClient
   /// account from a generic transport failure.
   @override
   Future<HealthStatus> checkHealth() async {
+    _verifiedEndpoint = null;
     try {
       final response = await _http.get(paths.currentUser, timeout: MediaServerTimeouts.jellyfinProbe);
       final ok = response.statusCode >= 200 && response.statusCode < 300;

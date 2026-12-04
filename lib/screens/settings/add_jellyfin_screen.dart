@@ -25,7 +25,8 @@ import '../../services/jellyfin_auth_header.dart';
 import '../../services/jellyfin_auth_service.dart';
 import '../../services/jellyfin_endpoint_discovery.dart';
 import '../../services/jellyfin_lan_discovery_service.dart';
-import '../../services/storage_service.dart';
+import '../../profiles/profile_connection_registry.dart';
+import '../../utils/dialogs.dart';
 import '../../theme/mono_tokens.dart';
 import '../../theme/settings_presentation.dart';
 import '../../utils/app_logger.dart';
@@ -92,6 +93,8 @@ class AddJellyfinScreen extends StatefulWidget {
   /// profile (typical for the global Connections screen entry point).
   final Profile? targetProfile;
   final MediaBrowserDialect dialect;
+  final JellyfinConnection? knownServer;
+  final String? reauthConnectionId;
   final FutureOr<JellyfinConnectionAuthService> Function()? _authServiceFactory;
   final FutureOr<List<DiscoveredJellyfinServer>> Function()? _localDiscoveryFactory;
 
@@ -99,6 +102,8 @@ class AddJellyfinScreen extends StatefulWidget {
     super.key,
     this.targetProfile,
     this.dialect = MediaBrowserDialect.jellyfin,
+    this.knownServer,
+    this.reauthConnectionId,
     @visibleForTesting this._authServiceFactory,
     @visibleForTesting this._localDiscoveryFactory,
   });
@@ -131,11 +136,20 @@ class _AddJellyfinScreenState extends State<AddJellyfinScreen>
   List<DiscoveredJellyfinServer> _localServers = const [];
   bool _isDiscoveringLocalServers = true;
   bool _quickConnectEnabled = false;
+  String? _quickConnectAccount;
   int _localDiscoveryAttemptId = 0;
 
   @override
   void initState() {
     super.initState();
+    final known = widget.knownServer;
+    if (known != null) {
+      _urlController.text = known.baseUrls.join('\n');
+      if (widget.reauthConnectionId == known.id) _usernameController.text = known.userName;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_probe());
+      });
+    }
     unawaited(_discoverLocalServers());
   }
 
@@ -239,10 +253,14 @@ class _AddJellyfinScreenState extends State<AddJellyfinScreen>
         final auth = await _buildAuthService();
         final endpoint = await auth.raceEndpoints(
           input.probeBaseUrls,
+          expectedMachineId: widget.knownServer?.serverMachineId,
           baseUrlsToPersist: input.explicitBaseUrls,
           baseUrlValidationGroups: input.validationBaseUrlGroups,
         );
         final serverDialect = endpoint.serverInfo.dialect ?? widget.dialect;
+        if (widget.knownServer != null && serverDialect != widget.knownServer!.dialect) {
+          throw MediaServerUrlException('Unexpected server dialect', display: t.routes.identityMismatch);
+        }
         final qcEnabled = widget.dialect.supportsQuickConnect && serverDialect.supportsQuickConnect
             ? await auth.isQuickConnectEnabled(endpoint.activeBaseUrl)
             : false;
@@ -292,22 +310,25 @@ class _AddJellyfinScreenState extends State<AddJellyfinScreen>
     await runAsync<void>(
       () async {
         final auth = await _buildAuthService();
-        final storage = await StorageService.getInstance();
-        final deviceId = await storage.getOrCreateClientIdentifier();
-
-        final connection = await auth.authenticateByName(
+        if (!mounted) return;
+        final registry = context.read<ConnectionRegistry?>();
+        final username = _usernameController.text;
+        final password = _passwordController.text;
+        Future<JellyfinConnection> signIn(String deviceId) => auth.authenticateByName(
           baseUrl: endpoint.activeBaseUrl,
           baseUrls: endpoint.baseUrls,
-          username: _usernameController.text,
-          password: _passwordController.text,
+          username: username,
+          password: password,
           deviceId: deviceId,
           serverInfo: info,
         );
-
+        final first = await signIn(const Uuid().v4());
+        final connection = await _retainKnownDevice(first, registry, auth, signIn);
         if (!mounted) return;
         await _persistAndExit(connection);
       },
       errorMapper: (e) {
+        if (e is MediaBrowserSignInConflict) return t.connections.signInAgain;
         if (e is MediaServerAuthException) return e.display ?? e.message;
         appLogger.e('Add ${widget.dialect.productName} failed', error: e);
         return t.addServer.signInFailed(error: e.toString());
@@ -334,37 +355,46 @@ class _AddJellyfinScreenState extends State<AddJellyfinScreen>
     await runAsync<void>(
       () async {
         final auth = await _buildAuthService();
-        final storage = await StorageService.getInstance();
-        final deviceId = await storage.getOrCreateClientIdentifier();
-
-        final initiation = await auth.initiateQuickConnect(baseUrl: endpoint.activeBaseUrl, deviceId: deviceId);
-        if (!isCurrentQuickConnectAttempt(attemptId)) return;
-        // Show the waiting panel without a spinner — opt-out of busy mid-flow
-        // so the user-visible state matches "we're polling, nothing for you to do".
-        showQuickConnectCode(initiation.code);
-        requestFocusAfterFrame(_cancelQuickConnectFocus);
-        setBusy(false);
-
-        final connection = await auth.authenticateByQuickConnect(
-          baseUrl: endpoint.activeBaseUrl,
-          baseUrls: endpoint.baseUrls,
-          secret: initiation.secret,
-          deviceId: deviceId,
-          serverInfo: info,
-          shouldCancel: () => quickConnectAborted(attemptId),
-        );
-
-        if (!isCurrentQuickConnectAttempt(attemptId)) return;
-        if (connection == null) {
-          // Either user cancelled or the secret expired before approval.
-          // Cancellation is silent; expiry surfaces an error.
-          hideQuickConnectCode();
-          if (!quickConnectCancelled) setErrorText(t.auth.quickConnectExpired);
-          return;
+        if (!mounted) return;
+        final registry = context.read<ConnectionRegistry?>();
+        _quickConnectAccount = null;
+        Future<JellyfinConnection> authorize(String deviceId) async {
+          if (!isCurrentQuickConnectAttempt(attemptId)) {
+            throw StateError('Quick Connect attempt ended');
+          }
+          final initiation = await auth.initiateQuickConnect(baseUrl: endpoint.activeBaseUrl, deviceId: deviceId);
+          if (!isCurrentQuickConnectAttempt(attemptId)) {
+            throw StateError('Quick Connect attempt ended');
+          }
+          showQuickConnectCode(initiation.code);
+          requestFocusAfterFrame(_cancelQuickConnectFocus);
+          setBusy(false);
+          final result = await auth.authenticateByQuickConnect(
+            baseUrl: endpoint.activeBaseUrl,
+            baseUrls: endpoint.baseUrls,
+            secret: initiation.secret,
+            deviceId: deviceId,
+            serverInfo: info,
+            shouldCancel: () => quickConnectAborted(attemptId),
+          );
+          if (result == null) {
+            throw MediaServerAuthException('Quick Connect expired', display: t.auth.quickConnectExpired);
+          }
+          return result;
         }
-        await _persistAndExit(connection);
+
+        final connection = await authorize(const Uuid().v4());
+        if (!isCurrentQuickConnectAttempt(attemptId)) return;
+        final resolved = await _retainKnownDevice(connection, registry, auth, (savedDevice) {
+          // Jellyfin issues the token when the code is approved. Exchanging
+          // the same secret twice would return the first device's token.
+          _quickConnectAccount = connection.userName;
+          return authorize(savedDevice);
+        });
+        if (isCurrentQuickConnectAttempt(attemptId)) await _persistAndExit(resolved);
       },
       errorMapper: (e) {
+        if (e is MediaBrowserSignInConflict) return t.connections.signInAgain;
         if (e is MediaServerAuthException) return e.display ?? e.message;
         appLogger.e('Jellyfin Quick Connect failed', error: e);
         return t.addServer.quickConnectFailed(error: e.toString());
@@ -375,6 +405,67 @@ class _AddJellyfinScreenState extends State<AddJellyfinScreen>
     if (isCurrentQuickConnectAttempt(attemptId) && errorText != null && quickConnectCode != null) {
       hideQuickConnectCode();
     }
+  }
+
+  Future<({JellyfinConnection connection, JellyfinConnection? replacingSharedDeviceOf})> _retainKnownDevice(
+    JellyfinConnection first,
+    ConnectionRegistry? registry,
+    JellyfinConnectionAuthService auth,
+    Future<JellyfinConnection> Function(String deviceId) renew,
+  ) async {
+    final originalId = widget.reauthConnectionId;
+    Connection? saved;
+    if (originalId != null && originalId != first.id) {
+      final original = await registry?.get(originalId);
+      if (original is JellyfinConnection &&
+          original.accountScopeId == first.accountScopeId &&
+          original.dialect == first.dialect) {
+        saved = original;
+      }
+    }
+    saved ??= await registry?.get(first.id);
+    if (saved == null) {
+      // Early databases used the bare machine id for their first account.
+      // Preserve that row (and its profile bindings) when it is this user.
+      final legacy = await registry?.get(first.serverMachineId);
+      if (legacy is! JellyfinConnection ||
+          legacy.dialect != first.dialect ||
+          legacy.accountScopeId != first.accountScopeId) {
+        return (connection: first, replacingSharedDeviceOf: null);
+      }
+      saved = legacy;
+    }
+    if (saved is! JellyfinConnection ||
+        saved.dialect != first.dialect ||
+        saved.accountScopeId != first.accountScopeId) {
+      await auth.closeProvisionalSession(first);
+      throw MediaServerAuthException('Conflicting server identity', display: t.routes.identityMismatch);
+    }
+    final provisional = first.copyWith(id: saved.id);
+    if (saved.deviceId == first.deviceId || saved.deviceId.trim().isEmpty) {
+      return (connection: provisional, replacingSharedDeviceOf: null);
+    }
+    // Older installations sent the installation id for every user. Reusing
+    // it here could revoke a sibling's token even after proving this user.
+    final savedDevice = saved.deviceId;
+    final sharedDevice = (await registry!.list()).whereType<JellyfinConnection>().any(
+      (other) =>
+          other.serverMachineId == first.serverMachineId &&
+          other.dialect == first.dialect &&
+          other.userId != first.userId &&
+          other.deviceId == savedDevice,
+    );
+    if (sharedDevice) return (connection: provisional, replacingSharedDeviceOf: saved);
+    if (saved.accessToken != first.accessToken) await auth.closeProvisionalSession(first);
+    final renewed = await renew(saved.deviceId);
+    if (renewed.id != first.id || renewed.dialect != first.dialect) {
+      await auth.closeProvisionalSession(renewed);
+      throw MediaServerAuthException(
+        'Authenticated account changed',
+        display: t.connections.accountChangedDuringRenewal,
+      );
+    }
+    return (connection: renewed.copyWith(id: saved.id), replacingSharedDeviceOf: null);
   }
 
   void _focusFirstDiscoveredServerOrFind() {
@@ -398,8 +489,11 @@ class _AddJellyfinScreenState extends State<AddJellyfinScreen>
   /// Shared persistence path for both username/password and Quick Connect:
   /// atomically provision the optional first-run profile, connection, and
   /// ownership row, then bind and pop only after durable success.
-  Future<void> _persistAndExit(JellyfinConnection connection) async {
+  Future<void> _persistAndExit(
+    ({JellyfinConnection connection, JellyfinConnection? replacingSharedDeviceOf}) signIn,
+  ) async {
     if (!mounted) return;
+    final connection = signIn.connection;
     final activeProvider = context.read<ActiveProfileProvider>();
     await activeProvider.initialize();
     if (!mounted) return;
@@ -444,6 +538,9 @@ class _AddJellyfinScreenState extends State<AddJellyfinScreen>
       return;
     }
 
+    final joins = context.read<ProfileConnectionRegistry>();
+    final previous = await joins.get(bindProfile.id, connection.id);
+    if (!mounted) return;
     await persistAndBindConnection(
       context: context,
       connection: connection,
@@ -455,12 +552,31 @@ class _AddJellyfinScreenState extends State<AddJellyfinScreen>
         tokenAcquiredAt: DateTime.now(),
       ),
       firstRunProfile: firstRunProfile,
+      replacingSharedDeviceOf: signIn.replacingSharedDeviceOf,
     );
 
     final boundToActive = bindProfile.id == activeProvider.activeId;
     if (!mounted) return;
-    if (boundToActive) {
-      await context.read<ActiveProfileBinder>().rebindIfActive(bindProfile.id);
+    final binder = context.read<ActiveProfileBinder>();
+    final binding = await joins.get(bindProfile.id, connection.id);
+    if (!mounted) return;
+    final addedAnother =
+        previous == null || (widget.reauthConnectionId != null && widget.reauthConnectionId != connection.id);
+    if (addedAnother && binding != null && !binding.isSelectedForServer && firstRunProfile == null) {
+      final switchNow = await showConfirmDialog(
+        context,
+        title: t.connections.accountAdded,
+        message: t.connections.switchAfterSignIn(server: connection.serverName, user: connection.userName),
+        confirmText: t.connections.useForBrowsing,
+        cancelText: t.connections.keepBrowsingAccount,
+      );
+      if (switchNow) {
+        await binder.selectMediaBrowserAccount(bindProfile.id, connection.id);
+      } else if (boundToActive) {
+        await binder.rebindIfActive(bindProfile.id);
+      }
+    } else if (boundToActive) {
+      await binder.rebindIfActive(bindProfile.id);
     }
 
     if (!mounted) return;
@@ -480,12 +596,18 @@ class _AddJellyfinScreenState extends State<AddJellyfinScreen>
     );
   }
 
+  String get _title {
+    if (widget.reauthConnectionId != null) return t.connections.signInAgain;
+    if (widget.knownServer != null) return t.connections.anotherUser;
+    return t.addServer.addMediaBrowserTitle(product: widget.dialect.productName);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     if (PlatformDetector.isTV()) return _buildTvScaffold(context, theme);
     return FocusedScrollScaffold(
-      title: Text(t.addServer.addMediaBrowserTitle(product: widget.dialect.productName)),
+      title: Text(_title),
       slivers: [
         if (widget.dialect.supportsQuickConnect && quickConnectCode != null)
           SliverFillRemaining(
@@ -495,6 +617,9 @@ class _AddJellyfinScreenState extends State<AddJellyfinScreen>
               child: Center(
                 child: QuickConnectCodePanel(
                   code: quickConnectCode!,
+                  instructions: _quickConnectAccount == null
+                      ? null
+                      : t.connections.confirmExistingDevice(user: _quickConnectAccount!),
                   cancelFocusNode: _cancelQuickConnectFocus,
                   onCancel: cancelQuickConnect,
                   errorText: errorText,
@@ -519,7 +644,7 @@ class _AddJellyfinScreenState extends State<AddJellyfinScreen>
   Widget _buildTvScaffold(BuildContext context, ThemeData theme) {
     final quickConnectVisible = widget.dialect.supportsQuickConnect && quickConnectCode != null;
     return FocusedScrollScaffold(
-      title: Text(t.addServer.addMediaBrowserTitle(product: widget.dialect.productName)),
+      title: Text(_title),
       slivers: [
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(64, 30, 64, 48),
@@ -532,6 +657,9 @@ class _AddJellyfinScreenState extends State<AddJellyfinScreen>
                         padding: const EdgeInsets.symmetric(vertical: 20),
                         child: QuickConnectCodePanel(
                           code: quickConnectCode!,
+                          instructions: _quickConnectAccount == null
+                              ? null
+                              : t.connections.confirmExistingDevice(user: _quickConnectAccount!),
                           cancelFocusNode: _cancelQuickConnectFocus,
                           onCancel: cancelQuickConnect,
                           errorText: errorText,

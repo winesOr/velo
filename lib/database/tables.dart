@@ -90,12 +90,15 @@ class DownloadedMedia extends Table {
 class DownloadOwners extends Table {
   TextColumn get profileId => text()();
   TextColumn get globalKey => text()();
+  // Empty for the profile-owned Plex/legacy namespace. A MediaBrowser account
+  // owns its own logical reference to the shared physical file.
+  TextColumn get ownerScopeKey => text().withDefault(const Constant(''))();
   TextColumn get backend => text().nullable()();
   TextColumn get clientScopeId => text().nullable()();
   IntColumn get createdAt => integer()();
 
   @override
-  Set<Column> get primaryKey => {profileId, globalKey};
+  Set<Column> get primaryKey => {profileId, ownerScopeKey, globalKey};
 }
 
 /// Persistent sync rules for auto-downloading unwatched episodes.
@@ -110,6 +113,7 @@ class DownloadOwners extends Table {
 class SyncRules extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get profileId => text().withDefault(const Constant(''))();
+  TextColumn get clientScopeId => text().nullable()();
   TextColumn get serverId => text()();
   TextColumn get ratingKey => text()();
   TextColumn get globalKey => text().unique()();
@@ -185,8 +189,7 @@ class DownloadCollectionSyncs extends Table {
 @DataClassName('ConnectionRow')
 @TableIndex(name: 'idx_connections_kind', columns: {#kind})
 class Connections extends Table {
-  /// Stable identifier for the connection. For Plex it's a generated UUID
-  /// (one per account); for Jellyfin it's the server's machineId.
+  /// Stable account id for Plex, or machineId/userId for MediaBrowser.
   TextColumn get id => text()();
 
   /// Backend kind: `'plex'`, `'jellyfin'`, or `'emby'`.
@@ -257,6 +260,7 @@ class Profiles extends Table {
 @DataClassName('ProfileConnectionRow')
 @TableIndex(name: 'idx_profile_connections_connection_id', columns: {#connectionId})
 @TableIndex(name: 'idx_profile_connections_profile_id', columns: {#profileId})
+@TableIndex(name: 'idx_profile_selected_server', columns: {#profileId, #selectedServerKey}, unique: true)
 class ProfileConnections extends Table {
   // No FK on profile_id: Plex Home profiles are virtual (built by
   // Profile.virtualPlexHome from PlexHomeService's live cache, never
@@ -269,6 +273,9 @@ class ProfileConnections extends Table {
   TextColumn get userToken => text().withDefault(const Constant(''))();
   TextColumn get userIdentifier => text()();
   BoolColumn get isDefault => boolean().withDefault(const Constant(false))();
+  /// Only the active account in each MediaBrowser server group holds its
+  /// backend/machine key. SQLite permits any number of unselected NULL rows.
+  TextColumn get selectedServerKey => text().nullable()();
   IntColumn get tokenAcquiredAt => integer().nullable()();
   IntColumn get lastUsedAt => integer().nullable()();
 

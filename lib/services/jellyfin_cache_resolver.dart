@@ -133,21 +133,15 @@ class JellyfinCacheResolver {
   ///
   /// The physical download row is deliberately not consulted: it is shared
   /// across profiles and may have been created by a different MediaBrowser user.
-  Future<String?> findProfileScopeId(String serverOrScopeId, String profileId) async {
+  Future<String?> findProfileScopeId(String serverOrScopeId, String profileId, {bool onlyWhenUnique = false}) async {
     if (profileId.isEmpty) return null;
     final requested = _splitScope(serverOrScopeId);
-    final bindings =
-        await (database.select(database.profileConnections)
-              ..where((t) => t.profileId.equals(profileId))
-              ..orderBy([
-                (t) => OrderingTerm.desc(t.isDefault),
-                (t) => OrderingTerm.desc(t.lastUsedAt),
-                (t) => OrderingTerm.asc(t.connectionId),
-              ]))
-            .get();
+    final bindings = await (database.select(
+      database.profileConnections,
+    )..where((t) => t.profileId.equals(profileId))).get();
     if (bindings.isEmpty) return null;
-    // One select for every bound connection; bindings keep their precedence
-    // order above, so the first matching binding still wins.
+    final eligible = <String>{};
+    final selected = <String>{};
     final connections = {
       for (final connection in await (database.select(
         database.connections,
@@ -179,9 +173,24 @@ class JellyfinCacheResolver {
       }
       if (machineId != requested.machineId) continue;
       if (configuredUserId != null && configuredUserId != binding.userIdentifier) continue;
-      return '$machineId/${binding.userIdentifier}';
+      if (requested.userId != null && requested.userId != binding.userIdentifier) continue;
+      final scope = '$machineId/${binding.userIdentifier}';
+      eligible.add(scope);
+      if (binding.selectedServerKey == '${connection.kind}/$machineId') selected.add(scope);
     }
-    return null;
+    if (eligible.length == 1) return eligible.single;
+    return !onlyWhenUnique && selected.length == 1 ? selected.single : null;
+  }
+
+  Future<bool> hasMediaBrowserMachine(String machineId) async {
+    final query = database.select(database.connections)
+      ..where(
+        (t) =>
+            _mediaBrowserKind(t.kind) &
+            (t.id.equals(machineId) | t.id.substr(1, machineId.length + 1).equals('$machineId/')),
+      )
+      ..limit(1);
+    return (await query.get()).isNotEmpty;
   }
 
   Future<ConnectionRow?> findConnection(String serverOrScopeId, {String? userId}) async {

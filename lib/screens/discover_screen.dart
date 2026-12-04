@@ -1,5 +1,7 @@
 import 'dart:async';
 import '../media/ids.dart';
+import '../connection/connection.dart';
+import '../profiles/active_profile_binder.dart';
 import 'dart:io' show Platform;
 import 'dart:math' as math;
 
@@ -86,7 +88,9 @@ import 'companion_remote/mobile_remote_screen.dart';
 import '../widgets/press_feedback.dart';
 
 class DiscoverScreen extends StatefulWidget {
-  const DiscoverScreen({super.key, this.heroRandom});
+  const DiscoverScreen({super.key, this.heroRandom, this.sourceMenuFocus});
+
+  final FocusNode? sourceMenuFocus;
 
   @visibleForTesting
   final math.Random? heroRandom;
@@ -997,6 +1001,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
         ? t.libraries.allSources
         : client?.serverName ?? currentItem?.serverName ?? backend?.name ?? t.libraries.allSources;
     return FocusableAction(
+      focusNode: widget.sourceMenuFocus,
       onPressed: _switchingProfile ? null : () => _userMenuKey.currentState?.showButtonMenu(focusFirstItem: true),
       child: AppMenuButton<String>(
         key: _userMenuKey,
@@ -1075,6 +1080,14 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     final switchable = profiles.where((p) => p.id != activeProfile?.id).toList();
     final servers = context.read<MultiServerProvider>();
 
+    final accountsByMachine = <(String, String), List<JellyfinConnection>>{};
+    final selectedAccounts = <String>{};
+    for (final row in activeProvider.connectionsByProfile[activeProfile?.id] ?? []) {
+      final connection = activeProvider.connectionsById[row.connectionId];
+      if (connection is! JellyfinConnection) continue;
+      (accountsByMachine[(connection.dialect.id, connection.serverMachineId)] ??= []).add(connection);
+      if (row.isSelectedForServer) selectedAccounts.add(connection.id);
+    }
     final libraries = PlatformDetector.isTV()
         ? _visibleHomeLibraries(context.read<LibrariesProvider>(), context.read<HiddenLibrariesProvider>(), servers)
         : const <MediaLibrary>[];
@@ -1095,6 +1108,17 @@ class _DiscoverScreenState extends State<DiscoverScreen>
             selected: _selectedHomeServerId == id,
           ),
       const AppMenuDivider(),
+      for (final accounts in accountsByMachine.values.where((group) => group.length > 1)) ...[
+        AppMenuHeader<String>(label: accounts.first.serverName),
+        for (final account in accounts)
+          AppMenuItem<String>(
+            value: 'account:${account.id}',
+            label: account.displayLabel,
+            leading: BackendBadge(backend: account.backend, size: 24),
+            selected: selectedAccounts.contains(account.id),
+          ),
+        const AppMenuDivider(),
+      ],
       if (libraries.isNotEmpty) ...[
         AppMenuHeader<String>(label: t.libraries.title),
         for (final library in libraries)
@@ -1123,6 +1147,22 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     if (_switchingProfile) return;
     if (value.startsWith('library:')) {
       MainScreenFocusScope.of(context, listen: false)?.selectLibrary?.call(value.substring('library:'.length));
+      return;
+    }
+    if (value.startsWith('account:')) {
+      final profileId = context.read<ActiveProfileProvider>().activeId;
+      if (profileId == null) return;
+      setState(() => _switchingProfile = true);
+      try {
+        await context.read<ActiveProfileBinder>().selectMediaBrowserAccount(
+          profileId,
+          value.substring('account:'.length),
+        );
+      } catch (_) {
+        if (context.mounted) showErrorSnackBar(context, t.connections.switchAccountFailed);
+      } finally {
+        if (mounted) setState(() => _switchingProfile = false);
+      }
       return;
     }
     if (value.startsWith('source:')) {

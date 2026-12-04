@@ -57,6 +57,13 @@ void main() {
     if (await tmpRoot.exists()) await tmpRoot.delete(recursive: true);
   });
 
+  test('token-only artwork keys remove the query delimiter and preserve the fragment', () {
+    expect(artworkStorageKey('https://jf.test/img?api_key=old'), 'https://jf.test/img');
+    expect(artworkStorageKey('/img?ApiKey=old&X-Plex-Token=also-old#crop'), '/img#crop');
+    expect(artworkStorageKey('/img?tag=a%2Fb&api_key=old&tag=x#crop'), '/img?tag=a%2Fb&tag=x#crop');
+    expect(artworkStorageKey('/img?api_key=new'), artworkStorageKey('/img?api_key=old'));
+  });
+
   test('buildArtworkSpecs includes all standard artwork with sanitized local keys', () {
     final item = testMediaItem(
       id: 'item-1',

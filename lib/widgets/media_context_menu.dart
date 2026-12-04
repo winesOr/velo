@@ -1772,21 +1772,17 @@ class MediaContextMenuState extends State<MediaContextMenu> {
       return;
     }
 
-    final expectedClient = _tryGetMediaClientForItem();
-    final expectedSession = expectedClient?.authenticationSessionId;
+    final session = client.authenticationSessionId;
     final confirmed = await showDeleteConfirmation(
       context,
       title: t.collections.deleteCollection,
       message: t.collections.deleteConfirm(title: _itemDisplayTitle()),
     );
     if (!confirmed || !context.mounted) return;
-    if (!identical(_tryGetMediaClientForItem(), expectedClient) ||
-        !identical(expectedClient?.authenticationSessionId, expectedSession)) {
-      return;
-    }
-
     try {
-      final success = await client.deleteCollection(_mediaItem!);
+      final owner = context.getOnlineMediaClientForServer(serverIdOrNull(_mediaItem!.serverId));
+      if (!identical(owner, client) || !identical(client.authenticationSessionId, session)) return;
+      final success = await owner.deleteCollection(_mediaItem!);
       if (context.mounted) {
         if (success) {
           showSuccessSnackBar(context, t.collections.deleted);
@@ -2011,6 +2007,7 @@ class MediaContextMenuState extends State<MediaContextMenu> {
   Future<void> _handleDeleteMediaItem(BuildContext context, MediaKind? mediaKind) async {
     final item = _mediaItem!;
     final client = _getMediaClientForItem();
+    final session = client.authenticationSessionId;
 
     // Shows and seasons are known-broad by definition; probing their parts
     // would be a per-episode fan-out to restate what the copy already says.
@@ -2030,8 +2027,6 @@ class MediaContextMenuState extends State<MediaContextMenu> {
       if (!context.mounted) return;
     }
 
-    final expectedClient = _tryGetMediaClientForItem();
-    final expectedSession = expectedClient?.authenticationSessionId;
     final confirmed = await showDeleteConfirmation(
       context,
       title: _deleteDialogTitle(mediaKind),
@@ -2041,13 +2036,10 @@ class MediaContextMenuState extends State<MediaContextMenu> {
     );
 
     if (!confirmed || !context.mounted) return;
-    if (!identical(_tryGetMediaClientForItem(), expectedClient) ||
-        !identical(expectedClient?.authenticationSessionId, expectedSession)) {
-      return;
-    }
-
     try {
-      final success = await client.deleteMediaItem(item);
+      final owner = context.getOnlineMediaClientForServer(serverIdOrNull(item.serverId));
+      if (!identical(owner, client) || !identical(client.authenticationSessionId, session)) return;
+      final success = await owner.deleteMediaItem(item);
 
       if (context.mounted) {
         if (success) {

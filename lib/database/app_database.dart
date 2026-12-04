@@ -1,15 +1,19 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import '../media/ids.dart';
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 
 import 'tables.dart';
+import 'account_scoped_offline_migration.dart';
+import 'media_browser_account_selection.dart';
 import 'plex_metadata_recovery.dart';
 import 'tvos_database_recovery_store.dart';
 import '../models/download_models.dart';
@@ -78,7 +82,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase._withRecovery(super.e, this._recoveryStore);
 
   final TvosDatabaseRecoveryStore? _recoveryStore;
-  static final Object _durabilityZoneKey = Object();
+  final Object _durabilityZoneKey = Object();
   static final SerialFutureQueue _tvosRecoveryQueue = SerialFutureQueue();
 
   /// Resolves and opens the production database, removing orphaned WAL/SHM
@@ -93,12 +97,12 @@ class AppDatabase extends _$AppDatabase {
     TvosDatabaseRecoveryStore? recoveryStore,
     TvosDatabaseRecoveryPriorInstallEvidence? priorInstallEvidence,
   }) async {
-    final file = databaseFile ?? await _resolveProductionDatabaseFile();
+    var file = databaseFile ?? await _resolveProductionDatabaseFile();
     if (!await file.parent.exists()) {
       await file.parent.create(recursive: true);
     }
     if (databaseFile == null && !Platform.isAndroid && !Platform.isIOS && !await file.exists()) {
-      await migrateLegacyDesktopDatabase(target: file);
+      file = await migrateLegacyDesktopDatabase(target: file);
     }
 
     final databaseExisted = await file.exists();
@@ -160,6 +164,12 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
+  /// Authorize a queued action against the current identity and write it in
+  /// one SQLite transaction. Enlist tvOS durability before opening the
+  /// transaction so a queued identity writer cannot deadlock on the DB.
+  Future<T> pendingWatchTransaction<T>(Future<T> Function() action) =>
+      _runPendingMutation(() => transaction(action));
+
   Future<T> _runPendingMutation<T>(Future<T> Function() mutation) {
     return _runDurableMutation(TvosDatabaseRecoveryGroup.pending, mutation);
   }
@@ -167,17 +177,23 @@ class AppDatabase extends _$AppDatabase {
   Future<T> _runDurableMutation<T>(TvosDatabaseRecoveryGroup group, Future<T> Function() mutation) {
     final store = _recoveryStore;
     if (store == null || !store.isTvos) return mutation();
-    if (Zone.current[_durabilityZoneKey] == this) return mutation();
+    final nested = Zone.current[_durabilityZoneKey] as Set<TvosDatabaseRecoveryGroup>?;
+    if (nested != null) {
+      nested.add(group);
+      return mutation();
+    }
+    final changedGroups = {group};
 
     return _tvosRecoveryQueue.run(
       () => runZoned(
         () => store.runDurableMutation(
           group: group,
+          changedBothGroups: () => changedGroups.length > 1,
           mutation: mutation,
           readIdentity: _readProtectedIdentityRecoveryRows,
           readPending: _readPendingRecoveryRows,
         ),
-        zoneValues: {_durabilityZoneKey: this},
+        zoneValues: {_durabilityZoneKey: changedGroups},
       ),
     );
   }
@@ -191,7 +207,7 @@ class AppDatabase extends _$AppDatabase {
   }
 
   Future<void> _migrateLegacyCredentialsBeforeRecoverySnapshot() async {
-    final connectionUpdates = <(String, String)>[];
+    final connectionUpdates = <(ConnectionRow, String)>[];
     for (final row in await select(connections).get()) {
       final decoded = jsonDecode(row.configJson);
       if (decoded is! Map<String, dynamic>) {
@@ -199,25 +215,28 @@ class AppDatabase extends _$AppDatabase {
       }
       if (!_containsPlaintextConnectionCredential(row.kind, decoded)) continue;
       final protected = await CredentialVault.protectConnectionConfig(row.kind, decoded);
-      connectionUpdates.add((row.id, jsonEncode(protected)));
+      connectionUpdates.add((row, jsonEncode(protected)));
     }
 
-    final tokenUpdates = <(String, String, String)>[];
+    final tokenUpdates = <(ProfileConnectionRow, String)>[];
     for (final row in await select(profileConnections).get()) {
       if (row.userToken.isEmpty || CredentialVault.isProtected(row.userToken)) continue;
-      tokenUpdates.add((row.profileId, row.connectionId, await CredentialVault.protect(row.userToken)));
+      tokenUpdates.add((row, await CredentialVault.protect(row.userToken)));
     }
     if (connectionUpdates.isEmpty && tokenUpdates.isEmpty) return;
 
     await transaction(() async {
-      for (final (id, configJson) in connectionUpdates) {
-        await (update(
-          connections,
-        )..where((table) => table.id.equals(id))).write(ConnectionsCompanion(configJson: Value(configJson)));
+      for (final (row, configJson) in connectionUpdates) {
+        await (update(connections)..where((table) => table.id.equals(row.id) & table.configJson.equals(row.configJson)))
+            .write(ConnectionsCompanion(configJson: Value(configJson)));
       }
-      for (final (profileId, connectionId, token) in tokenUpdates) {
-        await (update(profileConnections)
-              ..where((table) => table.profileId.equals(profileId) & table.connectionId.equals(connectionId)))
+      for (final (row, token) in tokenUpdates) {
+        await (update(profileConnections)..where(
+              (table) =>
+                  table.profileId.equals(row.profileId) &
+                  table.connectionId.equals(row.connectionId) &
+                  table.userToken.equals(row.userToken),
+            ))
             .write(ProfileConnectionsCompanion(userToken: Value(token)));
       }
     });
@@ -310,6 +329,7 @@ class AppDatabase extends _$AppDatabase {
       for (final row in joinRows) {
         await into(profileConnections).insert(row.toCompanion(false));
       }
+      await seedMediaBrowserAccountSelections(this);
       for (final row in pendingRows) {
         await into(offlineWatchProgress).insert(row.toCompanion(false));
       }
@@ -336,12 +356,11 @@ class AppDatabase extends _$AppDatabase {
       for (final row in value)
         if (row is Map<String, dynamic>)
           _decodeRecoveryRow(
-            retired == null
-                ? row
-                : {
-                    for (final entry in row.entries)
-                      if (!retired.contains(entry.key)) entry.key: entry.value,
-                  },
+            {
+              if (key == 'profileConnections') 'selectedServerKey': null,
+              for (final entry in row.entries)
+                if (retired == null || !retired.contains(entry.key)) entry.key: entry.value,
+            },
             fromJson,
           )
         else
@@ -371,7 +390,7 @@ class AppDatabase extends _$AppDatabase {
   static const FormatException _invalidRecoveryImage = FormatException('Invalid tvOS database recovery image');
 
   @override
-  int get schemaVersion => 26;
+  int get schemaVersion => 27;
 
   @override
   MigrationStrategy get migration {
@@ -387,6 +406,7 @@ class AppDatabase extends _$AppDatabase {
       },
       onCreate: (Migrator m) async {
         await m.createAll();
+        await installAccountSelectionTrigger(this);
       },
       onUpgrade: (Migrator m, int from, int to) async {
         if (from < 7) {
@@ -476,36 +496,16 @@ class AppDatabase extends _$AppDatabase {
             () => m.addColumn(offlineWatchProgress, offlineWatchProgress.profileId),
           );
 
-          await customStatement('''
-            UPDATE downloaded_media
-            SET client_scope_id = (
-              SELECT id FROM connections
-              WHERE kind = 'jellyfin'
-                AND substr(id, 1, length(downloaded_media.server_id) + 1) = downloaded_media.server_id || '/'
-              LIMIT 1
-            )
-            WHERE client_scope_id IS NULL
-              AND EXISTS (
-                SELECT 1 FROM connections
-                WHERE kind = 'jellyfin'
-                  AND substr(id, 1, length(downloaded_media.server_id) + 1) = downloaded_media.server_id || '/'
-              )
-          ''');
-          await customStatement('''
-            UPDATE offline_watch_progress
-            SET client_scope_id = (
-              SELECT id FROM connections
-              WHERE kind = 'jellyfin'
-                AND substr(id, 1, length(offline_watch_progress.server_id) + 1) = offline_watch_progress.server_id || '/'
-              LIMIT 1
-            )
-            WHERE client_scope_id IS NULL
-              AND EXISTS (
-                SELECT 1 FROM connections
-                WHERE kind = 'jellyfin'
-                  AND substr(id, 1, length(offline_watch_progress.server_id) + 1) = offline_watch_progress.server_id || '/'
-              )
-          ''');
+          for (final table in ['downloaded_media', 'offline_watch_progress']) {
+            await customStatement('''
+              UPDATE $table SET client_scope_id = (
+                SELECT MIN(id) FROM connections
+                WHERE kind IN ('jellyfin', 'emby')
+                  AND substr(id, 1, length($table.server_id) + 1) = $table.server_id || '/'
+                HAVING COUNT(*) = 1
+              ) WHERE client_scope_id IS NULL
+            ''');
+          }
 
           await _ignoreAlreadyExists(
             'Index idx_offline_watch_progress_server',
@@ -659,70 +659,44 @@ class AppDatabase extends _$AppDatabase {
                 FROM downloaded_media
                 WHERE downloaded_media.global_key = download_owners.global_key
               )
-              WHEN EXISTS (
-                SELECT 1
-                FROM downloaded_media
-                JOIN profile_connections
-                  ON profile_connections.profile_id = download_owners.profile_id
-                JOIN connections
-                  ON connections.id = profile_connections.connection_id
-                WHERE downloaded_media.global_key = download_owners.global_key
-                  AND connections.kind = 'jellyfin'
-                  AND profile_connections.user_identifier != ''
-                  AND (
-                    connections.id = downloaded_media.server_id
-                    OR substr(connections.id, 1, length(downloaded_media.server_id) + 1)
-                      = downloaded_media.server_id || '/'
-                  )
-              ) THEN (
-                SELECT CASE
-                  WHEN connections.id = downloaded_media.server_id
-                    THEN downloaded_media.server_id || '/' || profile_connections.user_identifier
-                  ELSE connections.id
-                END
-                FROM downloaded_media
-                JOIN profile_connections
-                  ON profile_connections.profile_id = download_owners.profile_id
-                JOIN connections
-                  ON connections.id = profile_connections.connection_id
-                WHERE downloaded_media.global_key = download_owners.global_key
-                  AND connections.kind = 'jellyfin'
-                  AND profile_connections.user_identifier != ''
-                  AND (
-                    connections.id = downloaded_media.server_id
-                    OR substr(connections.id, 1, length(downloaded_media.server_id) + 1)
-                      = downloaded_media.server_id || '/'
-                  )
-                ORDER BY profile_connections.is_default DESC,
-                  profile_connections.last_used_at DESC,
-                  connections.id
-                LIMIT 1
-              )
               ELSE NULL
             END
             WHERE client_scope_id IS NULL
           ''');
           await customStatement('''
-            UPDATE download_owners
-            SET backend = CASE
-              WHEN client_scope_id LIKE '%/~plex-profile/%' THEN 'plex'
-              WHEN client_scope_id IS NOT NULL AND EXISTS (
-                SELECT 1
-                FROM downloaded_media
-                JOIN profile_connections
-                  ON profile_connections.profile_id = download_owners.profile_id
-                JOIN connections
-                  ON connections.id = profile_connections.connection_id
-                WHERE downloaded_media.global_key = download_owners.global_key
-                  AND connections.kind = 'jellyfin'
-                  AND (
-                    connections.id = downloaded_media.server_id
-                    OR substr(connections.id, 1, length(downloaded_media.server_id) + 1)
-                      = downloaded_media.server_id || '/'
-                  )
-              ) THEN 'jellyfin'
-            END
-            WHERE backend IS NULL
+            UPDATE download_owners SET backend = 'plex'
+            WHERE backend IS NULL AND client_scope_id LIKE '%/~plex-profile/%'
+          ''');
+          // A profile could already have several users of the same server.
+          // An exact creator binding or a single eligible binding is evidence;
+          // a profile default or a recent login does not identify the owner.
+          await customStatement('''
+            WITH candidates AS (
+              SELECT DISTINCT o.profile_id, o.global_key, c.kind,
+                m.server_id || '/' || pc.user_identifier AS scope,
+                m.client_scope_id AS creator_scope
+              FROM download_owners o JOIN downloaded_media m ON m.global_key = o.global_key
+              JOIN profile_connections pc ON pc.profile_id = o.profile_id
+              JOIN connections c ON c.id = pc.connection_id
+              WHERE c.kind IN ('emby', 'jellyfin') AND pc.user_identifier != ''
+                AND (c.id = m.server_id OR c.id = m.server_id || '/' || pc.user_identifier)
+            ), choices AS (
+              SELECT profile_id, global_key,
+                CASE WHEN SUM(scope = creator_scope) = 1 THEN MAX(CASE WHEN scope = creator_scope THEN scope END)
+                     WHEN COUNT(*) = 1 THEN MAX(scope) END AS scope,
+                CASE WHEN SUM(scope = creator_scope) = 1 THEN MAX(CASE WHEN scope = creator_scope THEN kind END)
+                     WHEN COUNT(*) = 1 THEN MAX(kind) END AS kind
+              FROM candidates GROUP BY profile_id, global_key
+            )
+            UPDATE download_owners SET (client_scope_id, backend) = (
+              SELECT COALESCE(download_owners.client_scope_id, choices.scope), choices.kind FROM choices
+              WHERE choices.profile_id = download_owners.profile_id AND choices.global_key = download_owners.global_key
+            )
+            WHERE backend IS NULL AND EXISTS (
+              SELECT 1 FROM choices WHERE choices.profile_id = download_owners.profile_id
+                AND choices.global_key = download_owners.global_key AND choices.scope IS NOT NULL
+                AND (download_owners.client_scope_id IS NULL OR download_owners.client_scope_id = choices.scope)
+            )
           ''');
         }
         if (from < 20) {
@@ -776,6 +750,21 @@ class AppDatabase extends _$AppDatabase {
             'CREATE INDEX IF NOT EXISTS idx_skip_fingerprints_season '
             'ON skip_audio_fingerprints (season_key, scope_key, window_kind)',
           );
+        }
+        if (from < 27) {
+          await transaction(() async {
+            await _ignoreAlreadyExists(
+              'ProfileConnections.selectedServerKey',
+              () => m.addColumn(profileConnections, profileConnections.selectedServerKey),
+            );
+            await customStatement(
+              'CREATE UNIQUE INDEX IF NOT EXISTS idx_profile_selected_server '
+              'ON profile_connections (profile_id, selected_server_key)',
+            );
+            await seedMediaBrowserAccountSelections(this);
+            await installAccountSelectionTrigger(this);
+            await migrateAccountScopedOfflineData(this);
+          });
         }
       },
     );
@@ -1121,6 +1110,17 @@ class AppDatabase extends _$AppDatabase {
     });
   }
 
+  /// Revoke the departing account's private data in the identity transaction;
+  /// another user on the same machine keeps their rules and pending playback.
+  Future<void> clearOfflineDataForProfileScope(String profileId, String clientScopeId) async {
+    await _runPendingMutation(() async {
+      await (delete(offlineWatchProgress)..where((t) => t.profileId.equals(profileId) & t.clientScopeId.equals(clientScopeId))).go();
+      await (delete(syncRules)..where((t) => t.profileId.equals(profileId) & t.clientScopeId.equals(clientScopeId))).go();
+      await (delete(downloadCollections)..where((t) => t.profileId.equals(profileId) & t.serverId.equals(clientScopeId))).go();
+      await (delete(downloadCollectionSyncs)..where((t) => t.profileId.equals(profileId) & t.serverId.equals(clientScopeId))).go();
+    });
+  }
+
   /// Drop a removed profile's queued watch actions (profile teardown).
   Future<void> deleteWatchActionsForProfile(String profileId) async {
     await _runPendingMutation(() async {
@@ -1135,6 +1135,12 @@ class AppDatabase extends _$AppDatabase {
   /// Full snapshot write: replaces the profile's persisted music session.
   Future<void> upsertMusicSession(MusicSessionRow row) {
     return into(musicSessions).insertOnConflictUpdate(row);
+  }
+
+  /// Clean a legacy queue only if no newer save has replaced its contents.
+  Future<void> cleanMusicSessionQueue(String profileId, String previous, String clean) async {
+    await (update(musicSessions)..where((row) => row.profileId.equals(profileId) & row.queueJson.equals(previous)))
+        .write(MusicSessionsCompanion(queueJson: Value(clean)));
   }
 
   /// Cheap write-through for playhead/cursor changes — leaves the (possibly
@@ -1240,9 +1246,11 @@ class AppDatabase extends _$AppDatabase {
     if (links.isEmpty) return const [];
 
     final keys = links.map((link) => link.downloadGlobalKey).toSet();
-    final allLinks = await (select(
-      syncRuleDownloads,
-    )..where((t) => t.profileId.equals(rule.profileId) & t.downloadGlobalKey.isIn(keys))).get();
+    final sameAccountRules = selectOnly(syncRules)..addColumns([syncRules.id])..where(
+      syncRules.profileId.equals(rule.profileId) & syncRules.clientScopeId.equalsNullable(rule.clientScopeId),
+    );
+    final allLinks = await (select(syncRuleDownloads)..where((t) =>
+      t.syncRuleId.isInQuery(sameAccountRules) & t.downloadGlobalKey.isIn(keys))).get();
     final linkedRuleCounts = <String, int>{};
     for (final link in allLinks) {
       linkedRuleCounts.update(link.downloadGlobalKey, (count) => count + 1, ifAbsent: () => 1);
@@ -1255,6 +1263,7 @@ class AppDatabase extends _$AppDatabase {
 
   Future<void> insertSyncRule({
     String profileId = '',
+    String? clientScopeId,
     required ServerId serverId,
     required String ratingKey,
     required String globalKey,
@@ -1273,6 +1282,7 @@ class AppDatabase extends _$AppDatabase {
       SyncRulesCompanion.insert(
         serverId: serverId,
         profileId: Value(profileId),
+        clientScopeId: Value(clientScopeId),
         ratingKey: ratingKey,
         globalKey: globalKey,
         targetType: targetType,
@@ -1286,6 +1296,7 @@ class AppDatabase extends _$AppDatabase {
         (_) => SyncRulesCompanion(
           serverId: Value(serverId),
           profileId: Value(profileId),
+        clientScopeId: Value(clientScopeId),
           ratingKey: Value(ratingKey),
           targetType: Value(targetType),
           episodeCount: Value(episodeCount),
@@ -1473,111 +1484,84 @@ QueryExecutor _createNativeDatabase(File file) {
   );
 }
 
-/// Move the legacy desktop DB from `Documents/` to `ApplicationSupport/`.
-/// `File.rename` only works within a single volume — Windows users with
-/// OneDrive-redirected Documents (or any cross-drive setup) hit
-/// `ERROR_NOT_SAME_DEVICE` (errno 17), and the uncaught throw used to
-/// strand the splash on "Loading servers..." forever (#1022). Falls back
-/// to a synced sibling temporary copy followed by an atomic rename on any
-/// [FileSystemException], and swallows all errors so a failed migration
-/// never propagates fatally. The canonical-path lock file is intentionally
-/// retained: deleting it could let a new process lock a different inode while
-/// an existing waiter still holds the old one.
-///
-/// [sourceOverride], [renameOverride], [copyOverride], and [publishOverride]
-/// are test seams — production callers leave them null.
-Future<void> migrateLegacyDesktopDatabase({
+/// Publish a consistent SQLite snapshot on the target volume. An exclusive
+/// source lock covers both the snapshot and publication so a legacy writer
+/// cannot commit into a WAL after the snapshot. On failure keep using the
+/// source, leaving the canonical path available for a retry on the next launch.
+Future<File> migrateLegacyDesktopDatabase({
   required File target,
   File? sourceOverride,
-  Future<void> Function(File source, String targetPath)? renameOverride,
-  Future<void> Function(File source, File temporary)? copyOverride,
+  Future<void> Function(File temporary)? beforePublish,
   Future<void> Function(File temporary, File target)? publishOverride,
 }) async {
-  final File oldFile;
+  late final File source;
   try {
-    if (sourceOverride != null) {
-      oldFile = sourceOverride;
-    } else {
-      final oldFolder = await getApplicationDocumentsDirectory();
-      oldFile = File(p.join(oldFolder.path, 'plezy_downloads.db'));
-    }
-    if (!await oldFile.exists()) return;
-  } catch (e, st) {
-    appLogger.w('Legacy DB migration skipped before source lookup completed', error: e, stackTrace: st);
-    return;
+    source = sourceOverride ?? File(p.join((await getApplicationDocumentsDirectory()).path, 'plezy_downloads.db'));
+    if (await target.exists() || !await source.exists()) return target;
+  } on Exception catch (error, stackTrace) {
+    appLogger.w('Legacy DB lookup failed', error: error, stackTrace: stackTrace);
+    return target;
   }
 
-  try {
-    final moved = await _withLegacyDatabasePublishLock(target, () async {
-      if (await target.exists()) {
-        appLogger.w('Legacy DB migration skipped because ${target.path} now exists');
-        return false;
+  return _legacyPublishQueue.run(
+    () => _withLegacyDatabasePublishLock(target, () {
+      if (beforePublish == null && publishOverride == null) {
+        return Isolate.run(() => _publishLegacySnapshot(source, target));
       }
-      if (renameOverride != null) {
-        await renameOverride(oldFile, target.path);
-      } else {
-        await oldFile.rename(target.path);
-      }
-      return true;
-    });
-    if (!moved) return;
-    appLogger.i('Moved legacy DB from ${oldFile.path} → ${target.path}');
-    return;
-  } on FileSystemException catch (e) {
-    appLogger.w('Legacy DB rename failed (osError=${e.osError?.errorCode}); falling back to copy', error: e);
-  }
-
-  final temporary = File(
-    p.join(
-      target.parent.path,
-      '.${p.basename(target.path)}.legacy-migration-$pid-${DateTime.now().microsecondsSinceEpoch}.tmp',
-    ),
+      return _publishLegacySnapshot(source, target, beforePublish: beforePublish, publishOverride: publishOverride);
+    }),
   );
+}
+
+Future<File> _publishLegacySnapshot(
+  File source,
+  File target, {
+  Future<void> Function(File temporary)? beforePublish,
+  Future<void> Function(File temporary, File target)? publishOverride,
+}) async {
+  if (await target.exists()) return target;
+  Directory? staging;
   try {
-    if (copyOverride != null) {
-      await copyOverride(oldFile, temporary);
-    } else {
-      await _copyFileAndSync(oldFile, temporary);
-    }
-
-    final published = await _withLegacyDatabasePublishLock(target, () async {
-      // Recheck only while holding the inter-process lock. On POSIX, rename
-      // replaces an existing destination, so an unlocked check can race a
-      // concurrent publisher and overwrite its now-canonical database.
-      if (await target.exists()) {
-        appLogger.w('Legacy DB migration skipped because ${target.path} now exists');
-        return false;
+    staging = await target.parent.createTemp('.legacy-migration-');
+    final temporary = File(p.join(staging.path, 'snapshot.db'));
+    final db = sqlite.sqlite3.open(source.path, mode: sqlite.OpenMode.readWrite);
+    try {
+      db.execute('PRAGMA locking_mode=EXCLUSIVE');
+      db.execute('BEGIN EXCLUSIVE');
+      db.execute('COMMIT'); // In exclusive locking mode, the lock survives COMMIT.
+      db.execute('PRAGMA synchronous=FULL');
+      db.execute('VACUUM INTO ?', [temporary.path]);
+      await beforePublish?.call(temporary);
+      // Sidecars at a missing destination belong to a previous database.
+      // Abort publication if they cannot be removed.
+      for (final suffix in const ['-wal', '-shm', '-journal']) {
+        final sidecar = File('${target.path}$suffix');
+        if (await sidecar.exists()) await sidecar.delete();
       }
-
-      // The temporary file is a sibling, so this rename stays on one volume
-      // and publishes the complete, synced copy atomically.
       if (publishOverride != null) {
         await publishOverride(temporary, target);
       } else {
         await temporary.rename(target.path);
       }
-      return true;
-    });
-    if (!published) return;
-    try {
-      await oldFile.delete();
-    } catch (e) {
-      // Leaving the source behind is non-fatal — the new file is canonical.
-      appLogger.w('Legacy DB copied but old file delete failed: $e');
+    } finally {
+      // SQLite checkpoints/unlinks its WAL and SHM on last close.
+      db.close();
     }
-    appLogger.i('Copied legacy DB from ${oldFile.path} → ${target.path}');
-  } catch (e, st) {
-    // A failed copy or final rename never touches the canonical path. Keep
-    // the legacy source so a future launch can retry.
-    appLogger.e('Legacy DB migration failed entirely', error: e, stackTrace: st);
+    await source.delete();
+    return target;
+  } on Exception catch (error, stackTrace) {
+    appLogger.w('Legacy DB snapshot migration deferred', error: error, stackTrace: stackTrace);
+    return await target.exists() ? target : source;
   } finally {
     try {
-      if (await temporary.exists()) await temporary.delete();
-    } catch (e, st) {
-      appLogger.w('Failed to clean legacy DB migration temporary file', error: e, stackTrace: st);
+      await staging?.delete(recursive: true);
+    } on FileSystemException catch (error) {
+      appLogger.w('Unable to clean legacy DB migration directory', error: error);
     }
   }
 }
+
+final _legacyPublishQueue = SerialFutureQueue();
 
 Future<T> _withLegacyDatabasePublishLock<T>(File target, Future<T> Function() action) async {
   final lockFile = File(p.join(target.parent.path, '.${p.basename(target.path)}.legacy-migration.lock'));
@@ -1593,25 +1577,5 @@ Future<T> _withLegacyDatabasePublishLock<T>(File target, Future<T> Function() ac
     } finally {
       await handle.close();
     }
-  }
-}
-
-Future<void> _copyFileAndSync(File source, File destination) async {
-  final input = await source.open();
-  try {
-    final output = await destination.open(mode: FileMode.writeOnly);
-    try {
-      final buffer = Uint8List(64 * 1024);
-      while (true) {
-        final bytesRead = await input.readInto(buffer);
-        if (bytesRead == 0) break;
-        await output.writeFrom(buffer, 0, bytesRead);
-      }
-      await output.flush();
-    } finally {
-      await output.close();
-    }
-  } finally {
-    await input.close();
   }
 }

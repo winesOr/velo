@@ -18,10 +18,13 @@ import '../utils/global_key_utils.dart';
 import 'offline_mode_source.dart';
 import '../utils/watch_state_notifier.dart';
 import 'multi_server_manager.dart';
+import 'jellyfin_cache_resolver.dart';
 import 'plex_client.dart';
 import 'settings_service.dart';
 import 'trackers/tracker_coordinator.dart';
 import 'watch_state_resolver.dart';
+
+typedef OfflineWatchOwner = ({String? profileId, int generation, String? clientScopeId});
 
 typedef QueuedOfflineWatchAction = ({String? clientScopeId, String? profileId, int rowId, int revision});
 
@@ -62,6 +65,7 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
   // Bumped on every active-profile change so in-flight work can tell that the
   // profile it started for is gone, even after a switch back (A → B → A).
   int _profileGeneration = 0;
+  ValueListenable<int>? _browsingIdentity;
   int? _availableProfileCount;
   final Set<String> _legacyWatchActionsAdoptedForProfiles = <String>{};
 
@@ -73,8 +77,15 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
   /// 2. MediaBrowser's fixed [MediaServerClient.watchedThreshold] (0.9)
   /// 3. Cached value in SettingsService (mirrored by PlexClient.fetchServerPrefs)
   /// 4. Default 90%
-  double getWatchedThreshold(ServerId serverId) {
-    final client = _serverManager.getClient(serverId);
+  double getWatchedThreshold(ServerId serverId, {String? clientScopeId}) {
+    final client = clientScopeId == null
+        ? _serverManager.getClient(serverId)
+        : _serverManager.getClientByScope(clientScopeId);
+    if (client == null &&
+        clientScopeId != null &&
+        isJellyfinUserScopeId(serverId: serverId, cacheServerId: clientScopeId)) {
+      return 0.9;
+    }
     if (client is PlexClient && client.serverPrefs.isNotEmpty) {
       return client.watchedThreshold;
     }
@@ -128,30 +139,29 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
     if (event.changeType != WatchStateChangeType.watched && event.changeType != WatchStateChangeType.unwatched) {
       return;
     }
-    unawaited(
-      _discardQueuedProgress(
-        ServerId(event.serverId),
-        event.itemId,
-        beforeRevision: _offlineActionRevision(event.patchId),
-      ),
-    );
+    // A queued manual mark already purged its owner's progress in the insert
+    // transaction. This broadcast may arrive after a profile switch.
+    if (event.patchId?.value.startsWith('o:') == true) return;
+    unawaited(_discardQueuedProgress(event.serverId, event.itemId, event.cacheServerId));
   }
 
-  int? _offlineActionRevision(WatchPatchId? patchId) {
-    final value = patchId?.value;
-    if (value == null || !value.startsWith('o:')) return null;
-    final separator = value.lastIndexOf(':');
-    return separator < 2 ? null : int.tryParse(value.substring(separator + 1));
-  }
+  OfflineWatchOwner watchOwner(ServerId serverId) => (
+    profileId: _activeProfileId,
+    generation: _profileGeneration,
+    clientScopeId: _serverManager.selectedMediaBrowserAccount(serverId) ?? _activeClientScopeIdForServer(serverId),
+  );
 
-  Future<void> _discardQueuedProgress(ServerId serverId, String itemId, {int? beforeRevision}) async {
+  Future<void> _discardQueuedProgress(ServerId serverId, String itemId, String? eventScope) async {
+    final owner = watchOwner(serverId);
+    if (eventScope != null && eventScope != serverId && eventScope != owner.clientScopeId) return;
     try {
+      final scopeId = await _clientScopeIdForItem(serverId, itemId, owner);
+      if (owner != watchOwner(serverId) || (owner.clientScopeId != null && scopeId == null)) return;
       final removed = await _database.deleteQueuedProgressForItem(
-        profileId: _activeProfileId,
+        profileId: owner.profileId,
         serverId: serverId,
-        clientScopeId: await _clientScopeIdForItem(serverId, itemId),
+        clientScopeId: scopeId,
         ratingKey: itemId,
-        beforeRevision: beforeRevision,
       );
       if (removed == 0) return;
       appLogger.d('Dropped $removed superseded queued progress action(s) for $serverId:$itemId');
@@ -163,6 +173,19 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
 
   /// Whether a sync is currently in progress
   bool get isSyncing => _isSyncing;
+
+  void bindBrowsingIdentity(ValueListenable<int> identity) {
+    if (identical(_browsingIdentity, identity)) return;
+    _browsingIdentity?.removeListener(_resetAccountSession);
+    _browsingIdentity = identity..addListener(_resetAccountSession);
+  }
+
+  void _resetAccountSession() {
+    _profileGeneration++;
+    _hasPerformedStartupSync = false;
+    _lastSyncTime = null;
+    safeNotifyListeners();
+  }
 
   void setActiveProfileId(String? profileId, {int? availableProfileCount}) {
     if (profileId != _activeProfileId) {
@@ -317,63 +340,108 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
   /// The `ratingKey:` parameter on the underlying `_database` calls is
   /// preserved as the on-disk column name; the in-memory parameter renamed
   /// here is just the API-level identifier.
-  Future<QueuedOfflineWatchAction> queueProgressUpdate({
+  Future<QueuedOfflineWatchAction?> queueProgressUpdate({
     required ServerId serverId,
     required String itemId,
     required int viewOffset,
     required int? duration,
+    OfflineWatchOwner? owner,
   }) async {
-    final shouldMarkWatched =
-        duration != null && isWatchedByProgress(viewOffset, duration, serverId: ServerId(serverId));
-    final clientScopeId = await _clientScopeIdForItem(ServerId(serverId), itemId);
-    final profileId = _activeProfileId;
-
-    final queued = await _database.upsertProgressAction(
-      profileId: profileId,
-      serverId: serverId,
-      clientScopeId: clientScopeId,
-      ratingKey: itemId,
-      viewOffset: viewOffset,
-      duration: duration,
-      shouldMarkWatched: shouldMarkWatched,
+    final captured = owner ?? watchOwner(serverId);
+    final result = await _queueForOwner(
+      serverId,
+      itemId,
+      captured,
+      (scope) => _database.upsertProgressAction(
+        profileId: captured.profileId,
+        serverId: serverId,
+        clientScopeId: scope,
+        ratingKey: itemId,
+        viewOffset: viewOffset,
+        duration: duration,
+        shouldMarkWatched:
+            duration != null &&
+            isWatchedProgress(
+              positionMs: viewOffset,
+              durationMs: duration,
+              threshold: getWatchedThreshold(serverId, clientScopeId: scope),
+            ),
+      ),
     );
-
-    final durationLabel = duration == null ? 'unknown' : '${(duration / 1000).toStringAsFixed(0)}s';
-    final percentLabel = duration == null || duration <= 0
-        ? 'unknown'
-        : '${((viewOffset / duration) * 100).toStringAsFixed(1)}%';
-    appLogger.d(
-      'Queued offline progress: $serverId:$itemId at ${(viewOffset / 1000).toStringAsFixed(0)}s / $durationLabel ($percentLabel)',
-    );
-
-    safeNotifyListeners();
-    return (clientScopeId: clientScopeId, profileId: profileId, rowId: queued.rowId, revision: queued.revision);
+    if (result != null) safeNotifyListeners();
+    return result;
   }
 
-  Future<QueuedOfflineWatchAction> queueMarkWatched({required ServerId serverId, required String itemId}) =>
-      _queueWatchStatusAction(serverId: serverId, itemId: itemId, actionType: OfflineActionType.watched.id);
+  Future<QueuedOfflineWatchAction?> _queueForOwner(
+    ServerId serverId,
+    String itemId,
+    OfflineWatchOwner owner,
+    Future<({int rowId, int revision})> Function(String?) write, {
+    bool requireCurrent = false,
+  }) {
+    return _database.pendingWatchTransaction(() async {
+      final scope = await _clientScopeIdForItem(serverId, itemId, owner);
+      if (scope == null &&
+          (owner.clientScopeId != null || await JellyfinCacheResolver(_database).hasMediaBrowserMachine(serverId))) {
+        return null;
+      }
+      if (scope == null) {
+        final download = await _database.getDownloadedMedia(buildGlobalKey(serverId, itemId));
+        if (download?.clientScopeId case final source?
+            when isJellyfinUserScopeId(serverId: serverId, cacheServerId: source)) {
+          return null;
+        }
+      }
+      if (requireCurrent && owner != watchOwner(serverId)) return null;
+      final row = await write(scope);
+      return (profileId: owner.profileId, clientScopeId: scope, rowId: row.rowId, revision: row.revision);
+    });
+  }
 
-  Future<QueuedOfflineWatchAction> queueMarkUnwatched({required ServerId serverId, required String itemId}) =>
-      _queueWatchStatusAction(serverId: serverId, itemId: itemId, actionType: OfflineActionType.unwatched.id);
+  Future<QueuedOfflineWatchAction?> queueMarkWatched({
+    required ServerId serverId,
+    required String itemId,
+    OfflineWatchOwner? owner,
+  }) => _queueWatchStatusAction(
+    serverId: serverId,
+    itemId: itemId,
+    actionType: OfflineActionType.watched.id,
+    owner: owner ?? watchOwner(serverId),
+  );
 
-  Future<QueuedOfflineWatchAction> _queueWatchStatusAction({
+  Future<QueuedOfflineWatchAction?> queueMarkUnwatched({
+    required ServerId serverId,
+    required String itemId,
+    OfflineWatchOwner? owner,
+  }) => _queueWatchStatusAction(
+    serverId: serverId,
+    itemId: itemId,
+    actionType: OfflineActionType.unwatched.id,
+    owner: owner ?? watchOwner(serverId),
+  );
+
+  Future<QueuedOfflineWatchAction?> _queueWatchStatusAction({
     required ServerId serverId,
     required String itemId,
     required String actionType,
+    required OfflineWatchOwner owner,
   }) async {
-    final clientScopeId = await _clientScopeIdForItem(ServerId(serverId), itemId);
-    final profileId = _activeProfileId;
-    final queued = await _database.insertWatchAction(
-      profileId: profileId,
-      serverId: serverId,
-      clientScopeId: clientScopeId,
-      ratingKey: itemId,
-      actionType: actionType,
+    final result = await _queueForOwner(
+      serverId,
+      itemId,
+      owner,
+      (scope) => _database.insertWatchAction(
+        profileId: owner.profileId,
+        serverId: serverId,
+        clientScopeId: scope,
+        ratingKey: itemId,
+        actionType: actionType,
+      ),
+      requireCurrent: true,
     );
-
-    appLogger.d('Queued offline mark $actionType: $serverId:$itemId');
+    if (result == null || owner != watchOwner(serverId)) return null;
     safeNotifyListeners();
-    return (clientScopeId: clientScopeId, profileId: profileId, rowId: queued.rowId, revision: queued.revision);
+    return result;
   }
 
   /// Check if an item should be considered watched based on progress percentage.
@@ -390,14 +458,14 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
   /// - `null` if no local watched/unwatched action exists (use cached server data)
   Future<bool?> getLocalWatchStatus(String globalKey, {String? clientScopeId}) async {
     await _adoptLegacyWatchActionsForActiveProfile();
-    final expectedScope = clientScopeId ?? _activeClientScopeIdForGlobalKey(globalKey);
+    final expectedScope = clientScopeId ?? await _visibleScopeForKey(globalKey);
     final profileId = _activeProfileId;
     final actions = await _database.getWatchActionsForKey(
       globalKey,
       profileId: profileId,
       filterProfile: profileId != null,
       clientScopeId: expectedScope,
-      filterClientScope: expectedScope != null,
+      filterClientScope: true,
     );
     return WatchStateResolver.fromActions(actions).isWatched;
   }
@@ -413,7 +481,7 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
     if (globalKeys.isEmpty) return {};
     await _adoptLegacyWatchActionsForActiveProfile();
 
-    final scopes = clientScopeIdsByGlobalKey ?? _activeClientScopeIdsForGlobalKeys(globalKeys);
+    final scopes = clientScopeIdsByGlobalKey ?? await _visibleScopesForKeys(globalKeys);
     final profileId = _activeProfileId;
     final actions = await _database.getWatchActionsForKeys(
       globalKeys,
@@ -436,14 +504,14 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
   /// watched/unwatched actions clear resume by resolving to a zero offset.
   Future<int?> getLocalViewOffset(String globalKey, {String? clientScopeId}) async {
     await _adoptLegacyWatchActionsForActiveProfile();
-    final expectedScope = clientScopeId ?? _activeClientScopeIdForGlobalKey(globalKey);
+    final expectedScope = clientScopeId ?? await _visibleScopeForKey(globalKey);
     final profileId = _activeProfileId;
     final actions = await _database.getWatchActionsForKey(
       globalKey,
       profileId: profileId,
       filterProfile: profileId != null,
       clientScopeId: expectedScope,
-      filterClientScope: expectedScope != null,
+      filterClientScope: true,
     );
     final snapshot = WatchStateResolver.fromActions(actions);
     final offset = snapshot.hasViewOffsetMs ? snapshot.viewOffsetMs : null;
@@ -474,6 +542,7 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
     try {
       await _adoptLegacyWatchActionsForActiveProfile();
       final profileId = _activeProfileId;
+      final generation = _profileGeneration;
       if (profileId == null || profileId.isEmpty) {
         // No active profile: dropping the filter would replay EVERY
         // profile's queued actions through whatever clients happen to be
@@ -491,7 +560,7 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
       appLogger.i('Syncing ${pendingActions.length} pending watch actions');
 
       for (final action in pendingActions) {
-        if (_activeProfileId != profileId) {
+        if (generation != _profileGeneration) {
           // A profile switch mid-loop rebinds server clients to the NEW
           // user's tokens under the same server ids — replaying the rest
           // would write this profile's watch history to another account.
@@ -509,7 +578,9 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
 
         final synced = await _withOnlineClientForAction(action, (client, clientScopeId) async {
           try {
-            final result = await _syncAction(client, action, clientScopeId: clientScopeId);
+            if (generation != _profileGeneration) return;
+            final result = await _syncAction(client, action, clientScopeId: clientScopeId, generation: generation);
+            if (result == null) return;
             if (!result.persisted) {
               // The write did not land — MediaBrowser drops a stop for a
               // session its Started never opened. Leave the row queued and
@@ -523,6 +594,7 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
               appLogger.d('Synced action ${action.id} revision ${action.updatedAt}; a newer revision remains queued');
               return;
             }
+            if (generation != _profileGeneration) return;
             WatchPatchPromotionNotifier().promote(
               WatchPatchId.offlineAction(profileId: result.profileId, rowId: result.rowId, revision: result.revision),
             );
@@ -543,24 +615,33 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
     }
   }
 
-  Future<String?> _clientScopeIdForItem(ServerId serverId, String itemId) async {
+  Future<String?> _clientScopeIdForItem(ServerId serverId, String itemId, OfflineWatchOwner owner) async {
     // A downloaded row's clientScopeId is a cache/source hint, not an owner.
     // Offline watch actions are user-owned, so a new local action follows the
     // currently active scoped client. Once queued, _clientForAction replays
     // that exact scope even if the active user changes later.
-    final client = _serverManager.getClient(serverId);
-    final activeScopeId = resolveActiveClientScopeId(serverId: serverId, cacheServerId: client?.cacheServerId);
-    if (activeScopeId != null) return activeScopeId;
-    final download = await _database.getDownloadedMedia(buildGlobalKey(ServerId(serverId), itemId));
+    final profileId = owner.profileId;
+    final resolver = JellyfinCacheResolver(_database);
+    final explicit = owner.clientScopeId;
+    if (explicit != null) {
+      if (isJellyfinUserScopeId(serverId: serverId, cacheServerId: explicit)) {
+        return profileId == null ? null : resolver.findProfileScopeId(explicit, profileId);
+      }
+      return explicit;
+    }
+    if (profileId != null) {
+      final persisted = await resolver.findProfileScopeId(serverId, profileId);
+      if (persisted != null || await resolver.hasMediaBrowserMachine(serverId)) return persisted;
+    }
+    final download = await _database.getDownloadedMedia(buildGlobalKey(serverId, itemId));
     final downloadedScope = resolveActiveClientScopeId(serverId: serverId, cacheServerId: download?.clientScopeId);
-    final profileId = _activeProfileId;
     if (downloadedScope != null && isPlexProfileScopeId(downloadedScope) && profileId != null && profileId.isNotEmpty) {
       return buildPlexProfileScopeId(serverId: serverId, profileId: profileId);
     }
-    return downloadedScope;
+    return null;
   }
 
-  Future<({MediaServerClient client, String? clientScopeId})?> _clientForAction(OfflineWatchProgressItem action) async {
+  ({MediaServerClient client, String? clientScopeId})? _clientForAction(OfflineWatchProgressItem action) {
     final scopeId = resolveActiveClientScopeId(
       serverId: ServerId(action.serverId),
       cacheServerId: action.clientScopeId,
@@ -585,7 +666,12 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
     OfflineWatchProgressItem action,
     Future<void> Function(MediaServerClient client, String? clientScopeId) callback,
   ) async {
-    final resolved = await _clientForAction(action);
+    final account = action.clientScopeId;
+    if (account != null && isJellyfinUserScopeId(serverId: ServerId(action.serverId), cacheServerId: account)) {
+      final authorized = await JellyfinCacheResolver(_database).findProfileScopeId(account, action.profileId ?? '');
+      if (authorized != account) return false;
+    }
+    final resolved = _clientForAction(action);
     if (resolved == null) {
       appLogger.d('No client for server ${action.serverId} scope ${action.clientScopeId}, skipping');
       return false;
@@ -600,19 +686,27 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
     return true;
   }
 
-  Map<String, String?> _activeClientScopeIdsForGlobalKeys(Set<String> globalKeys) {
+  Future<Map<String, String?>> _visibleScopesForKeys(Set<String> globalKeys) async {
+    final byServer = <ServerId, String?>{};
     final scopes = <String, String?>{};
-    for (final globalKey in globalKeys) {
-      final scopeId = _activeClientScopeIdForGlobalKey(globalKey);
-      if (scopeId != null) scopes[globalKey] = scopeId;
+    for (final key in globalKeys) {
+      final serverId = parseGlobalKey(key)?.serverId;
+      if (serverId == null) continue;
+      if (!byServer.containsKey(serverId)) byServer[serverId] = await _visibleScopeForKey(key);
+      scopes[key] = byServer[serverId];
     }
     return scopes;
   }
 
-  String? _activeClientScopeIdForGlobalKey(String globalKey) {
-    final parsed = parseGlobalKey(globalKey);
-    if (parsed == null) return null;
-    return _activeClientScopeIdForServer(parsed.serverId);
+  Future<String?> _visibleScopeForKey(String globalKey) async {
+    final serverId = parseGlobalKey(globalKey)?.serverId;
+    if (serverId == null) return null;
+    final profileId = _activeProfileId;
+    final resolver = JellyfinCacheResolver(_database);
+    if (profileId != null && await resolver.hasMediaBrowserMachine(serverId)) {
+      return resolver.findProfileScopeId(serverId, profileId);
+    }
+    return _activeClientScopeIdForServer(serverId);
   }
 
   String? _activeClientScopeIdForServer(ServerId serverId) {
@@ -651,11 +745,19 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
   /// Uses the neutral [MediaServerClient] surface so Jellyfin's
   /// `/UserPlayedItems/{id}` and `/Sessions/Playing*` endpoints receive
   /// the same queued state Plex's `/:/scrobble` and `/:/timeline` do.
-  Future<_OfflineWatchReplayResult> _syncAction(
+  Future<_OfflineWatchReplayResult?> _syncAction(
     MediaServerClient client,
     OfflineWatchProgressItem action, {
     required String? clientScopeId,
+    required int generation,
   }) async {
+    final trackers = TrackerCoordinator.instance;
+    final trackerGeneration = trackers.generationForProfile(action.profileId);
+    bool canReportToTrackers() =>
+        generation == _profileGeneration &&
+        trackerGeneration != null &&
+        trackerGeneration == trackers.generationForProfile(action.profileId);
+
     // Fetch metadata so tracker writes get enough context — external ids,
     // parent chain and library section. Best-effort: a missed metadata fetch
     // falls back to a minimal item while the server write still proceeds.
@@ -671,6 +773,7 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
         // Fall through to the synthetic item below.
       }
     }
+    if (generation != _profileGeneration) return null;
     item ??= MediaItem(
       id: action.ratingKey,
       backend: client.backend,
@@ -683,13 +786,13 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
       case 'watched':
         await client.markWatched(item);
         persisted = true;
-        await TrackerCoordinator.instance.markWatched(item, client);
+        if (canReportToTrackers()) await trackers.markWatched(item, client);
         break;
 
       case 'unwatched':
         await client.markUnwatched(item);
         persisted = true;
-        await TrackerCoordinator.instance.markUnwatched(item, client);
+        if (canReportToTrackers()) await trackers.markUnwatched(item, client);
         break;
 
       case 'progress':
@@ -717,6 +820,7 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
               appLogger.d('Offline progress: started call failed (continuing)', error: e);
             }
           }
+          if (generation != _profileGeneration) return null;
           await client.reportPlaybackStopped(
             itemId: action.ratingKey,
             position: position,
@@ -733,10 +837,11 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
           // Plex still needs the explicit transport call, but replay must not
           // emit another semantic event for an action already emitted offline.
           if (!client.marksWatchedOnPlaybackStopped) {
+            if (generation != _profileGeneration) return null;
             await client.markWatched(item);
             persisted = true;
           }
-          await TrackerCoordinator.instance.markWatched(item, client);
+          if (canReportToTrackers()) await trackers.markWatched(item, client);
         }
         break;
     }
@@ -869,7 +974,16 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
       }
 
       await _database.adoptLegacyDownloadsForProfile(profileId);
-      final ownedKeys = await _database.getDownloadOwnerKeysForProfile(profileId);
+      final selectedScopes = <ServerId, String?>{};
+      final ownedKeys = await _database.getVisibleDownloadKeys(profileId, (id) async {
+        final resolver = JellyfinCacheResolver(_database);
+        final scope = await resolver.hasMediaBrowserMachine(id)
+            ? await resolver.findProfileScopeId(id, profileId)
+            : _activeClientScopeIdForServer(id);
+        selectedScopes[id] = scope;
+        return scope;
+      });
+      if (isStale()) return;
       if (ownedKeys.isEmpty) {
         appLogger.d('No active-profile downloads to sync watch states for');
         return;
@@ -897,10 +1011,7 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
       final nonEpisodeItems = <({ServerId serverId, String? clientScopeId}), List<String>>{};
 
       for (final item in downloadedItems) {
-        final scope = (
-          serverId: ServerId(item.serverId),
-          clientScopeId: _activeClientScopeIdForServer(ServerId(item.serverId)),
-        );
+        final scope = (serverId: ServerId(item.serverId), clientScopeId: selectedScopes[ServerId(item.serverId)]);
         if (item.type == 'episode' && item.parentRatingKey != null) {
           // Group episodes by server and season for batch fetching
           episodesByScopeAndSeason
@@ -1002,6 +1113,7 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
 
   @override
   void dispose() {
+    _browsingIdentity?.removeListener(_resetAccountSession);
     _watchStateSubscription?.cancel();
     _watchStateSubscription = null;
     if (_offlineModeSource != null && _offlineModeListener != null) {

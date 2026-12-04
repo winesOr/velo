@@ -12,6 +12,10 @@ import '../../profiles/profile_registry.dart';
 import '../../services/storage_service.dart';
 import '../../utils/app_logger.dart';
 
+class MediaBrowserSignInConflict extends StateError {
+  MediaBrowserSignInConflict() : super('The saved account changed during sign-in');
+}
+
 /// Durably provision a freshly-authenticated [connection] and its optional
 /// [bindToProfile] ownership row.
 ///
@@ -30,6 +34,7 @@ Future<void> persistAndBindConnection({
   required Connection connection,
   required ProfileConnection? bindToProfile,
   Profile? firstRunProfile,
+  JellyfinConnection? replacingSharedDeviceOf,
 }) async {
   final db = context.read<AppDatabase>();
   final profiles = context.read<ProfileRegistry>();
@@ -39,17 +44,31 @@ Future<void> persistAndBindConnection({
   final storage = context.read<StorageService>();
 
   final priorActiveProfileId = storage.getActiveProfileId();
-  final priorConnection = await connections.get(connection.id);
-
-  await db.runIdentityMutation(
+  final priorConnection = await db.runIdentityMutation(
     () => db.transaction(() async {
+      final existing = await connections.get(connection.id);
+      if (connection is JellyfinConnection &&
+          existing != null &&
+          (existing is! JellyfinConnection ||
+              existing.dialect != connection.dialect ||
+              existing.accountScopeId != connection.accountScopeId ||
+              (existing.deviceId.isNotEmpty &&
+                  existing.deviceId != connection.deviceId &&
+                  replacingSharedDeviceOf == null))) {
+        // Another sign-in may have established the account's device between
+        // the server's authentication response and this transaction.
+        throw MediaBrowserSignInConflict();
+      }
       if (firstRunProfile != null) {
         await profiles.upsert(firstRunProfile);
       }
-      await connections.upsert(connection);
+      // Rotation of a legacy shared installation id is allowed only if the
+      // authenticated row still matches the snapshot checked during login.
+      await connections.upsert(connection, expected: replacingSharedDeviceOf);
       if (bindToProfile != null) {
         await profileConnections.upsert(bindToProfile);
       }
+      return existing;
     }),
   );
 

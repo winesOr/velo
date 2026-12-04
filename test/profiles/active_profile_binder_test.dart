@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:plezy/media/ids.dart';
+import 'package:plezy/media/media_server_client.dart';
 import 'dart:convert';
 
 import 'package:drift/native.dart';
@@ -29,6 +30,7 @@ import 'package:plezy/utils/media_server_http_client.dart';
 import 'package:plezy/utils/media_server_timeouts.dart';
 
 import '../test_helpers/multi_server_fixtures.dart';
+import '../test_helpers/backend_client_fixtures.dart';
 import '../test_helpers/prefs.dart';
 
 /// Poll [condition] until it holds, failing after [timeout]. Used to observe
@@ -40,6 +42,23 @@ Future<void> pumpUntil(Future<bool> Function() condition, {Duration timeout = co
       fail('condition not met within $timeout');
     }
     await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+}
+
+class _ObservedTokenRegistry extends ProfileConnectionRegistry {
+  _ObservedTokenRegistry(super.db);
+  final cleared = Completer<bool>();
+
+  @override
+  Future<bool> clearRejectedToken(
+    String profileId,
+    String connectionId,
+    String rejected, {
+    required bool Function() isCurrent,
+  }) async {
+    final changed = await super.clearRejectedToken(profileId, connectionId, rejected, isCurrent: isCurrent);
+    cleared.complete(changed);
+    return changed;
   }
 }
 
@@ -108,6 +127,38 @@ void main() {
     await activeProfile.initialize();
     return profile;
   }
+
+  test('a profile publishes its selected Emby user and keeps another Jellyfin machine online', () async {
+    final profile = await createActiveLocalProfile('household');
+    final a = testEmbyConnection(machineId: 'home', userId: 'a', deviceId: 'a-device');
+    final b = testEmbyConnection(machineId: 'home', userId: 'b', deviceId: 'b-device');
+    final other = testJellyfinConnection(machineId: 'other');
+    for (final connection in [a, b, other]) {
+      await connections.upsert(connection);
+      await profileConnections.upsert(
+        ProfileConnection(profileId: profile.id, connectionId: connection.id, userIdentifier: connection.userId),
+      );
+      manager.debugRegisterJellyfinClientForTesting(
+        testJellyfinClient(
+          connection: connection,
+          handler: (_) async => http.Response('{}', 200, headers: {'content-type': 'application/json'}),
+        ),
+      );
+    }
+    await binder.rebindActive();
+    expect(manager.getClient(ServerId('home'))?.cacheServerId, a.id);
+    expect(multiServerProvider.onlineServerIds, unorderedEquals(['home', 'other']));
+    await binder.selectMediaBrowserAccount(profile.id, b.id);
+    expect(manager.getClient(ServerId('home'))?.cacheServerId, b.id);
+    expect(manager.getClientByScope(a.id), isNotNull);
+    expect(multiServerProvider.onlineServerIds, unorderedEquals(['home', 'other']));
+    expect(
+      (await profileConnections.listForProfile(
+        profile.id,
+      )).where((row) => row.isSelectedForServer).map((row) => row.connectionId),
+      unorderedEquals([b.id, other.id]),
+    );
+  });
 
   test('local profile with no connections binds successfully with empty visibility', () async {
     final profile = Profile.local(id: 'local-owner', displayName: 'Owner', createdAt: DateTime(2026, 1, 1));
@@ -678,6 +729,25 @@ void main() {
       await pumpUntil(() async => manager.authErrorServerIds.contains('srv-1'));
       // No second connect pass was attempted with the rejected token.
       expect(prepared.manager.refreshCalls, 1);
+    });
+
+    test('a delayed Plex refusal preserves a newer token and its healthy binding', () async {
+      final release = Completer<void>();
+      final observed = _ObservedTokenRegistry(db);
+      profileConnections = observed;
+      final prepared = await preparePlexHomeBind(
+        protected: true,
+        httpClient: MockClient((_) async {
+          await release.future;
+          return http.Response('{}', 403);
+        }),
+      );
+      await binder.rebindActive();
+      await observed.recordToken(prepared.profileId, 'plex.account', 'rotated');
+      release.complete();
+      expect(await observed.cleared.future, isFalse);
+      expect((await observed.get(prepared.profileId, 'plex.account'))?.userToken, 'rotated');
+      expect(prepared.manager.authErrorServerIds, isEmpty);
     });
 
     test('optimistic cached bind settles without waiting for the resource refresh, then reconciles', () async {

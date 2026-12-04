@@ -71,10 +71,12 @@ class ExternalPlayerService {
     MediaItem? metadata,
     MediaServerClient? client,
     OfflineWatchSyncService? offlineWatchService,
+    OfflineWatchOwner? watchOwner,
     int mediaIndex = 0,
     String? mediaSourceId,
     String? videoUrl,
     bool Function()? isLaunchCurrent,
+    bool Function()? canReportProgress,
     VoidCallback? onHandoffPending,
     VoidCallback? onLaunched,
   }) async {
@@ -133,8 +135,9 @@ class ExternalPlayerService {
         return false;
       }
 
-      // On Android, always use native intent to avoid url_launcher opening in browser
-      if (Platform.isAndroid && context.mounted) {
+      // Custom schemes build their own player URL. Other Android players
+      // receive the stream and sidecars through our native video intent.
+      if (Platform.isAndroid && player.usesAndroidVideoIntent && context.mounted) {
         // A downloaded copy's subtitles are the sidecar files saved with it.
         if (videoUrl != null && metadata != null) {
           subtitles = await _downloadedSubtitles(
@@ -143,6 +146,7 @@ class ExternalPlayerService {
             metadata: metadata,
             client: client,
             mediaIndex: mediaIndex,
+            watchOwner: watchOwner,
           );
           if (!context.mounted || !current()) return false;
         }
@@ -156,15 +160,16 @@ class ExternalPlayerService {
           subtitles: subtitles,
         );
         if (launchResult.launched && current()) onLaunched?.call();
-        if (launchResult.launched && metadata != null && current()) {
+        if (launchResult.launched && metadata != null && (canReportProgress?.call() ?? current())) {
           await _reportAndroidExternalProgress(
             launchResult,
             metadata: metadata,
             client: client,
             offlineWatchService: offlineWatchService,
+            watchOwner: watchOwner,
             mediaSourceId: mediaSourceId,
             partTimeline: partTimeline,
-            isLaunchCurrent: current,
+            isLaunchCurrent: canReportProgress ?? current,
           );
         }
         return launchResult.launched;
@@ -196,12 +201,15 @@ class ExternalPlayerService {
     required MediaItem metadata,
     required MediaServerClient? client,
     required int mediaIndex,
+    required OfflineWatchOwner? watchOwner,
   }) async {
     final videoPath = videoUrl.startsWith('file://') ? videoUrl.substring('file://'.length) : videoUrl;
     try {
       final sidecars = await PlaybackInitializationService(
         client: client,
         database: database,
+        activeProfileId: watchOwner?.profileId,
+        clientScopeId: watchOwner?.clientScopeId,
       ).discoverDownloadedSubtitles(metadata, videoPath: videoPath, mediaIndex: mediaIndex);
       return [for (final sidecar in sidecars) sidecar.track];
     } catch (e, stackTrace) {
@@ -264,6 +272,7 @@ class ExternalPlayerService {
     required MediaItem metadata,
     required MediaServerClient? client,
     OfflineWatchSyncService? offlineWatchService,
+    OfflineWatchOwner? watchOwner,
     String? mediaSourceId,
     MediaPartTimeline? partTimeline,
     bool Function()? isLaunchCurrent,
@@ -294,7 +303,13 @@ class ExternalPlayerService {
     final position = Duration(milliseconds: positionMs);
     final duration = durationMs == null ? null : Duration(milliseconds: durationMs);
     if (client == null) {
-      await _queueExternalProgress(metadata, offlineWatchService, position: position, duration: duration);
+      await _queueExternalProgress(
+        metadata,
+        offlineWatchService,
+        owner: watchOwner,
+        position: position,
+        duration: duration,
+      );
       return;
     }
 
@@ -323,7 +338,13 @@ class ExternalPlayerService {
     } catch (e) {
       appLogger.w('Failed to sync external player progress for ${metadata.id}', error: e);
       if (!current()) return;
-      await _queueExternalProgress(metadata, offlineWatchService, position: position, duration: duration);
+      await _queueExternalProgress(
+        metadata,
+        offlineWatchService,
+        owner: watchOwner,
+        position: position,
+        duration: duration,
+      );
       return;
     }
 
@@ -369,6 +390,7 @@ class ExternalPlayerService {
     required MediaItem metadata,
     required MediaServerClient? client,
     OfflineWatchSyncService? offlineWatchService,
+    OfflineWatchOwner? watchOwner,
     String? mediaSourceId,
     MediaPartTimeline? partTimeline,
   }) {
@@ -383,6 +405,7 @@ class ExternalPlayerService {
       metadata: metadata,
       client: client,
       offlineWatchService: offlineWatchService,
+      watchOwner: watchOwner,
       mediaSourceId: mediaSourceId,
       partTimeline: partTimeline,
     );
@@ -391,12 +414,14 @@ class ExternalPlayerService {
   static Future<void> _queueExternalProgress(
     MediaItem metadata,
     OfflineWatchSyncService? offlineWatchService, {
+    required OfflineWatchOwner? owner,
     required Duration position,
     required Duration? duration,
   }) async {
     final serverId = metadata.serverId;
     if (offlineWatchService == null || serverId == null) return;
     await offlineWatchService.queueProgressUpdate(
+      owner: owner,
       serverId: ServerId(serverId),
       itemId: metadata.id,
       viewOffset: duration == null

@@ -288,7 +288,10 @@ class _ProfileSessionScreenState extends State<ProfileSessionScreen> {
                   );
                 },
               ),
-              ChangeNotifierProvider(create: (context) => PlaybackStateProvider()),
+              ChangeNotifierProvider(
+                create: (context) =>
+                    PlaybackStateProvider(browsingIdentity: context.read<MultiServerProvider>().browsingIdentity),
+              ),
               // Profile-session scope so a profile switch tears the music
               // session down (dispose stops playback + releases the audio
               // core).
@@ -361,16 +364,20 @@ class _ProfileSessionNavigatorState extends State<_ProfileSessionNavigator> {
   final _musicRouteObserver = MusicUiRouteObserver();
   final _miniPlayerInsets = MiniPlayerInsetController();
   final _settingsRouteTracker = SettingsRouteTracker();
+  late final ValueNotifier<int> _browsingIdentity;
 
   @override
   void initState() {
     super.initState();
+    _browsingIdentity = context.read<MultiServerProvider>().browsingIdentity;
+    _browsingIdentity.addListener(_settingsRouteTracker.dismissPreviousAccountContent);
     profileNavigationRegistry.attachNavigator(_navigatorKey);
     profileNavigationRegistry.attachMainScaffoldMessenger(_mainScaffoldMessengerKey);
   }
 
   @override
   void dispose() {
+    _browsingIdentity.removeListener(_settingsRouteTracker.dismissPreviousAccountContent);
     profileNavigationRegistry.detachNavigator(_navigatorKey);
     profileNavigationRegistry.detachMainScaffoldMessenger(_mainScaffoldMessengerKey);
     _miniPlayerInsets.dispose();
@@ -446,6 +453,7 @@ class _ProfileSessionNavigatorState extends State<_ProfileSessionNavigator> {
     return MaterialPageRoute<void>(
       settings: settings,
       builder: (context) {
+        final browsingRevision = context.select<MultiServerProvider, int>((servers) => servers.browsingIdentity.value);
         final custom = widget.profileShellBuilder;
         if (custom != null) return custom(context);
         final profile = context.read<ActiveProfileProvider>();
@@ -459,7 +467,11 @@ class _ProfileSessionNavigatorState extends State<_ProfileSessionNavigator> {
               (!widget.isOfflineMode || profile.isStartupIdentityReady) &&
               !needsProfilePrompt &&
               (prefs?.read(SettingsService.startupSection) ?? NavigationTabId.discover) == NavigationTabId.discover,
-          child: MainScreen(isOfflineMode: widget.isOfflineMode, initialPromptHandled: widget.initialPromptHandled),
+          child: MainScreen(
+            browsingRevision: browsingRevision,
+            isOfflineMode: widget.isOfflineMode,
+            initialPromptHandled: widget.initialPromptHandled || browsingRevision != 0,
+          ),
         );
       },
     );

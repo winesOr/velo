@@ -232,6 +232,7 @@ abstract class MediaListPlaybackLauncher {
     required PlaybackStateProvider playbackState,
     required LocalPlayQueue queue,
     required String contextKey,
+    String? clientScopeId,
     bool shuffle = false,
     bool Function()? isCurrent,
     Future<void> Function(MediaItem item)? navigateForTesting,
@@ -250,7 +251,7 @@ abstract class MediaListPlaybackLauncher {
         (context.mounted || navigateForTesting != null);
     final prepared = PlaybackStateProvider();
     try {
-      prepared.setPlaybackFromLocalQueue(queue, contextKey: contextKey);
+      prepared.setPlaybackFromLocalQueue(queue, contextKey: contextKey, clientScopeId: clientScopeId);
       var itemToPlay = prepared.currentQueueItem;
       if (shuffle) {
         final result = await prepared.startShuffledPlayback(isCurrent: current);

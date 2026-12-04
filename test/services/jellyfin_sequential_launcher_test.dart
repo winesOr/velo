@@ -32,6 +32,9 @@ import '../test_helpers/prefs.dart';
 /// `implements JellyfinClient` so existing tests stay backend-tagged.
 class _RecordingJellyfinClient implements JellyfinClient {
   @override
+  String get scopedServerId => 'srv-jf/launcher-account';
+
+  @override
   Object authenticationSessionId = Object();
   final List<MediaItem> playableDescendantsResponse;
   final List<MediaItem> playableFolderDescendantsResponse;

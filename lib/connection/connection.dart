@@ -199,6 +199,9 @@ class JellyfinConnection extends Connection {
   /// Authenticated user id. A UUID on Jellyfin, an opaque hex string on Emby.
   final String userId;
 
+  /// Account namespace, including for legacy rows whose storage id is a bare machine id.
+  String get accountScopeId => '$serverMachineId/$userId';
+
   final String userName;
 
   /// Long-lived access token from `/Users/AuthenticateByName`.
@@ -246,7 +249,7 @@ class JellyfinConnection extends Connection {
   String get displayName => '$userName · $serverName';
 
   @override
-  String get displayLabel => serverName;
+  String get displayLabel => '$serverName · $userName';
 
   @override
   String? get displaySubtitle {

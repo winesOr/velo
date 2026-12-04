@@ -1,9 +1,14 @@
+import 'dart:convert';
+
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:drift/drift.dart' show Variable;
 import '../media/ids.dart';
 
 import '../database/app_database.dart';
 import '../media/media_item.dart';
 import '../media/media_server_client.dart';
+import '../media/media_version_preference.dart';
+import '../utils/media_version_resolver.dart';
 import '../models/download_models.dart';
 import '../utils/app_logger.dart';
 import '../utils/content_utils.dart';
@@ -24,6 +29,55 @@ class SyncRuleFilter {
 
 typedef AssociateSyncRuleDownload = Future<void> Function(SyncRuleItem rule, String downloadGlobalKey);
 typedef QueueSyncRuleDownload = Future<bool> Function(MediaItem item, MediaServerClient client, {int mediaIndex});
+
+/// Store optional edition metadata alongside its rule. Both writes share the
+/// rule transaction and SQLite removes the preference when its rule is deleted.
+extension SyncRuleVersionStore on AppDatabase {
+  Future<void> _ensureVersionTable() => customStatement('''
+    CREATE TABLE IF NOT EXISTS sync_rule_versions (
+      rule_key TEXT PRIMARY KEY REFERENCES sync_rules(global_key)
+        ON DELETE CASCADE ON UPDATE CASCADE DEFERRABLE INITIALLY DEFERRED,
+      media_index INTEGER NOT NULL,
+      preference TEXT NOT NULL
+    )
+  ''');
+
+  Future<void> saveSyncRuleWithVersion({
+    required String globalKey,
+    required MediaVersionPreference? preference,
+    required Future<void> Function() saveRule,
+  }) => transaction(() async {
+    await _ensureVersionTable();
+    // An index-only edit through the rule settings supersedes the previous edition.
+    await customStatement('''
+      CREATE TRIGGER IF NOT EXISTS sync_rule_version_index_changed
+      AFTER UPDATE OF media_index ON sync_rules WHEN NEW.media_index != OLD.media_index
+      BEGIN
+        DELETE FROM sync_rule_versions WHERE rule_key = NEW.global_key AND media_index != NEW.media_index;
+      END
+    ''');
+    if (preference == null) {
+      await customStatement('DELETE FROM sync_rule_versions WHERE rule_key = ?', [globalKey]);
+    } else {
+      await customStatement(
+        'INSERT OR REPLACE INTO sync_rule_versions (rule_key, media_index, preference) VALUES (?, ?, ?)',
+        [globalKey, preference.index, jsonEncode(preference.toJson())],
+      );
+    }
+    // The deferred foreign key allows us to persist the preference first, so
+    // the provider can publish its new rule only after this write succeeds.
+    await saveRule();
+  });
+
+  Future<MediaVersionPreference?> versionForSyncRule(SyncRuleItem rule) async {
+    await _ensureVersionTable();
+    final row = await customSelect(
+      'SELECT preference FROM sync_rule_versions WHERE rule_key = ? AND media_index = ?',
+      variables: [Variable.withString(rule.globalKey), Variable.withInt(rule.mediaIndex)],
+    ).getSingleOrNull();
+    return row == null ? null : MediaVersionPreference.fromJson(jsonDecode(row.read<String>('preference')));
+  }
+}
 
 /// Result of executing a single sync rule.
 class SyncRuleResult {
@@ -205,7 +259,9 @@ class SyncRuleExecutor {
     }
 
     final client = serverManager.getClient(ServerId(rule.serverId));
-    if (client == null || !serverManager.isServerOnline(ServerId(rule.serverId))) {
+    if (client == null ||
+        (client.backend.usesMediaBrowserApi && rule.clientScopeId != client.cacheServerId) ||
+        !serverManager.isServerOnline(ServerId(rule.serverId))) {
       return false;
     }
 
@@ -237,7 +293,9 @@ class SyncRuleExecutor {
     required QueueSyncRuleDownload queueSingleDownload,
   }) async {
     final client = serverManager.getClient(ServerId(rule.serverId));
-    if (client == null || !serverManager.isServerOnline(ServerId(rule.serverId))) {
+    if (client == null ||
+        (client.backend.usesMediaBrowserApi && rule.clientScopeId != client.cacheServerId) ||
+        !serverManager.isServerOnline(ServerId(rule.serverId))) {
       appLogger.d('Skipping sync rule ${rule.globalKey} — server offline or unavailable');
       return null;
     }
@@ -351,6 +409,7 @@ class SyncRuleExecutor {
       return null;
     }
 
+    final preference = await _database.versionForSyncRule(rule);
     int queued = 0;
     for (final ep in unwatchedEpisodes) {
       if (queued >= deficit) break;
@@ -359,7 +418,18 @@ class SyncRuleExecutor {
       if (_isActiveDownload(downloads[gk])) continue;
 
       final episodeWithServer = ep.serverId != null ? ep : ep.copyWith(serverId: rule.serverId);
-      final ok = await queueSingleDownload(episodeWithServer, client, mediaIndex: rule.mediaIndex);
+      var mediaIndex = rule.mediaIndex;
+      var episodeToQueue = episodeWithServer;
+      if (preference != null) {
+        final versions = await resolveMediaVersions(episodeWithServer, client);
+        if (versions.isEmpty) {
+          appLogger.w('Sync rule ${rule.globalKey}: could not resolve versions for ${ep.id}, deferring download');
+          continue;
+        }
+        mediaIndex = preference.resolveIndex(versions) ?? 0;
+        episodeToQueue = episodeWithServer.copyWith(mediaVersions: versions);
+      }
+      final ok = await queueSingleDownload(episodeToQueue, client, mediaIndex: mediaIndex);
       await associateDownload(rule, gk);
       if (ok) {
         queued++;

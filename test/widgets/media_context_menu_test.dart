@@ -650,6 +650,15 @@ void main() {
         ),
         handler: _deleteFlowHandler(
           episodes: [_episodeJson(id: 'ep-2', index: 2, path: '/tv/bb/S01E02-cd1.mkv')],
+          details: {
+            'ep-2': {
+              ..._episodeJson(id: 'ep-2', index: 2, path: null),
+              'MediaSources': [
+                {'Id': 'cd1', 'Path': '/tv/bb/S01E02-cd1.mkv'},
+                {'Id': 'cd2', 'Path': '/tv/bb/S01E02-cd2.mkv'},
+              ],
+            },
+          },
         ),
       );
 

@@ -816,6 +816,30 @@ void main() {
       manager.dispose();
     });
 
+    test('same-machine account change drops libraries and rejects the old in-flight result', () async {
+      final id = ServerId('machine');
+      final gate = Completer<void>();
+      final oldClient = _FakeClient(serverId: id, libraries: [_serverLib(id, 'old', 'Private A')], gate: gate.future);
+      final manager = MultiServerManager()..debugRegisterClientForTesting(oldClient);
+      final multi = testMultiServerProvider(manager);
+      final libraries = LibrariesProvider(multiServer: multi)..initialize(DataAggregationService(manager));
+      addTearDown(() {
+        libraries.dispose();
+        multi.dispose();
+        manager.dispose();
+      });
+      multi.configureMediaBrowserAccounts('p', {id: 'machine/a'}, {'machine/a', 'machine/b'});
+      final pending = libraries.loadLibraries();
+      await Future<void>.delayed(Duration.zero);
+      multi.configureMediaBrowserAccounts('p', {id: 'machine/b'}, {'machine/a', 'machine/b'});
+      gate.complete();
+      await pending;
+      expect(libraries.libraries, isEmpty);
+      manager.debugRegisterClientForTesting(_FakeClient(serverId: id, libraries: [_serverLib(id, 'new', 'Private B')]));
+      await libraries.syncToOnlineServers({id});
+      expect(libraries.libraries.single.title, 'Private B');
+    });
+
     test('online-servers listener is removed on dispose', () {
       final manager = MultiServerManager();
       final multiServer = testMultiServerProvider(manager);

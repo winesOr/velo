@@ -1399,6 +1399,18 @@ class $DownloadOwnersTable extends DownloadOwners
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _ownerScopeKeyMeta = const VerificationMeta(
+    'ownerScopeKey',
+  );
+  @override
+  late final GeneratedColumn<String> ownerScopeKey = GeneratedColumn<String>(
+    'owner_scope_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
   static const VerificationMeta _backendMeta = const VerificationMeta(
     'backend',
   );
@@ -1436,6 +1448,7 @@ class $DownloadOwnersTable extends DownloadOwners
   List<GeneratedColumn> get $columns => [
     profileId,
     globalKey,
+    ownerScopeKey,
     backend,
     clientScopeId,
     createdAt,
@@ -1468,6 +1481,15 @@ class $DownloadOwnersTable extends DownloadOwners
     } else if (isInserting) {
       context.missing(_globalKeyMeta);
     }
+    if (data.containsKey('owner_scope_key')) {
+      context.handle(
+        _ownerScopeKeyMeta,
+        ownerScopeKey.isAcceptableOrUnknown(
+          data['owner_scope_key']!,
+          _ownerScopeKeyMeta,
+        ),
+      );
+    }
     if (data.containsKey('backend')) {
       context.handle(
         _backendMeta,
@@ -1495,7 +1517,7 @@ class $DownloadOwnersTable extends DownloadOwners
   }
 
   @override
-  Set<GeneratedColumn> get $primaryKey => {profileId, globalKey};
+  Set<GeneratedColumn> get $primaryKey => {profileId, ownerScopeKey, globalKey};
   @override
   DownloadOwnerItem map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
@@ -1507,6 +1529,10 @@ class $DownloadOwnersTable extends DownloadOwners
       globalKey: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}global_key'],
+      )!,
+      ownerScopeKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_scope_key'],
       )!,
       backend: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
@@ -1533,12 +1559,14 @@ class DownloadOwnerItem extends DataClass
     implements Insertable<DownloadOwnerItem> {
   final String profileId;
   final String globalKey;
+  final String ownerScopeKey;
   final String? backend;
   final String? clientScopeId;
   final int createdAt;
   const DownloadOwnerItem({
     required this.profileId,
     required this.globalKey,
+    required this.ownerScopeKey,
     this.backend,
     this.clientScopeId,
     required this.createdAt,
@@ -1548,6 +1576,7 @@ class DownloadOwnerItem extends DataClass
     final map = <String, Expression>{};
     map['profile_id'] = Variable<String>(profileId);
     map['global_key'] = Variable<String>(globalKey);
+    map['owner_scope_key'] = Variable<String>(ownerScopeKey);
     if (!nullToAbsent || backend != null) {
       map['backend'] = Variable<String>(backend);
     }
@@ -1562,6 +1591,7 @@ class DownloadOwnerItem extends DataClass
     return DownloadOwnersCompanion(
       profileId: Value(profileId),
       globalKey: Value(globalKey),
+      ownerScopeKey: Value(ownerScopeKey),
       backend: backend == null && nullToAbsent
           ? const Value.absent()
           : Value(backend),
@@ -1580,6 +1610,7 @@ class DownloadOwnerItem extends DataClass
     return DownloadOwnerItem(
       profileId: serializer.fromJson<String>(json['profileId']),
       globalKey: serializer.fromJson<String>(json['globalKey']),
+      ownerScopeKey: serializer.fromJson<String>(json['ownerScopeKey']),
       backend: serializer.fromJson<String?>(json['backend']),
       clientScopeId: serializer.fromJson<String?>(json['clientScopeId']),
       createdAt: serializer.fromJson<int>(json['createdAt']),
@@ -1591,6 +1622,7 @@ class DownloadOwnerItem extends DataClass
     return <String, dynamic>{
       'profileId': serializer.toJson<String>(profileId),
       'globalKey': serializer.toJson<String>(globalKey),
+      'ownerScopeKey': serializer.toJson<String>(ownerScopeKey),
       'backend': serializer.toJson<String?>(backend),
       'clientScopeId': serializer.toJson<String?>(clientScopeId),
       'createdAt': serializer.toJson<int>(createdAt),
@@ -1600,12 +1632,14 @@ class DownloadOwnerItem extends DataClass
   DownloadOwnerItem copyWith({
     String? profileId,
     String? globalKey,
+    String? ownerScopeKey,
     Value<String?> backend = const Value.absent(),
     Value<String?> clientScopeId = const Value.absent(),
     int? createdAt,
   }) => DownloadOwnerItem(
     profileId: profileId ?? this.profileId,
     globalKey: globalKey ?? this.globalKey,
+    ownerScopeKey: ownerScopeKey ?? this.ownerScopeKey,
     backend: backend.present ? backend.value : this.backend,
     clientScopeId: clientScopeId.present
         ? clientScopeId.value
@@ -1616,6 +1650,9 @@ class DownloadOwnerItem extends DataClass
     return DownloadOwnerItem(
       profileId: data.profileId.present ? data.profileId.value : this.profileId,
       globalKey: data.globalKey.present ? data.globalKey.value : this.globalKey,
+      ownerScopeKey: data.ownerScopeKey.present
+          ? data.ownerScopeKey.value
+          : this.ownerScopeKey,
       backend: data.backend.present ? data.backend.value : this.backend,
       clientScopeId: data.clientScopeId.present
           ? data.clientScopeId.value
@@ -1629,6 +1666,7 @@ class DownloadOwnerItem extends DataClass
     return (StringBuffer('DownloadOwnerItem(')
           ..write('profileId: $profileId, ')
           ..write('globalKey: $globalKey, ')
+          ..write('ownerScopeKey: $ownerScopeKey, ')
           ..write('backend: $backend, ')
           ..write('clientScopeId: $clientScopeId, ')
           ..write('createdAt: $createdAt')
@@ -1637,14 +1675,21 @@ class DownloadOwnerItem extends DataClass
   }
 
   @override
-  int get hashCode =>
-      Object.hash(profileId, globalKey, backend, clientScopeId, createdAt);
+  int get hashCode => Object.hash(
+    profileId,
+    globalKey,
+    ownerScopeKey,
+    backend,
+    clientScopeId,
+    createdAt,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is DownloadOwnerItem &&
           other.profileId == this.profileId &&
           other.globalKey == this.globalKey &&
+          other.ownerScopeKey == this.ownerScopeKey &&
           other.backend == this.backend &&
           other.clientScopeId == this.clientScopeId &&
           other.createdAt == this.createdAt);
@@ -1653,6 +1698,7 @@ class DownloadOwnerItem extends DataClass
 class DownloadOwnersCompanion extends UpdateCompanion<DownloadOwnerItem> {
   final Value<String> profileId;
   final Value<String> globalKey;
+  final Value<String> ownerScopeKey;
   final Value<String?> backend;
   final Value<String?> clientScopeId;
   final Value<int> createdAt;
@@ -1660,6 +1706,7 @@ class DownloadOwnersCompanion extends UpdateCompanion<DownloadOwnerItem> {
   const DownloadOwnersCompanion({
     this.profileId = const Value.absent(),
     this.globalKey = const Value.absent(),
+    this.ownerScopeKey = const Value.absent(),
     this.backend = const Value.absent(),
     this.clientScopeId = const Value.absent(),
     this.createdAt = const Value.absent(),
@@ -1668,6 +1715,7 @@ class DownloadOwnersCompanion extends UpdateCompanion<DownloadOwnerItem> {
   DownloadOwnersCompanion.insert({
     required String profileId,
     required String globalKey,
+    this.ownerScopeKey = const Value.absent(),
     this.backend = const Value.absent(),
     this.clientScopeId = const Value.absent(),
     required int createdAt,
@@ -1678,6 +1726,7 @@ class DownloadOwnersCompanion extends UpdateCompanion<DownloadOwnerItem> {
   static Insertable<DownloadOwnerItem> custom({
     Expression<String>? profileId,
     Expression<String>? globalKey,
+    Expression<String>? ownerScopeKey,
     Expression<String>? backend,
     Expression<String>? clientScopeId,
     Expression<int>? createdAt,
@@ -1686,6 +1735,7 @@ class DownloadOwnersCompanion extends UpdateCompanion<DownloadOwnerItem> {
     return RawValuesInsertable({
       if (profileId != null) 'profile_id': profileId,
       if (globalKey != null) 'global_key': globalKey,
+      if (ownerScopeKey != null) 'owner_scope_key': ownerScopeKey,
       if (backend != null) 'backend': backend,
       if (clientScopeId != null) 'client_scope_id': clientScopeId,
       if (createdAt != null) 'created_at': createdAt,
@@ -1696,6 +1746,7 @@ class DownloadOwnersCompanion extends UpdateCompanion<DownloadOwnerItem> {
   DownloadOwnersCompanion copyWith({
     Value<String>? profileId,
     Value<String>? globalKey,
+    Value<String>? ownerScopeKey,
     Value<String?>? backend,
     Value<String?>? clientScopeId,
     Value<int>? createdAt,
@@ -1704,6 +1755,7 @@ class DownloadOwnersCompanion extends UpdateCompanion<DownloadOwnerItem> {
     return DownloadOwnersCompanion(
       profileId: profileId ?? this.profileId,
       globalKey: globalKey ?? this.globalKey,
+      ownerScopeKey: ownerScopeKey ?? this.ownerScopeKey,
       backend: backend ?? this.backend,
       clientScopeId: clientScopeId ?? this.clientScopeId,
       createdAt: createdAt ?? this.createdAt,
@@ -1719,6 +1771,9 @@ class DownloadOwnersCompanion extends UpdateCompanion<DownloadOwnerItem> {
     }
     if (globalKey.present) {
       map['global_key'] = Variable<String>(globalKey.value);
+    }
+    if (ownerScopeKey.present) {
+      map['owner_scope_key'] = Variable<String>(ownerScopeKey.value);
     }
     if (backend.present) {
       map['backend'] = Variable<String>(backend.value);
@@ -1740,6 +1795,7 @@ class DownloadOwnersCompanion extends UpdateCompanion<DownloadOwnerItem> {
     return (StringBuffer('DownloadOwnersCompanion(')
           ..write('profileId: $profileId, ')
           ..write('globalKey: $globalKey, ')
+          ..write('ownerScopeKey: $ownerScopeKey, ')
           ..write('backend: $backend, ')
           ..write('clientScopeId: $clientScopeId, ')
           ..write('createdAt: $createdAt, ')
@@ -3372,6 +3428,17 @@ class $SyncRulesTable extends SyncRules
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
+  static const VerificationMeta _clientScopeIdMeta = const VerificationMeta(
+    'clientScopeId',
+  );
+  @override
+  late final GeneratedColumn<String> clientScopeId = GeneratedColumn<String>(
+    'client_scope_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _serverIdMeta = const VerificationMeta(
     'serverId',
   );
@@ -3523,6 +3590,7 @@ class $SyncRulesTable extends SyncRules
   List<GeneratedColumn> get $columns => [
     id,
     profileId,
+    clientScopeId,
     serverId,
     ratingKey,
     globalKey,
@@ -3555,6 +3623,15 @@ class $SyncRulesTable extends SyncRules
       context.handle(
         _profileIdMeta,
         profileId.isAcceptableOrUnknown(data['profile_id']!, _profileIdMeta),
+      );
+    }
+    if (data.containsKey('client_scope_id')) {
+      context.handle(
+        _clientScopeIdMeta,
+        clientScopeId.isAcceptableOrUnknown(
+          data['client_scope_id']!,
+          _clientScopeIdMeta,
+        ),
       );
     }
     if (data.containsKey('server_id')) {
@@ -3673,6 +3750,10 @@ class $SyncRulesTable extends SyncRules
         DriftSqlType.string,
         data['${effectivePrefix}profile_id'],
       )!,
+      clientScopeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}client_scope_id'],
+      ),
       serverId: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}server_id'],
@@ -3733,6 +3814,7 @@ class $SyncRulesTable extends SyncRules
 class SyncRuleItem extends DataClass implements Insertable<SyncRuleItem> {
   final int id;
   final String profileId;
+  final String? clientScopeId;
   final String serverId;
   final String ratingKey;
   final String globalKey;
@@ -3752,6 +3834,7 @@ class SyncRuleItem extends DataClass implements Insertable<SyncRuleItem> {
   const SyncRuleItem({
     required this.id,
     required this.profileId,
+    this.clientScopeId,
     required this.serverId,
     required this.ratingKey,
     required this.globalKey,
@@ -3770,6 +3853,9 @@ class SyncRuleItem extends DataClass implements Insertable<SyncRuleItem> {
     final map = <String, Expression>{};
     map['id'] = Variable<int>(id);
     map['profile_id'] = Variable<String>(profileId);
+    if (!nullToAbsent || clientScopeId != null) {
+      map['client_scope_id'] = Variable<String>(clientScopeId);
+    }
     map['server_id'] = Variable<String>(serverId);
     map['rating_key'] = Variable<String>(ratingKey);
     map['global_key'] = Variable<String>(globalKey);
@@ -3793,6 +3879,9 @@ class SyncRuleItem extends DataClass implements Insertable<SyncRuleItem> {
     return SyncRulesCompanion(
       id: Value(id),
       profileId: Value(profileId),
+      clientScopeId: clientScopeId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(clientScopeId),
       serverId: Value(serverId),
       ratingKey: Value(ratingKey),
       globalKey: Value(globalKey),
@@ -3818,6 +3907,7 @@ class SyncRuleItem extends DataClass implements Insertable<SyncRuleItem> {
     return SyncRuleItem(
       id: serializer.fromJson<int>(json['id']),
       profileId: serializer.fromJson<String>(json['profileId']),
+      clientScopeId: serializer.fromJson<String?>(json['clientScopeId']),
       serverId: serializer.fromJson<String>(json['serverId']),
       ratingKey: serializer.fromJson<String>(json['ratingKey']),
       globalKey: serializer.fromJson<String>(json['globalKey']),
@@ -3840,6 +3930,7 @@ class SyncRuleItem extends DataClass implements Insertable<SyncRuleItem> {
     return <String, dynamic>{
       'id': serializer.toJson<int>(id),
       'profileId': serializer.toJson<String>(profileId),
+      'clientScopeId': serializer.toJson<String?>(clientScopeId),
       'serverId': serializer.toJson<String>(serverId),
       'ratingKey': serializer.toJson<String>(ratingKey),
       'globalKey': serializer.toJson<String>(globalKey),
@@ -3860,6 +3951,7 @@ class SyncRuleItem extends DataClass implements Insertable<SyncRuleItem> {
   SyncRuleItem copyWith({
     int? id,
     String? profileId,
+    Value<String?> clientScopeId = const Value.absent(),
     String? serverId,
     String? ratingKey,
     String? globalKey,
@@ -3875,6 +3967,9 @@ class SyncRuleItem extends DataClass implements Insertable<SyncRuleItem> {
   }) => SyncRuleItem(
     id: id ?? this.id,
     profileId: profileId ?? this.profileId,
+    clientScopeId: clientScopeId.present
+        ? clientScopeId.value
+        : this.clientScopeId,
     serverId: serverId ?? this.serverId,
     ratingKey: ratingKey ?? this.ratingKey,
     globalKey: globalKey ?? this.globalKey,
@@ -3895,6 +3990,9 @@ class SyncRuleItem extends DataClass implements Insertable<SyncRuleItem> {
     return SyncRuleItem(
       id: data.id.present ? data.id.value : this.id,
       profileId: data.profileId.present ? data.profileId.value : this.profileId,
+      clientScopeId: data.clientScopeId.present
+          ? data.clientScopeId.value
+          : this.clientScopeId,
       serverId: data.serverId.present ? data.serverId.value : this.serverId,
       ratingKey: data.ratingKey.present ? data.ratingKey.value : this.ratingKey,
       globalKey: data.globalKey.present ? data.globalKey.value : this.globalKey,
@@ -3929,6 +4027,7 @@ class SyncRuleItem extends DataClass implements Insertable<SyncRuleItem> {
     return (StringBuffer('SyncRuleItem(')
           ..write('id: $id, ')
           ..write('profileId: $profileId, ')
+          ..write('clientScopeId: $clientScopeId, ')
           ..write('serverId: $serverId, ')
           ..write('ratingKey: $ratingKey, ')
           ..write('globalKey: $globalKey, ')
@@ -3949,6 +4048,7 @@ class SyncRuleItem extends DataClass implements Insertable<SyncRuleItem> {
   int get hashCode => Object.hash(
     id,
     profileId,
+    clientScopeId,
     serverId,
     ratingKey,
     globalKey,
@@ -3968,6 +4068,7 @@ class SyncRuleItem extends DataClass implements Insertable<SyncRuleItem> {
       (other is SyncRuleItem &&
           other.id == this.id &&
           other.profileId == this.profileId &&
+          other.clientScopeId == this.clientScopeId &&
           other.serverId == this.serverId &&
           other.ratingKey == this.ratingKey &&
           other.globalKey == this.globalKey &&
@@ -3985,6 +4086,7 @@ class SyncRuleItem extends DataClass implements Insertable<SyncRuleItem> {
 class SyncRulesCompanion extends UpdateCompanion<SyncRuleItem> {
   final Value<int> id;
   final Value<String> profileId;
+  final Value<String?> clientScopeId;
   final Value<String> serverId;
   final Value<String> ratingKey;
   final Value<String> globalKey;
@@ -4000,6 +4102,7 @@ class SyncRulesCompanion extends UpdateCompanion<SyncRuleItem> {
   const SyncRulesCompanion({
     this.id = const Value.absent(),
     this.profileId = const Value.absent(),
+    this.clientScopeId = const Value.absent(),
     this.serverId = const Value.absent(),
     this.ratingKey = const Value.absent(),
     this.globalKey = const Value.absent(),
@@ -4016,6 +4119,7 @@ class SyncRulesCompanion extends UpdateCompanion<SyncRuleItem> {
   SyncRulesCompanion.insert({
     this.id = const Value.absent(),
     this.profileId = const Value.absent(),
+    this.clientScopeId = const Value.absent(),
     required String serverId,
     required String ratingKey,
     required String globalKey,
@@ -4037,6 +4141,7 @@ class SyncRulesCompanion extends UpdateCompanion<SyncRuleItem> {
   static Insertable<SyncRuleItem> custom({
     Expression<int>? id,
     Expression<String>? profileId,
+    Expression<String>? clientScopeId,
     Expression<String>? serverId,
     Expression<String>? ratingKey,
     Expression<String>? globalKey,
@@ -4053,6 +4158,7 @@ class SyncRulesCompanion extends UpdateCompanion<SyncRuleItem> {
     return RawValuesInsertable({
       if (id != null) 'id': id,
       if (profileId != null) 'profile_id': profileId,
+      if (clientScopeId != null) 'client_scope_id': clientScopeId,
       if (serverId != null) 'server_id': serverId,
       if (ratingKey != null) 'rating_key': ratingKey,
       if (globalKey != null) 'global_key': globalKey,
@@ -4072,6 +4178,7 @@ class SyncRulesCompanion extends UpdateCompanion<SyncRuleItem> {
   SyncRulesCompanion copyWith({
     Value<int>? id,
     Value<String>? profileId,
+    Value<String?>? clientScopeId,
     Value<String>? serverId,
     Value<String>? ratingKey,
     Value<String>? globalKey,
@@ -4088,6 +4195,7 @@ class SyncRulesCompanion extends UpdateCompanion<SyncRuleItem> {
     return SyncRulesCompanion(
       id: id ?? this.id,
       profileId: profileId ?? this.profileId,
+      clientScopeId: clientScopeId ?? this.clientScopeId,
       serverId: serverId ?? this.serverId,
       ratingKey: ratingKey ?? this.ratingKey,
       globalKey: globalKey ?? this.globalKey,
@@ -4112,6 +4220,9 @@ class SyncRulesCompanion extends UpdateCompanion<SyncRuleItem> {
     }
     if (profileId.present) {
       map['profile_id'] = Variable<String>(profileId.value);
+    }
+    if (clientScopeId.present) {
+      map['client_scope_id'] = Variable<String>(clientScopeId.value);
     }
     if (serverId.present) {
       map['server_id'] = Variable<String>(serverId.value);
@@ -4159,6 +4270,7 @@ class SyncRulesCompanion extends UpdateCompanion<SyncRuleItem> {
     return (StringBuffer('SyncRulesCompanion(')
           ..write('id: $id, ')
           ..write('profileId: $profileId, ')
+          ..write('clientScopeId: $clientScopeId, ')
           ..write('serverId: $serverId, ')
           ..write('ratingKey: $ratingKey, ')
           ..write('globalKey: $globalKey, ')
@@ -5300,8 +5412,7 @@ class $ConnectionsTable extends Connections
 }
 
 class ConnectionRow extends DataClass implements Insertable<ConnectionRow> {
-  /// Stable identifier for the connection. For Plex it's a generated UUID
-  /// (one per account); for Jellyfin it's the server's machineId.
+  /// Stable account id for Plex, or machineId/userId for MediaBrowser.
   final String id;
 
   /// Backend kind: `'plex'`, `'jellyfin'`, or `'emby'`.
@@ -6172,6 +6283,18 @@ class $ProfileConnectionsTable extends ProfileConnections
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _selectedServerKeyMeta = const VerificationMeta(
+    'selectedServerKey',
+  );
+  @override
+  late final GeneratedColumn<String> selectedServerKey =
+      GeneratedColumn<String>(
+        'selected_server_key',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
   static const VerificationMeta _tokenAcquiredAtMeta = const VerificationMeta(
     'tokenAcquiredAt',
   );
@@ -6201,6 +6324,7 @@ class $ProfileConnectionsTable extends ProfileConnections
     userToken,
     userIdentifier,
     isDefault,
+    selectedServerKey,
     tokenAcquiredAt,
     lastUsedAt,
   ];
@@ -6258,6 +6382,15 @@ class $ProfileConnectionsTable extends ProfileConnections
         isDefault.isAcceptableOrUnknown(data['is_default']!, _isDefaultMeta),
       );
     }
+    if (data.containsKey('selected_server_key')) {
+      context.handle(
+        _selectedServerKeyMeta,
+        selectedServerKey.isAcceptableOrUnknown(
+          data['selected_server_key']!,
+          _selectedServerKeyMeta,
+        ),
+      );
+    }
     if (data.containsKey('token_acquired_at')) {
       context.handle(
         _tokenAcquiredAtMeta,
@@ -6305,6 +6438,10 @@ class $ProfileConnectionsTable extends ProfileConnections
         DriftSqlType.bool,
         data['${effectivePrefix}is_default'],
       )!,
+      selectedServerKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}selected_server_key'],
+      ),
       tokenAcquiredAt: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}token_acquired_at'],
@@ -6329,6 +6466,10 @@ class ProfileConnectionRow extends DataClass
   final String userToken;
   final String userIdentifier;
   final bool isDefault;
+
+  /// Only the active account in each MediaBrowser server group holds its
+  /// backend/machine key. SQLite permits any number of unselected NULL rows.
+  final String? selectedServerKey;
   final int? tokenAcquiredAt;
   final int? lastUsedAt;
   const ProfileConnectionRow({
@@ -6337,6 +6478,7 @@ class ProfileConnectionRow extends DataClass
     required this.userToken,
     required this.userIdentifier,
     required this.isDefault,
+    this.selectedServerKey,
     this.tokenAcquiredAt,
     this.lastUsedAt,
   });
@@ -6348,6 +6490,9 @@ class ProfileConnectionRow extends DataClass
     map['user_token'] = Variable<String>(userToken);
     map['user_identifier'] = Variable<String>(userIdentifier);
     map['is_default'] = Variable<bool>(isDefault);
+    if (!nullToAbsent || selectedServerKey != null) {
+      map['selected_server_key'] = Variable<String>(selectedServerKey);
+    }
     if (!nullToAbsent || tokenAcquiredAt != null) {
       map['token_acquired_at'] = Variable<int>(tokenAcquiredAt);
     }
@@ -6364,6 +6509,9 @@ class ProfileConnectionRow extends DataClass
       userToken: Value(userToken),
       userIdentifier: Value(userIdentifier),
       isDefault: Value(isDefault),
+      selectedServerKey: selectedServerKey == null && nullToAbsent
+          ? const Value.absent()
+          : Value(selectedServerKey),
       tokenAcquiredAt: tokenAcquiredAt == null && nullToAbsent
           ? const Value.absent()
           : Value(tokenAcquiredAt),
@@ -6384,6 +6532,9 @@ class ProfileConnectionRow extends DataClass
       userToken: serializer.fromJson<String>(json['userToken']),
       userIdentifier: serializer.fromJson<String>(json['userIdentifier']),
       isDefault: serializer.fromJson<bool>(json['isDefault']),
+      selectedServerKey: serializer.fromJson<String?>(
+        json['selectedServerKey'],
+      ),
       tokenAcquiredAt: serializer.fromJson<int?>(json['tokenAcquiredAt']),
       lastUsedAt: serializer.fromJson<int?>(json['lastUsedAt']),
     );
@@ -6397,6 +6548,7 @@ class ProfileConnectionRow extends DataClass
       'userToken': serializer.toJson<String>(userToken),
       'userIdentifier': serializer.toJson<String>(userIdentifier),
       'isDefault': serializer.toJson<bool>(isDefault),
+      'selectedServerKey': serializer.toJson<String?>(selectedServerKey),
       'tokenAcquiredAt': serializer.toJson<int?>(tokenAcquiredAt),
       'lastUsedAt': serializer.toJson<int?>(lastUsedAt),
     };
@@ -6408,6 +6560,7 @@ class ProfileConnectionRow extends DataClass
     String? userToken,
     String? userIdentifier,
     bool? isDefault,
+    Value<String?> selectedServerKey = const Value.absent(),
     Value<int?> tokenAcquiredAt = const Value.absent(),
     Value<int?> lastUsedAt = const Value.absent(),
   }) => ProfileConnectionRow(
@@ -6416,6 +6569,9 @@ class ProfileConnectionRow extends DataClass
     userToken: userToken ?? this.userToken,
     userIdentifier: userIdentifier ?? this.userIdentifier,
     isDefault: isDefault ?? this.isDefault,
+    selectedServerKey: selectedServerKey.present
+        ? selectedServerKey.value
+        : this.selectedServerKey,
     tokenAcquiredAt: tokenAcquiredAt.present
         ? tokenAcquiredAt.value
         : this.tokenAcquiredAt,
@@ -6432,6 +6588,9 @@ class ProfileConnectionRow extends DataClass
           ? data.userIdentifier.value
           : this.userIdentifier,
       isDefault: data.isDefault.present ? data.isDefault.value : this.isDefault,
+      selectedServerKey: data.selectedServerKey.present
+          ? data.selectedServerKey.value
+          : this.selectedServerKey,
       tokenAcquiredAt: data.tokenAcquiredAt.present
           ? data.tokenAcquiredAt.value
           : this.tokenAcquiredAt,
@@ -6449,6 +6608,7 @@ class ProfileConnectionRow extends DataClass
           ..write('userToken: $userToken, ')
           ..write('userIdentifier: $userIdentifier, ')
           ..write('isDefault: $isDefault, ')
+          ..write('selectedServerKey: $selectedServerKey, ')
           ..write('tokenAcquiredAt: $tokenAcquiredAt, ')
           ..write('lastUsedAt: $lastUsedAt')
           ..write(')'))
@@ -6462,6 +6622,7 @@ class ProfileConnectionRow extends DataClass
     userToken,
     userIdentifier,
     isDefault,
+    selectedServerKey,
     tokenAcquiredAt,
     lastUsedAt,
   );
@@ -6474,6 +6635,7 @@ class ProfileConnectionRow extends DataClass
           other.userToken == this.userToken &&
           other.userIdentifier == this.userIdentifier &&
           other.isDefault == this.isDefault &&
+          other.selectedServerKey == this.selectedServerKey &&
           other.tokenAcquiredAt == this.tokenAcquiredAt &&
           other.lastUsedAt == this.lastUsedAt);
 }
@@ -6485,6 +6647,7 @@ class ProfileConnectionsCompanion
   final Value<String> userToken;
   final Value<String> userIdentifier;
   final Value<bool> isDefault;
+  final Value<String?> selectedServerKey;
   final Value<int?> tokenAcquiredAt;
   final Value<int?> lastUsedAt;
   final Value<int> rowid;
@@ -6494,6 +6657,7 @@ class ProfileConnectionsCompanion
     this.userToken = const Value.absent(),
     this.userIdentifier = const Value.absent(),
     this.isDefault = const Value.absent(),
+    this.selectedServerKey = const Value.absent(),
     this.tokenAcquiredAt = const Value.absent(),
     this.lastUsedAt = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -6504,6 +6668,7 @@ class ProfileConnectionsCompanion
     this.userToken = const Value.absent(),
     required String userIdentifier,
     this.isDefault = const Value.absent(),
+    this.selectedServerKey = const Value.absent(),
     this.tokenAcquiredAt = const Value.absent(),
     this.lastUsedAt = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -6516,6 +6681,7 @@ class ProfileConnectionsCompanion
     Expression<String>? userToken,
     Expression<String>? userIdentifier,
     Expression<bool>? isDefault,
+    Expression<String>? selectedServerKey,
     Expression<int>? tokenAcquiredAt,
     Expression<int>? lastUsedAt,
     Expression<int>? rowid,
@@ -6526,6 +6692,7 @@ class ProfileConnectionsCompanion
       if (userToken != null) 'user_token': userToken,
       if (userIdentifier != null) 'user_identifier': userIdentifier,
       if (isDefault != null) 'is_default': isDefault,
+      if (selectedServerKey != null) 'selected_server_key': selectedServerKey,
       if (tokenAcquiredAt != null) 'token_acquired_at': tokenAcquiredAt,
       if (lastUsedAt != null) 'last_used_at': lastUsedAt,
       if (rowid != null) 'rowid': rowid,
@@ -6538,6 +6705,7 @@ class ProfileConnectionsCompanion
     Value<String>? userToken,
     Value<String>? userIdentifier,
     Value<bool>? isDefault,
+    Value<String?>? selectedServerKey,
     Value<int?>? tokenAcquiredAt,
     Value<int?>? lastUsedAt,
     Value<int>? rowid,
@@ -6548,6 +6716,7 @@ class ProfileConnectionsCompanion
       userToken: userToken ?? this.userToken,
       userIdentifier: userIdentifier ?? this.userIdentifier,
       isDefault: isDefault ?? this.isDefault,
+      selectedServerKey: selectedServerKey ?? this.selectedServerKey,
       tokenAcquiredAt: tokenAcquiredAt ?? this.tokenAcquiredAt,
       lastUsedAt: lastUsedAt ?? this.lastUsedAt,
       rowid: rowid ?? this.rowid,
@@ -6572,6 +6741,9 @@ class ProfileConnectionsCompanion
     if (isDefault.present) {
       map['is_default'] = Variable<bool>(isDefault.value);
     }
+    if (selectedServerKey.present) {
+      map['selected_server_key'] = Variable<String>(selectedServerKey.value);
+    }
     if (tokenAcquiredAt.present) {
       map['token_acquired_at'] = Variable<int>(tokenAcquiredAt.value);
     }
@@ -6592,6 +6764,7 @@ class ProfileConnectionsCompanion
           ..write('userToken: $userToken, ')
           ..write('userIdentifier: $userIdentifier, ')
           ..write('isDefault: $isDefault, ')
+          ..write('selectedServerKey: $selectedServerKey, ')
           ..write('tokenAcquiredAt: $tokenAcquiredAt, ')
           ..write('lastUsedAt: $lastUsedAt, ')
           ..write('rowid: $rowid')
@@ -9297,6 +9470,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     'idx_profile_connections_profile_id',
     'CREATE INDEX idx_profile_connections_profile_id ON profile_connections (profile_id)',
   );
+  late final Index idxProfileSelectedServer = Index(
+    'idx_profile_selected_server',
+    'CREATE UNIQUE INDEX idx_profile_selected_server ON profile_connections (profile_id, selected_server_key)',
+  );
   late final Index idxSkipFingerprintsSeason = Index(
     'idx_skip_fingerprints_season',
     'CREATE INDEX idx_skip_fingerprints_season ON skip_audio_fingerprints (season_key, scope_key, window_kind)',
@@ -9336,6 +9513,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     idxProfilesKind,
     idxProfileConnectionsConnectionId,
     idxProfileConnectionsProfileId,
+    idxProfileSelectedServer,
     idxSkipFingerprintsSeason,
   ];
   @override
@@ -9954,6 +10132,7 @@ typedef $$DownloadOwnersTableCreateCompanionBuilder =
     DownloadOwnersCompanion Function({
       required String profileId,
       required String globalKey,
+      Value<String> ownerScopeKey,
       Value<String?> backend,
       Value<String?> clientScopeId,
       required int createdAt,
@@ -9963,6 +10142,7 @@ typedef $$DownloadOwnersTableUpdateCompanionBuilder =
     DownloadOwnersCompanion Function({
       Value<String> profileId,
       Value<String> globalKey,
+      Value<String> ownerScopeKey,
       Value<String?> backend,
       Value<String?> clientScopeId,
       Value<int> createdAt,
@@ -9985,6 +10165,11 @@ class $$DownloadOwnersTableFilterComposer
 
   ColumnFilters<String> get globalKey => $composableBuilder(
     column: $table.globalKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ownerScopeKey => $composableBuilder(
+    column: $table.ownerScopeKey,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -10023,6 +10208,11 @@ class $$DownloadOwnersTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get ownerScopeKey => $composableBuilder(
+    column: $table.ownerScopeKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get backend => $composableBuilder(
     column: $table.backend,
     builder: (column) => ColumnOrderings(column),
@@ -10053,6 +10243,11 @@ class $$DownloadOwnersTableAnnotationComposer
 
   GeneratedColumn<String> get globalKey =>
       $composableBuilder(column: $table.globalKey, builder: (column) => column);
+
+  GeneratedColumn<String> get ownerScopeKey => $composableBuilder(
+    column: $table.ownerScopeKey,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<String> get backend =>
       $composableBuilder(column: $table.backend, builder: (column) => column);
@@ -10105,6 +10300,7 @@ class $$DownloadOwnersTableTableManager
               ({
                 Value<String> profileId = const Value.absent(),
                 Value<String> globalKey = const Value.absent(),
+                Value<String> ownerScopeKey = const Value.absent(),
                 Value<String?> backend = const Value.absent(),
                 Value<String?> clientScopeId = const Value.absent(),
                 Value<int> createdAt = const Value.absent(),
@@ -10112,6 +10308,7 @@ class $$DownloadOwnersTableTableManager
               }) => DownloadOwnersCompanion(
                 profileId: profileId,
                 globalKey: globalKey,
+                ownerScopeKey: ownerScopeKey,
                 backend: backend,
                 clientScopeId: clientScopeId,
                 createdAt: createdAt,
@@ -10121,6 +10318,7 @@ class $$DownloadOwnersTableTableManager
               ({
                 required String profileId,
                 required String globalKey,
+                Value<String> ownerScopeKey = const Value.absent(),
                 Value<String?> backend = const Value.absent(),
                 Value<String?> clientScopeId = const Value.absent(),
                 required int createdAt,
@@ -10128,6 +10326,7 @@ class $$DownloadOwnersTableTableManager
               }) => DownloadOwnersCompanion.insert(
                 profileId: profileId,
                 globalKey: globalKey,
+                ownerScopeKey: ownerScopeKey,
                 backend: backend,
                 clientScopeId: clientScopeId,
                 createdAt: createdAt,
@@ -10957,6 +11156,7 @@ typedef $$SyncRulesTableCreateCompanionBuilder =
     SyncRulesCompanion Function({
       Value<int> id,
       Value<String> profileId,
+      Value<String?> clientScopeId,
       required String serverId,
       required String ratingKey,
       required String globalKey,
@@ -10974,6 +11174,7 @@ typedef $$SyncRulesTableUpdateCompanionBuilder =
     SyncRulesCompanion Function({
       Value<int> id,
       Value<String> profileId,
+      Value<String?> clientScopeId,
       Value<String> serverId,
       Value<String> ratingKey,
       Value<String> globalKey,
@@ -11033,6 +11234,11 @@ class $$SyncRulesTableFilterComposer
 
   ColumnFilters<String> get profileId => $composableBuilder(
     column: $table.profileId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get clientScopeId => $composableBuilder(
+    column: $table.clientScopeId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -11141,6 +11347,11 @@ class $$SyncRulesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get clientScopeId => $composableBuilder(
+    column: $table.clientScopeId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get serverId => $composableBuilder(
     column: $table.serverId,
     builder: (column) => ColumnOrderings(column),
@@ -11216,6 +11427,11 @@ class $$SyncRulesTableAnnotationComposer
 
   GeneratedColumn<String> get profileId =>
       $composableBuilder(column: $table.profileId, builder: (column) => column);
+
+  GeneratedColumn<String> get clientScopeId => $composableBuilder(
+    column: $table.clientScopeId,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<String> get serverId =>
       $composableBuilder(column: $table.serverId, builder: (column) => column);
@@ -11324,6 +11540,7 @@ class $$SyncRulesTableTableManager
               ({
                 Value<int> id = const Value.absent(),
                 Value<String> profileId = const Value.absent(),
+                Value<String?> clientScopeId = const Value.absent(),
                 Value<String> serverId = const Value.absent(),
                 Value<String> ratingKey = const Value.absent(),
                 Value<String> globalKey = const Value.absent(),
@@ -11339,6 +11556,7 @@ class $$SyncRulesTableTableManager
               }) => SyncRulesCompanion(
                 id: id,
                 profileId: profileId,
+                clientScopeId: clientScopeId,
                 serverId: serverId,
                 ratingKey: ratingKey,
                 globalKey: globalKey,
@@ -11356,6 +11574,7 @@ class $$SyncRulesTableTableManager
               ({
                 Value<int> id = const Value.absent(),
                 Value<String> profileId = const Value.absent(),
+                Value<String?> clientScopeId = const Value.absent(),
                 required String serverId,
                 required String ratingKey,
                 required String globalKey,
@@ -11371,6 +11590,7 @@ class $$SyncRulesTableTableManager
               }) => SyncRulesCompanion.insert(
                 id: id,
                 profileId: profileId,
+                clientScopeId: clientScopeId,
                 serverId: serverId,
                 ratingKey: ratingKey,
                 globalKey: globalKey,
@@ -12746,6 +12966,7 @@ typedef $$ProfileConnectionsTableCreateCompanionBuilder =
       Value<String> userToken,
       required String userIdentifier,
       Value<bool> isDefault,
+      Value<String?> selectedServerKey,
       Value<int?> tokenAcquiredAt,
       Value<int?> lastUsedAt,
       Value<int> rowid,
@@ -12757,6 +12978,7 @@ typedef $$ProfileConnectionsTableUpdateCompanionBuilder =
       Value<String> userToken,
       Value<String> userIdentifier,
       Value<bool> isDefault,
+      Value<String?> selectedServerKey,
       Value<int?> tokenAcquiredAt,
       Value<int?> lastUsedAt,
       Value<int> rowid,
@@ -12823,6 +13045,11 @@ class $$ProfileConnectionsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<String> get selectedServerKey => $composableBuilder(
+    column: $table.selectedServerKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<int> get tokenAcquiredAt => $composableBuilder(
     column: $table.tokenAcquiredAt,
     builder: (column) => ColumnFilters(column),
@@ -12886,6 +13113,11 @@ class $$ProfileConnectionsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get selectedServerKey => $composableBuilder(
+    column: $table.selectedServerKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get tokenAcquiredAt => $composableBuilder(
     column: $table.tokenAcquiredAt,
     builder: (column) => ColumnOrderings(column),
@@ -12942,6 +13174,11 @@ class $$ProfileConnectionsTableAnnotationComposer
 
   GeneratedColumn<bool> get isDefault =>
       $composableBuilder(column: $table.isDefault, builder: (column) => column);
+
+  GeneratedColumn<String> get selectedServerKey => $composableBuilder(
+    column: $table.selectedServerKey,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<int> get tokenAcquiredAt => $composableBuilder(
     column: $table.tokenAcquiredAt,
@@ -13015,6 +13252,7 @@ class $$ProfileConnectionsTableTableManager
                 Value<String> userToken = const Value.absent(),
                 Value<String> userIdentifier = const Value.absent(),
                 Value<bool> isDefault = const Value.absent(),
+                Value<String?> selectedServerKey = const Value.absent(),
                 Value<int?> tokenAcquiredAt = const Value.absent(),
                 Value<int?> lastUsedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
@@ -13024,6 +13262,7 @@ class $$ProfileConnectionsTableTableManager
                 userToken: userToken,
                 userIdentifier: userIdentifier,
                 isDefault: isDefault,
+                selectedServerKey: selectedServerKey,
                 tokenAcquiredAt: tokenAcquiredAt,
                 lastUsedAt: lastUsedAt,
                 rowid: rowid,
@@ -13035,6 +13274,7 @@ class $$ProfileConnectionsTableTableManager
                 Value<String> userToken = const Value.absent(),
                 required String userIdentifier,
                 Value<bool> isDefault = const Value.absent(),
+                Value<String?> selectedServerKey = const Value.absent(),
                 Value<int?> tokenAcquiredAt = const Value.absent(),
                 Value<int?> lastUsedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
@@ -13044,6 +13284,7 @@ class $$ProfileConnectionsTableTableManager
                 userToken: userToken,
                 userIdentifier: userIdentifier,
                 isDefault: isDefault,
+                selectedServerKey: selectedServerKey,
                 tokenAcquiredAt: tokenAcquiredAt,
                 lastUsedAt: lastUsedAt,
                 rowid: rowid,

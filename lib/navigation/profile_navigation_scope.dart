@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+/// Identify a management branch opened directly from an embedded Settings tab.
+const settingsSubpageRoute = RouteSettings(name: '/settings/subpage');
+
 /// Tracks the currently mounted profile-scoped navigator and main
 /// ScaffoldMessenger without making their GlobalKeys app-lifetime widgets.
 ///

@@ -54,6 +54,24 @@ void main() {
 
   tearDown(() => TvDetectionService.debugSetAppleTVOverride(null));
 
+  testWidgets('removing a collection owner during confirmation sends no delete to another server', (tester) async {
+    final harness = await _createHarness([]);
+    final manager = harness.multiServerProvider.serverManager;
+    final other = _CollectionClient([], server: 'other');
+    manager.debugRegisterClientForTesting(other);
+    await tester.pumpWidget(harness.wrap(CollectionDetailScreen(collection: _collection)));
+    await tester.pumpAndSettle();
+    final actions = tester.widget<FocusableActionBar>(find.byType(FocusableActionBar)).actions;
+    actions.singleWhere((action) => action.tooltip == t.common.delete).onPressed!();
+    await tester.pumpAndSettle();
+    manager.removeServer(ServerId('server_1'));
+    await tester.tap(find.text(t.common.delete).last);
+    await tester.pumpAndSettle();
+    expect(other.deletes, isEmpty);
+    expect(find.byType(CollectionDetailScreen), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('music collection contents use square grid geometry and cards', (tester) async {
     final album = testMediaItem(
       id: 'album_1',
@@ -384,10 +402,21 @@ class _CollectionClient implements MediaServerClient {
   final List<MediaItem> items;
   final int? pageSize;
 
-  const _CollectionClient(this.items, {this.pageSize});
+  _CollectionClient(this.items, {this.pageSize, this.server = 'server_1'});
+
+  final String server;
+  final deletes = <String>[];
+  @override
+  Object get authenticationSessionId => this;
 
   @override
-  ServerId get serverId => ServerId('server_1');
+  Future<bool> deleteCollection(MediaItem item) async {
+    deletes.add(item.id);
+    return true;
+  }
+
+  @override
+  ServerId get serverId => ServerId(server);
 
   @override
   String? get serverName => 'Server';

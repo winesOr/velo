@@ -114,7 +114,9 @@ class OfflineWatchProvider extends ChangeNotifier with DisposableChangeNotifierM
   ///
   /// This queues the action for sync when online and emits a [WatchStateEvent].
   Future<void> markAsWatched({required ServerId serverId, required String itemId}) async {
-    final queued = await _syncService.queueMarkWatched(serverId: serverId, itemId: itemId);
+    final owner = _syncService.watchOwner(serverId);
+    final queued = await _syncService.queueMarkWatched(serverId: serverId, itemId: itemId, owner: owner);
+    if (isDisposed || queued == null || owner != _syncService.watchOwner(serverId)) return;
     _emitWatchStateChange(
       serverId: serverId,
       itemId: itemId,
@@ -124,7 +126,7 @@ class OfflineWatchProvider extends ChangeNotifier with DisposableChangeNotifierM
       patchId: WatchPatchId.offlineAction(profileId: queued.profileId, rowId: queued.rowId, revision: queued.revision),
     );
     safeNotifyListeners();
-    unawaited(_autoDeleteIfWatched(serverId, itemId));
+    if (!isDisposed && owner == _syncService.watchOwner(serverId)) unawaited(_autoDeleteIfWatched(serverId, itemId));
   }
 
   /// Auto-delete a download if the auto-remove setting is enabled.
@@ -145,7 +147,9 @@ class OfflineWatchProvider extends ChangeNotifier with DisposableChangeNotifierM
   ///
   /// This queues the action for sync when online and emits a [WatchStateEvent].
   Future<void> markAsUnwatched({required ServerId serverId, required String itemId}) async {
-    final queued = await _syncService.queueMarkUnwatched(serverId: serverId, itemId: itemId);
+    final owner = _syncService.watchOwner(serverId);
+    final queued = await _syncService.queueMarkUnwatched(serverId: serverId, itemId: itemId, owner: owner);
+    if (isDisposed || queued == null || owner != _syncService.watchOwner(serverId)) return;
     _emitWatchStateChange(
       serverId: serverId,
       itemId: itemId,

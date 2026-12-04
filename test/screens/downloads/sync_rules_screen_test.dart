@@ -10,6 +10,7 @@ import 'package:plezy/connection/connection.dart';
 import 'package:plezy/connection/connection_registry.dart';
 import 'package:plezy/database/app_database.dart';
 import 'package:plezy/focus/input_mode_tracker.dart';
+import 'package:plezy/i18n/strings.g.dart';
 import 'package:plezy/media/media_backend.dart';
 import 'package:plezy/media/media_item.dart';
 import 'package:plezy/media/media_kind.dart';
@@ -107,6 +108,24 @@ class _FakeConnectionRegistry extends ConnectionRegistry {
   Stream<List<Connection>> watchConnections() {
     watchCalls++;
     return Stream.value(connections);
+  }
+}
+
+class _BusyRuleProvider extends DownloadProvider {
+  _BusyRuleProvider(DownloadManagerService manager, AppDatabase db)
+    : super.forTesting(downloadManager: manager, database: db);
+
+  @override
+  Future<SyncRuleItem> updateSyncRuleOptions(
+    String globalKey, {
+    int? episodeCount,
+    String? downloadFilter,
+    bool? enabled,
+    bool? includeSpecials,
+    int? mediaIndex,
+    void Function()? checkCurrent,
+  }) async {
+    throw const SyncRuleCleanupBusyException();
   }
 }
 
@@ -370,6 +389,28 @@ void main() {
 
     expect(downloadProvider.syncRules.values.single.enabled, isFalse);
   });
+
+  for (final keyboard in [false, true]) {
+    testWidgets('busy rule shows feedback and preserves the switch (keyboard: $keyboard)', (tester) async {
+      downloadProvider.dispose();
+      downloadProvider = _BusyRuleProvider(downloadManager, db);
+      await downloadProvider.ensureInitialized();
+      multiServerProvider = testMultiServerProvider(serverManager);
+      await insertRule(ServerId('orphan-srv'), '76672');
+      await pumpScreen(tester, keyboardMode: keyboard);
+      if (keyboard) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      } else {
+        await tester.tap(find.byType(Switch));
+      }
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text(t.downloads.syncRuleCleanupBusy), findsOneWidget);
+      expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+    });
+  }
 
   testWidgets('keyboard navigation reaches the remove action of a list sync rule', (tester) async {
     multiServerProvider = testMultiServerProvider(serverManager);

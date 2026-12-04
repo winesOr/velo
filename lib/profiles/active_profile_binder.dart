@@ -11,6 +11,7 @@ import '../services/multi_server_manager.dart';
 import '../services/plex_auth_service.dart';
 import '../utils/app_logger.dart';
 import 'active_profile_provider.dart';
+import 'media_browser_selection.dart';
 import 'plex_home_switch.dart';
 import 'profile.dart';
 import 'profile_connection.dart';
@@ -165,6 +166,16 @@ class ActiveProfileBinder {
     return _userInitiatedActivations.remove(profileId);
   }
 
+  /// TV pairing may update bindings for an already active profile.
+  Future<void> bindImportedSession() async {
+    if (_started) {
+      await rebindActive();
+    } else {
+      start();
+    }
+    await activeProfile.awaitBindingSettle();
+  }
+
   /// [allowInitialPinPrompt] false keeps the session's initial bind from
   /// opening a Plex Home PIN dialog. SetupScreen passes it when the OS reports
   /// no network: the PIN can only be verified by plex.tv, and the splash's
@@ -250,6 +261,13 @@ class ActiveProfileBinder {
   Future<void> rebindIfActive(String profileId) async {
     if (activeProfile.activeId != profileId) return;
     await rebindActive();
+  }
+
+  Future<void> selectMediaBrowserAccount(String profileId, String connectionId) async {
+    await profileConnections.selectMediaBrowserAccount(profileId, connectionId);
+    if (activeProfile.activeId != profileId) return;
+    await rebindActive();
+    await activeProfile.awaitBindingSettle();
   }
 
   Future<void> _rebind() async {
@@ -344,11 +362,25 @@ class ActiveProfileBinder {
       // Only clients registered for this pass's identity can be promoted.
       final jellyfinConnectionIdsForPass = <String>{
         for (final pc in joinRows)
-          if (connectionsById[pc.connectionId] case JellyfinConnection(:final id)) id,
+          if (connectionsById[pc.connectionId] case JellyfinConnection(
+            :final id,
+            :final userId,
+          ) when pc.userIdentifier == userId)
+            id,
       };
+      final selected = selectedMediaBrowserConnections(profile.id, joinRows, connectionsById);
+      multiServerProvider.configureMediaBrowserAccounts(
+        profile.id,
+        selected.map((machine, account) => MapEntry(machine, account.id)),
+        jellyfinConnectionIdsForPass,
+        scopes: selected.map((machine, account) => MapEntry(machine, account.accountScopeId)),
+      );
       final startupMembership = <String, Set<String>>{
         for (final row in joinRows)
-          if (connectionsById[row.connectionId] case JellyfinConnection(:final serverMachineId))
+          if (connectionsById[row.connectionId] case JellyfinConnection(
+            :final serverMachineId,
+            :final userId,
+          ) when row.userIdentifier == userId)
             row.connectionId: {serverMachineId},
       };
       void publishAuthorizedClients() {
@@ -454,10 +486,7 @@ class ActiveProfileBinder {
       // profile. Always set the filter to the bound set (even when empty) so
       // a profile with no connections shows nothing — falling back to "all
       // visible" on empty would leak servers attached to other profiles.
-      final jellyfinConnectionIds = <String>{
-        for (final pc in joinRows)
-          if (connectionsById[pc.connectionId] case JellyfinConnection(:final id)) id,
-      };
+      final jellyfinConnectionIds = jellyfinConnectionIdsForPass;
       for (final serverId in serverManager.registeredServerIds) {
         final belongs = visibleServerIds.contains(serverId) || expectedServerIds.contains(serverId);
         if (belongs &&
@@ -603,7 +632,6 @@ class ActiveProfileBinder {
       generation: generation,
       cachedToken: cachedToken,
       onAuthorized: onAuthorized,
-      invalidateCachedToken: () => profileConnections.recordToken(profile.id, parentId, ''),
       mintToken: () async {
         if (!allowPin && profile.plexProtected) {
           appLogger.i(
@@ -694,6 +722,7 @@ class ActiveProfileBinder {
             ),
           );
         case JellyfinConnection():
+          if (pc.userIdentifier != conn.userId) continue;
           expected.add(conn.serverMachineId);
           futures.add(_bindMediaBrowser(conn, profileId: profile.id, generation: generation));
       }
@@ -726,7 +755,6 @@ class ActiveProfileBinder {
       generation: generation,
       cachedToken: pc.userToken,
       onAuthorized: onAuthorized,
-      invalidateCachedToken: () => profileConnections.recordToken(profile.id, conn.id, ''),
       mintToken: () =>
           _mintLocalPlexToken(auth: auth, profile: profile, conn: conn, pc: pc, allowPinPrompt: allowPinPrompt),
       persistMintedToken: (token) => profileConnections.recordToken(profile.id, conn.id, token),
@@ -772,11 +800,16 @@ class ActiveProfileBinder {
     required int generation,
     required String? cachedToken,
     required void Function(Set<String> serverIds) onAuthorized,
-    required Future<void> Function() invalidateCachedToken,
     required Future<String?> Function() mintToken,
     required Future<void> Function(String token) persistMintedToken,
     Future<void> Function()? markUsed,
   }) async {
+    Future<bool> invalidateToken(String token) => profileConnections.clearRejectedToken(
+      profileId,
+      account.id,
+      token,
+      isCurrent: () => _isCurrentBind(profileId, generation),
+    );
     var userToken = cachedToken;
     var usingCachedToken = userToken != null && userToken.isNotEmpty;
 
@@ -816,7 +849,7 @@ class ActiveProfileBinder {
             profileId: profileId,
             profileLabel: profileLabel,
             generation: generation,
-            onAuthRejected: invalidateCachedToken,
+            onAuthRejected: () => invalidateToken(token),
           );
           await markUsed?.call();
           return optimistic;
@@ -848,7 +881,7 @@ class ActiveProfileBinder {
             appLogger.w(
               'ActiveProfileBinder: cached token returned 0 servers for $profileLabel — wiping and re-minting',
             );
-            await invalidateCachedToken();
+            if (!await invalidateToken(token)) return const _ProfileBindResult.empty();
             userToken = null;
             usingCachedToken = false;
             continue;
@@ -870,7 +903,7 @@ class ActiveProfileBinder {
             appLogger.w(
               'ActiveProfileBinder: cached token rejected (${error.statusCode}) for $profileLabel — re-minting',
             );
-            await invalidateCachedToken();
+            if (!await invalidateToken(token)) return const _ProfileBindResult.empty();
             userToken = null;
             usingCachedToken = false;
             continue;
@@ -880,6 +913,9 @@ class ActiveProfileBinder {
             error: fetched.error,
             stackTrace: fetched.stackTrace,
           );
+          if (!await invalidateToken(token) || !_isCurrentBind(profileId, generation)) {
+            return const _ProfileBindResult.empty();
+          }
           serverManager.markPlexConnectionAuthError(account, profileId: profileId);
           return _ProfileBindResult.visible(account.servers.map((server) => server.clientIdentifier).toSet());
         case _ServerFetchStatus.transientFailure:
@@ -1048,19 +1084,22 @@ class ActiveProfileBinder {
   /// Written only while the stored row still matches the bind's [account]
   /// snapshot: plex.tv can answer after a sign-out removed the account (an
   /// upsert would re-insert it) or after a re-sign-in replaced its token.
-  Future<void> _persistRefreshedServers(PlexAccountConnection account, List<PlexServer> servers) async {
+  Future<bool> _persistRefreshedServers(PlexAccountConnection account, List<PlexServer> servers) async {
     try {
       await connections.upsert(account.copyWith(servers: servers), expected: account);
+      return true;
     } on StateError {
       appLogger.d(
         'ActiveProfileBinder: ${account.accountLabel} changed or was removed; not persisting refreshed servers',
       );
+      return false;
     } catch (e, st) {
       appLogger.w(
         'ActiveProfileBinder: failed to persist refreshed servers for ${account.accountLabel}',
         error: e,
         stackTrace: st,
       );
+      return true; // Storage failure is best-effort; a confirmed conflict is not.
     }
   }
 
@@ -1102,12 +1141,13 @@ class ActiveProfileBinder {
     required String profileId,
     required String profileLabel,
     required int generation,
-    required Future<void> Function() onAuthRejected,
+    required Future<bool> Function() onAuthRejected,
   }) {
     unawaited(
       () async {
         final settled = await fetchOutcome;
         await activeProfile.awaitBindingSettle();
+        if (!_isCurrentBind(profileId, generation)) return;
         final error = settled.error;
         if (error != null) {
           if (error is MediaServerHttpException && (error.statusCode == 401 || error.statusCode == 403)) {
@@ -1115,10 +1155,7 @@ class ActiveProfileBinder {
               'ActiveProfileBinder: cached token rejected (${error.statusCode}) during background refresh '
               'for $profileLabel — flagging re-auth',
             );
-            // Wipe the bad token regardless of the active profile (DB hygiene),
-            // but only surface the auth banner while this profile is active.
-            await onAuthRejected();
-            if (_isCurrentBind(profileId, generation)) {
+            if (await onAuthRejected() && _isCurrentBind(profileId, generation)) {
               serverManager.markPlexConnectionAuthError(account, profileId: profileId);
             }
           } else {
@@ -1140,8 +1177,7 @@ class ActiveProfileBinder {
           );
           return;
         }
-        await _persistRefreshedServers(account, fresh);
-        if (!_isCurrentBind(profileId, generation)) return;
+        if (!await _persistRefreshedServers(account, fresh) || !_isCurrentBind(profileId, generation)) return;
         final freshIds = fresh.map((server) => server.clientIdentifier).toSet();
         final cachedIds = account.servers.map((server) => server.clientIdentifier).toSet();
         if (!setEquals(freshIds, cachedIds)) {
@@ -1183,7 +1219,8 @@ class ActiveProfileBinder {
     // returns a refusal. Keep that server in the active profile's visibility
     // filter so the refusal banner can surface it instead of hiding it as if
     // the profile had no server.
-    if (ok || serverManager.refusedServerIds.contains(conn.serverMachineId)) {
+    if (serverManager.isSelectedMediaBrowserAccount(conn) &&
+        (ok || serverManager.refusedServerIds.contains(conn.serverMachineId))) {
       return _ProfileBindResult.visible({conn.serverMachineId});
     }
     return _ProfileBindResult(visibleServerIds: const {}, expectedServerIds: {conn.serverMachineId});
@@ -1211,6 +1248,7 @@ class ActiveProfileBinder {
   }
 
   void _clearBoundServers() {
+    multiServerProvider.configureMediaBrowserAccounts(null, const {}, const {});
     for (final serverId in serverManager.registeredServerIds) {
       serverManager.removeServer(ServerId(serverId));
     }

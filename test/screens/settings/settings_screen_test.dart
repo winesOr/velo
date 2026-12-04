@@ -7,7 +7,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+import 'package:plezy/connection/connection.dart';
 import 'package:plezy/connection/connection_registry.dart';
+import 'package:plezy/profiles/profile.dart';
+import 'package:plezy/profiles/profile_connection.dart';
 import 'package:plezy/database/app_database.dart';
 import 'package:plezy/focus/input_mode_tracker.dart';
 import 'package:plezy/i18n/strings.g.dart';
@@ -86,7 +89,6 @@ void main() {
     PlatformDetector.debugSetIsDesktopOSOverride(false);
     directoryPicker = _FakeDirectoryPicker();
     FilePickerService.setDelegateForTesting(directoryPicker);
-    await SettingsService.getInstance();
   });
 
   tearDown(() async {
@@ -353,6 +355,14 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('settings counts two bound accounts on one offline server', (tester) async {
+    final harness = await _pumpSettingsScreen(tester, accountNames: ['Alice', 'Bob']);
+    addTearDown(() => harness.dispose(tester));
+    final counts = t.connections.serverAccountSummary(servers: 1, accounts: 2);
+    expect(find.text('Jellyfin · $counts'), findsOneWidget);
+    expect(find.text(counts), findsOneWidget);
+  });
+
   testWidgets('narrow light settings keeps compact title and large text rows reachable', (tester) async {
     final harness = await _pumpSettingsScreen(
       tester,
@@ -388,7 +398,7 @@ void main() {
     );
     addTearDown(() => harness.dispose(tester));
     final title = tester.widget<Text>(find.text(t.settings.title));
-    expect(title.style!.fontSize, 22);
+    expect(title.style!.fontSize, 21);
     expect(find.text('Emby / Jellyfin / Plex · ${t.settings.serverSummary(count: 3)}'), findsOneWidget);
     final subtitles = find.text(t.settings.subtitles);
     await tester.ensureVisible(subtitles);
@@ -762,12 +772,63 @@ void main() {
     expect(requirements, [RequireWiFi.forAllTasks]);
   });
 
+  for (final reset in [false, true]) {
+    testWidgets('${reset ? 'reset' : 'import'} applies stored effects after leaving settings', (tester) async {
+      final gate = Completer<void>();
+      var pickerOpened = false;
+      final requirements = <RequireWiFi>[];
+      final settings = await SettingsService.getInstance();
+      if (reset) await settings.write(SettingsService.downloadOnWifiOnly, true);
+      final harness = await _pumpSettingsScreen(
+        tester,
+        openCategory: t.settings.aboutVelo,
+        pushSettingsRoute: true,
+        requireWiFiOverride: (requirement) async {
+          requirements.add(requirement);
+          return true;
+        },
+        downloadStorageRefreshGate: reset ? gate : null,
+        settingsImporter: () async {
+          pickerOpened = true;
+          await gate.future;
+          return const ImportResult(keysImported: 2, keysSkipped: 0);
+        },
+      );
+      addTearDown(() => LocaleSettings.setLocaleSync(AppLocale.en));
+      addTearDown(() => harness.dispose(tester));
+
+      await tester.tap(find.text(reset ? t.settings.resetSettings : t.settings.importSettings));
+      await _pumpUi(tester);
+      await tester.tap(find.widgetWithText(DialogActionButton, reset ? t.common.reset : t.settings.importSettings));
+      await tester.pumpAndSettle();
+      if (reset) {
+        expect(harness.locationEvents, contains('refresh'));
+      } else {
+        expect(pickerOpened, isTrue);
+      }
+
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator).first);
+      navigator.popUntil((route) => route.isFirst);
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsScreen, skipOffstage: false), findsNothing);
+
+      if (!reset) {
+        await settings.write(SettingsService.downloadOnWifiOnly, true);
+        await settings.write(SettingsService.appLocale, AppLocale.zh);
+      }
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(settings.read(SettingsService.downloadOnWifiOnly), !reset);
+      expect(requirements, [reset ? RequireWiFi.forNoTasks : RequireWiFi.forAllTasks]);
+      if (!reset) expect(LocaleSettings.currentLocale, AppLocale.zh);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('download location reset uses the provider coordinator', (tester) async {
-    await SettingsService.instance.write(
-      SettingsService.customDownloadPath,
-      '${temporaryDirectory.path}/old-downloads',
-    );
-    await SettingsService.instance.write(SettingsService.customDownloadPathType, 'file');
+    final settings = await SettingsService.getInstance();
+    await settings.write(SettingsService.customDownloadPath, '${temporaryDirectory.path}/old-downloads');
+    await settings.write(SettingsService.customDownloadPathType, 'file');
     final harness = await _pumpSettingsScreen(tester, openCategory: t.settings.downloadsOffline);
     addTearDown(() => harness.dispose(tester));
 
@@ -781,11 +842,9 @@ void main() {
   });
 
   testWidgets('Reset All resets download location through the provider first', (tester) async {
-    await SettingsService.instance.write(
-      SettingsService.customDownloadPath,
-      '${temporaryDirectory.path}/old-downloads',
-    );
-    await SettingsService.instance.write(SettingsService.customDownloadPathType, 'file');
+    final settings = await SettingsService.getInstance();
+    await settings.write(SettingsService.customDownloadPath, '${temporaryDirectory.path}/old-downloads');
+    await settings.write(SettingsService.customDownloadPathType, 'file');
     final harness = await _pumpSettingsScreen(tester, openCategory: t.settings.aboutVelo);
     addTearDown(() => harness.dispose(tester));
 
@@ -800,7 +859,8 @@ void main() {
   });
 
   testWidgets('crash reporting follows the build capability and preserves its privacy preference', (tester) async {
-    await SettingsService.instance.write(SettingsService.crashReporting, false);
+    final settings = await SettingsService.getInstance();
+    await settings.write(SettingsService.crashReporting, false);
     final harness = await _pumpSettingsScreen(tester, openCategory: t.settings.aboutVelo);
     addTearDown(() => harness.dispose(tester));
     await tester.scrollUntilVisible(find.text(t.settings.debugLogging), 300, scrollable: find.byType(Scrollable).first);
@@ -1045,13 +1105,16 @@ Future<_SettingsHarness> _pumpSettingsScreen(
   bool fixtureFont = false,
   String? openCategory,
   List<MediaLibrary> initialLibraries = const [],
+  List<String> accountNames = const [],
   Future<bool> Function(RequireWiFi requirement)? requireWiFiOverride,
+  Completer<void>? downloadStorageRefreshGate,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
 
+  final settingsService = await SettingsService.getInstance();
   final database = AppDatabase.forTesting(NativeDatabase.memory());
   final connections = ConnectionRegistry(database);
   final profileConnections = ProfileConnectionRegistry(database);
@@ -1061,12 +1124,20 @@ Future<_SettingsHarness> _pumpSettingsScreen(
     profileConnections: profileConnections,
     plexHomeUserFetcher: (_) async => const [],
   );
-  final activeProfile = ActiveProfileProvider(
-    registry: profiles,
-    plexHome: plexHome,
-    connections: connections,
-    profileConnections: profileConnections,
-  );
+  final activeProfile = accountNames.isEmpty
+      ? ActiveProfileProvider(
+          registry: profiles,
+          plexHome: plexHome,
+          connections: connections,
+          profileConnections: profileConnections,
+        )
+      : _FixtureAccountProfile(
+          accountNames,
+          registry: profiles,
+          plexHome: plexHome,
+          connections: connections,
+          profileConnections: profileConnections,
+        );
   final libraries = _FixtureLibrariesProvider(initialLibraries);
   final hiddenLibraries = HiddenLibrariesProvider(storageService: _FakeHiddenLibrariesStorage());
   await hiddenLibraries.ensureInitialized();
@@ -1084,7 +1155,6 @@ Future<_SettingsHarness> _pumpSettingsScreen(
   // Account preferences row stays hidden and these tests keep their existing
   // section list.
   final accountPreferences = AccountPreferencesController();
-  final settingsService = SettingsService.instance;
   final storageService = DownloadStorageService.instance;
   await tester.runAsync(() => storageService.initialize(settingsService));
   final locationEvents = <String>[];
@@ -1108,6 +1178,7 @@ Future<_SettingsHarness> _pumpSettingsScreen(
     },
     downloadStorageRefresher: () async {
       locationEvents.add('refresh');
+      if (downloadStorageRefreshGate != null) await downloadStorageRefreshGate.future;
     },
   )..recoveryFuture = Future<void>.value();
   final downloadProvider = DownloadProvider.forTesting(downloadManager: downloadManager, database: database);
@@ -1198,6 +1269,43 @@ Future<_SettingsHarness> _pumpSettingsScreen(
   return harness;
 }
 
+class _FixtureAccountProfile extends ActiveProfileProvider {
+  _FixtureAccountProfile(
+    this.names, {
+    required super.registry,
+    required super.plexHome,
+    required super.connections,
+    required super.profileConnections,
+  });
+  final List<String> names;
+  @override
+  final Profile active = Profile.local(id: 'family', displayName: 'Family', createdAt: DateTime(2026));
+  @override
+  String get activeId => active.id;
+  @override
+  Map<String, Connection> get connectionsById => {
+    for (final name in names)
+      'machine/$name': JellyfinConnection(
+        id: 'machine/$name',
+        baseUrl: 'https://media.invalid',
+        serverName: 'Family',
+        serverMachineId: 'machine',
+        userId: name,
+        userName: name,
+        accessToken: '',
+        deviceId: 'device-$name',
+        createdAt: DateTime(2026),
+      ),
+  };
+  @override
+  Map<String, List<ProfileConnection>> get connectionsByProfile => {
+    active.id: [
+      for (final name in names)
+        ProfileConnection(profileId: active.id, connectionId: 'machine/$name', userIdentifier: name),
+    ],
+  };
+}
+
 class _FixtureLibrariesProvider extends LibrariesProvider {
   _FixtureLibrariesProvider(this.libraries);
 
@@ -1214,6 +1322,9 @@ class _WritableDownloadStorage extends Fake implements DownloadStorageService {
 }
 
 class _FakeHiddenLibrariesStorage implements StorageService {
+  @override
+  String? getActiveProfileId() => null;
+
   @override
   Set<String> getHiddenLibraries() => {};
 

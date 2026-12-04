@@ -181,6 +181,41 @@ class MultiServerManager {
   final Map<String, String> _activeJellyfinMachine = {};
   final Map<String, HealthStatus> _jellyfinHealthByCompoundId = {};
 
+  Map<String, String>? _selectedMediaBrowserAccounts;
+  Map<String, String>? _selectedMediaBrowserScopes;
+  Set<String>? _boundMediaBrowserAccounts;
+
+  /// Install the complete authorization and selection before starting any
+  /// concurrent probes. Detach the previous public slot immediately, even if
+  /// the new account is unreachable. Bound siblings retain their scoped clients.
+  void configureMediaBrowserAccounts(Map<String, String> selected, Set<String> bound, {Map<String, String>? scopes}) {
+    _selectedMediaBrowserScopes = Map.unmodifiable(scopes ?? selected);
+    _selectedMediaBrowserAccounts = Map.unmodifiable(selected);
+    _boundMediaBrowserAccounts = Set.unmodifiable(bound);
+    for (final entry in _activeJellyfinMachine.entries.toList()) {
+      if (selected[entry.key] != entry.value) _forgetServer(entry.key);
+    }
+    for (final client in _jellyfinByCompoundId.values.toList()) {
+      if (!bound.contains(client.connection.id)) removeJellyfinConnection(client.connection);
+    }
+    if (!_visibilityController.isClosed) _visibilityController.add(null);
+  }
+
+  String? selectedMediaBrowserAccount(ServerId machine) => _selectedMediaBrowserScopes?[machine];
+
+  bool isSelectedMediaBrowserAccount(JellyfinConnection connection) =>
+      _selectedMediaBrowserAccounts == null ||
+      _selectedMediaBrowserAccounts![connection.serverMachineId] == connection.id;
+
+  bool _publishSelectedClient(JellyfinClient client) {
+    if (!isSelectedMediaBrowserAccount(client.connection)) return false;
+    final machine = client.connection.serverMachineId;
+    final changed = !identical(_clients[machine], client);
+    _clients[machine] = client;
+    _activeJellyfinMachine[machine] = client.connection.id;
+    return changed;
+  }
+
   /// Debounce timers for endpoint-exhaustion-triggered reconnection (per server)
   final Map<String, Timer> _reconnectDebounce = {};
 
@@ -261,8 +296,16 @@ class MultiServerManager {
   /// Resolve an exact private client namespace without falling back to a
   /// different active user on the same public server.
   MediaServerClient? getClientByScope(String clientScopeId) {
-    final jellyfin = getJellyfinClientByCompoundId(clientScopeId);
-    if (jellyfin != null) return jellyfin;
+    final slash = clientScopeId.indexOf('/');
+    if (slash > 0) {
+      final machine = clientScopeId.substring(0, slash);
+      final active = _clients[machine];
+      if (active is JellyfinClient && active.scopedServerId == clientScopeId) return active;
+      final exact = _jellyfinByCompoundId[clientScopeId];
+      if (exact?.scopedServerId == clientScopeId) return exact;
+      final legacy = _jellyfinByCompoundId[machine];
+      if (legacy?.scopedServerId == clientScopeId) return legacy;
+    }
     final plexScope = PlexProfileScopeId.tryParse(clientScopeId);
     if (plexScope == null || _plexScopeByServer[plexScope.publicServerId] != plexScope) return null;
     final client = _clients[plexScope.publicServerId];
@@ -426,13 +469,19 @@ class MultiServerManager {
 
   bool isServerOnline(ServerId serverId) => _serverStatus[serverId] ?? false;
 
+  bool isClientRefused(MediaServerClient client) {
+    if (client is! JellyfinClient) return refusedServerIds.contains(client.serverId);
+    final health = _jellyfinHealthByCompoundId[client.connection.id];
+    return health == HealthStatus.authError || health == HealthStatus.accessDenied;
+  }
+
   /// Check whether the active or exact scoped client for [serverId] is online.
   bool isClientOnline(ServerId serverId, {String? clientScopeId}) {
     if (clientScopeId != null && clientScopeId.isNotEmpty) {
       final client = getClientByScope(clientScopeId);
       if (client == null || client.serverId != serverId) return false;
       if (client is JellyfinClient) {
-        return _jellyfinHealthByCompoundId[clientScopeId] == HealthStatus.online;
+        return _jellyfinHealthByCompoundId[client.connection.id] == HealthStatus.online;
       }
     }
     return isServerOnline(serverId);
@@ -819,6 +868,10 @@ class MultiServerManager {
   /// Adding the second user's connection doesn't close the first user's
   /// client (preserves any in-flight operations on the prior profile).
   Future<bool> addJellyfinConnection(JellyfinConnection connection) async {
+    if (!(_boundMediaBrowserAccounts?.contains(connection.id) ?? true)) return false;
+    final authorization = _boundMediaBrowserAccounts;
+    final epoch = _profileRefreshEpoch;
+    bool isCurrent() => epoch == _profileRefreshEpoch && identical(authorization, _boundMediaBrowserAccounts);
     final storedBaseUrls = connection.baseUrls;
     final storedBaseUrl = connection.baseUrl;
     final selectedUrl = connection.serverRoutes[connection.serverMachineId]?.effectiveUrl;
@@ -835,9 +888,10 @@ class MultiServerManager {
 
       var resolvedConnection = connection;
       var endpointSelectionValidated = false;
-      if (connection.baseUrls.length > 1) {
-        try {
-          final endpoint = await JellyfinEndpointDiscovery(dialect: connection.dialect).raceEndpoints(
+      final discovery = JellyfinEndpointDiscovery(dialect: connection.dialect);
+      try {
+        if (connection.baseUrls.length > 1) {
+          final endpoint = await discovery.raceEndpoints(
             connection.baseUrls,
             preferredUrl: connection.baseUrl,
             expectedMachineId: connection.serverMachineId,
@@ -851,23 +905,37 @@ class MultiServerManager {
             baseUrls: endpoint.reconcilePreviouslyStoredBaseUrls(connection.baseUrls),
             serverName: endpoint.serverInfo.serverName,
           );
-          endpointSelectionValidated = true;
-        } catch (e, st) {
-          appLogger.w(
-            '${connection.dialect.productName} endpoint race failed; using only the stored active endpoint',
-            error: e.runtimeType,
-            stackTrace: st,
-          );
-          resolvedConnection = connection.copyWith(baseUrl: connection.baseUrl, baseUrls: [connection.baseUrl]);
+        } else {
+          final verified = await discovery.verifiedBaseUrl(connection.baseUrl, connection.serverMachineId);
+          resolvedConnection = connection.copyWith(baseUrl: verified, baseUrls: [verified]);
         }
+        endpointSelectionValidated = true;
+      } on JellyfinEndpointIdentityMismatch {
+        rethrow;
+      } catch (e, st) {
+        appLogger.w(
+          '${connection.dialect.productName} endpoint race failed; using only the stored active endpoint',
+          error: e.runtimeType,
+          stackTrace: st,
+        );
+        resolvedConnection = connection.copyWith(baseUrl: connection.baseUrl, baseUrls: [connection.baseUrl]);
       }
 
       final exhaustedMachineId = resolvedConnection.serverMachineId;
       final exhaustedCompoundId = resolvedConnection.id;
-      final client = await JellyfinClient.create(
+      late final JellyfinClient client;
+      client = await JellyfinClient.create(
         resolvedConnection,
-        onAllEndpointsExhausted: () => _onJellyfinEndpointsExhausted(exhaustedMachineId, exhaustedCompoundId),
+        onAllEndpointsExhausted: () {
+          if (identical(_jellyfinByCompoundId[exhaustedCompoundId], client)) {
+            _onJellyfinEndpointsExhausted(exhaustedMachineId, exhaustedCompoundId);
+          }
+        },
       );
+      if (!isCurrent()) {
+        await _closeClientGracefully(client);
+        return false;
+      }
       // Admin status can change server-side; re-broadcast and persist so
       // admin-gated UI survives app restarts without requiring re-auth.
       _wireJellyfinConnectionUpdates(
@@ -894,6 +962,10 @@ class MultiServerManager {
       // Replace the prior client for this compound id — reaching here means
       // the connection materially changed (token refresh, URL-set edit); an
       // unchanged re-add was already handled by the reuse branch above.
+      if (!isCurrent()) {
+        await _closeClientGracefully(client);
+        return false;
+      }
       final oldClient = _jellyfinByCompoundId[compoundId];
       if (oldClient != null) unawaited(_closeClientGracefully(oldClient));
       _jellyfinByCompoundId[compoundId] = client;
@@ -901,13 +973,11 @@ class MultiServerManager {
       // Bind this user as the active client for its machine. A previously
       // active client for a *different* compound id stays alive in
       // [_jellyfinByCompoundId] so a future profile switch can re-bind it.
-      _clients[machineId] = client;
-      _activeJellyfinMachine[machineId] = compoundId;
+      _publishSelectedClient(client);
 
       final health = await client.checkHealth();
       final healthy = health == HealthStatus.online;
-      _jellyfinHealthByCompoundId[compoundId] = health;
-      _applyHealth(ServerId(machineId), health);
+      if (!_applyProbedHealth(ServerId(machineId), client, health)) return false;
 
       appLogger.i(
         'Added ${resolvedConnection.dialect.productName} server: '
@@ -956,20 +1026,11 @@ class MultiServerManager {
   /// added), and the connection persist (the client persists its own
   /// endpoint rotations).
   Future<bool> _reuseJellyfinClient(JellyfinClient client) async {
-    final compoundId = client.connection.id;
     final machineId = client.connection.serverMachineId;
-    final rebound = !_isActiveJellyfin(machineId, compoundId);
-    _clients[machineId] = client;
-    _activeJellyfinMachine[machineId] = compoundId;
+    final rebound = _publishSelectedClient(client);
 
     final health = await client.checkHealth();
-    _jellyfinHealthByCompoundId[compoundId] = health;
-    if (!_isActiveJellyfin(machineId, compoundId)) {
-      // A concurrent remove/re-add won while the probe was in flight.
-      appLogger.d('Ignoring stale Jellyfin reuse result for ${client.connection.serverName}');
-      return health == HealthStatus.online;
-    }
-    _applyHealth(ServerId(machineId), health);
+    if (!_applyProbedHealth(ServerId(machineId), client, health)) return false;
     if (rebound) {
       // The machine's active user changed even if its online status didn't;
       // client-map consumers need to observe the swap.
@@ -1074,6 +1135,19 @@ class MultiServerManager {
     }
   }
 
+  /// A probe belongs to a client instance. Re-authentication can replace
+  /// that instance while retaining the same machine and compound ids.
+  bool _applyProbedHealth(ServerId serverId, MediaServerClient client, HealthStatus health) {
+    if (client is JellyfinClient) {
+      final compoundId = client.connection.id;
+      if (!identical(_jellyfinByCompoundId[compoundId], client)) return false;
+      _jellyfinHealthByCompoundId[compoundId] = health;
+    }
+    if (!identical(_clients[serverId], client)) return false;
+    _applyHealth(serverId, health);
+    return true;
+  }
+
   /// Record the refusal a failed connect or token rotation carried, if any.
   /// Any other failure leaves the server's refusal state alone.
   void _markRefusal(String serverId, Object error) {
@@ -1102,25 +1176,8 @@ class MultiServerManager {
     final healthChecks = _clients.entries.map((entry) async {
       final serverId = entry.key;
       final client = entry.value;
-      final expectedJellyfinCompoundId = client is JellyfinClient ? client.connection.id : null;
-
       final status = await client.checkHealth();
-      if (client is JellyfinClient) {
-        final compoundId = expectedJellyfinCompoundId ?? client.connection.id;
-        _jellyfinHealthByCompoundId[compoundId] = status;
-        if (!_isActiveJellyfin(serverId, compoundId)) {
-          appLogger.d('Ignoring stale Jellyfin health result for ${client.connection.serverName}');
-          return;
-        }
-      }
-      // A profile switch or reconnect can replace (or remove) the client
-      // while its probe is in flight; the old client's verdict says nothing
-      // about the new one, which may run under a different token.
-      if (!identical(_clients[serverId], client)) {
-        appLogger.d('Ignoring stale health result for $serverId');
-        return;
-      }
-      _applyHealth(ServerId(serverId), status);
+      if (!_applyProbedHealth(ServerId(serverId), client, status)) return;
       if (status != HealthStatus.online) {
         appLogger.w('Server $serverId health check failed: ${status.name}');
       }
@@ -1451,19 +1508,13 @@ class MultiServerManager {
   /// flip the machine slot back to online so MediaServer-aware UI un-greys the
   /// entry.
   Future<void> _reconnectJellyfinServer(String machineId, JellyfinClient client) async {
-    final expectedCompoundId = client.connection.id;
     try {
       appLogger.d(
         'Attempting reconnection for ${client.connection.dialect.productName} server '
         '${client.connection.serverName}',
       );
       final status = await client.checkHealth();
-      _jellyfinHealthByCompoundId[expectedCompoundId] = status;
-      if (!_isActiveJellyfin(machineId, expectedCompoundId)) {
-        appLogger.d('Ignoring stale Jellyfin reconnection result for ${client.connection.serverName}');
-        return;
-      }
-      _applyHealth(ServerId(machineId), status);
+      if (!_applyProbedHealth(ServerId(machineId), client, status)) return;
       if (status == HealthStatus.online) {
         appLogger.i('Successfully reconnected to ${client.connection.serverName}');
       } else {
@@ -1562,19 +1613,13 @@ class MultiServerManager {
 
     try {
       final health = await client.checkHealth();
-      if (!identical(_clients[serverId], client)) return;
-
-      if (client is JellyfinClient) {
-        _jellyfinHealthByCompoundId[client.connection.id] = health;
-      }
+      if (!_applyProbedHealth(serverId, client, health)) return;
 
       if (health == HealthStatus.online) {
-        _applyHealth(serverId, health);
         appLogger.d('Endpoint exhaustion not confirmed for $serverId; health probe succeeded');
         return;
       }
 
-      _applyHealth(serverId, health);
       // The server answered: failing over to another endpoint gets the same refusal.
       if (health == HealthStatus.authError || health == HealthStatus.accessDenied) return;
 
@@ -1651,6 +1696,9 @@ class MultiServerManager {
     _activeReconnect = null;
     final clients = <MediaServerClient>{..._clients.values, ..._jellyfinByCompoundId.values};
     _clients.clear();
+    _boundMediaBrowserAccounts = null;
+    _selectedMediaBrowserAccounts = null;
+    _selectedMediaBrowserScopes = null;
     _jellyfinByCompoundId.clear();
     _activeJellyfinMachine.clear();
     _jellyfinHealthByCompoundId.clear();

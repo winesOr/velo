@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../connection/connection.dart';
+import '../../profiles/active_profile_provider.dart';
 import 'package:plezy/widgets/app_icon.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
@@ -35,6 +39,18 @@ class AddConnectionScreen extends StatelessWidget {
     final scoped = targetProfile != null;
     const jellyfinDialect = MediaBrowserDialect.jellyfin;
     const embyDialect = MediaBrowserDialect.emby;
+    final profiles = context.watch<ActiveProfileProvider?>();
+    final profileId = targetProfile?.id ?? profiles?.activeId;
+    final knownServers = <(MediaBrowserDialect, String), JellyfinConnection>{};
+    if (profiles != null && profileId != null) {
+      for (final row in profiles.connectionsByProfile[profileId] ?? []) {
+        final connection = profiles.connectionsById[row.connectionId];
+        if (connection is JellyfinConnection) {
+          final key = (connection.dialect, connection.serverMachineId);
+          if (row.isSelectedForServer || !knownServers.containsKey(key)) knownServers[key] = connection;
+        }
+      }
+    }
     final options = <_BackendOption>[
       _BackendOption(
         backend: MediaBackend.plex,
@@ -64,6 +80,17 @@ class AddConnectionScreen extends StatelessWidget {
             : t.addServer.connectToMediaBrowserCardSubtitle,
         builder: (_) => AddJellyfinScreen(targetProfile: targetProfile, dialect: embyDialect),
       ),
+      for (final connection in knownServers.values)
+        _BackendOption(
+          backend: connection.backend,
+          title: t.connections.anotherUser,
+          subtitle: connection.displayLabel,
+          builder: (_) => AddJellyfinScreen(
+            targetProfile: targetProfile ?? profiles?.active,
+            dialect: connection.dialect,
+            knownServer: connection,
+          ),
+        ),
       if (scoped)
         _BackendOption(
           backend: null,

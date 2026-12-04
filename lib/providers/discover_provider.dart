@@ -122,6 +122,7 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
     _multiServer.addOnlineServersListener(syncToOnlineServers);
     _visibleOnlineIds = _multiServer.onlineServerIds.toSet();
     _multiServer.addListener(_onVisibleServersChanged);
+    _multiServer.browsingIdentity.addListener(_onBrowsingAccountChanged);
     _hiddenLibraries.addListener(_onHiddenLibrariesChanged);
     _lastSeenLibraryOrderKeys = _libraryOrderKeys();
     _libraries.addListener(_onLibrariesChanged);
@@ -156,6 +157,33 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
   final Set<String> _snapshotOwnerRefreshIds = {};
   bool get restoredHomeSnapshot => _restoredHomeSnapshot;
   Set<String> _visibleOnlineIds = const {};
+
+  void _onBrowsingAccountChanged() {
+    ++_contentRevision;
+    _applyOnDeck([]);
+    _replaceHubs([]);
+    _loadedOnDeckServerIds = {};
+    _loadedHubServerIds = {};
+    _failedOnDeckServerIds.clear();
+    _failedHubServerIds.clear();
+    _failureOwners.clear();
+    _snapshotOwnerRefreshIds.clear();
+    _restoredSnapshotOwners = {};
+    _restoredHomeSnapshot = false;
+    _visibleOnlineIds = const {};
+    _hasMoreContinueWatching = false;
+    _errorMessage = null;
+    _onDeckState = DiscoverLoadState.initial;
+    _hubsState = DiscoverLoadState.initial;
+    final owner = profileId;
+    if (owner != null) {
+      final shelf = SystemShelfService();
+      unawaited(shelf.endProfileSession(owner));
+      shelf.beginProfileSession(owner);
+      unawaited(_syncSystemShelf(const []));
+    }
+    safeNotifyListeners();
+  }
 
   void _onVisibleServersChanged() {
     if (_restoredHomeSnapshot && _homeSnapshotAuthorization != null) {
@@ -1628,6 +1656,7 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
     if (owner == null) return;
     try {
       while (_pendingSystemShelfItems != null) {
+        final revision = _multiServer.browsingIdentity.value;
         final onDeck = _pendingSystemShelfItems!;
         _pendingSystemShelfItems = null;
         if (isDisposed) return;
@@ -1643,12 +1672,14 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
             await SystemShelfService().syncServerSources(owner, _onlineShelfSourceClients());
           }
           if (isDisposed) return;
+          if (revision != _multiServer.browsingIdentity.value) continue;
           if (syncOverride != null) {
             await syncOverride(owner, onDeck);
             continue;
           }
           final settings = await SettingsService.getInstance();
           if (isDisposed) return;
+          if (revision != _multiServer.browsingIdentity.value) continue;
           final syncableOnDeck = onDeck
               .where((item) {
                 final serverId = item.serverId;
@@ -1682,6 +1713,7 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
   @override
   void dispose() {
     _multiServer.removeOnlineServersListener(syncToOnlineServers);
+    _multiServer.browsingIdentity.removeListener(_onBrowsingAccountChanged);
     _multiServer.removeListener(_onVisibleServersChanged);
     _hiddenLibraries.removeListener(_onHiddenLibrariesChanged);
     _libraries.removeListener(_onLibrariesChanged);

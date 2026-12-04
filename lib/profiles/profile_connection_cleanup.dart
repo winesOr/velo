@@ -59,15 +59,18 @@ class ProfileConnectionCleanup {
 
   Future<void> removeProfileConnection({required String profileId, required Connection connection}) async {
     final removedServerIds = _serverIdsForConnection(connection);
-    await profileConnections.remove(profileId, connection.id);
+    final removedConnection = await connections.identityTransaction(() async {
+      await profileConnections.remove(profileId, connection.id);
+      return connection is JellyfinConnection && await _deleteIfUnreferenced(connection);
+    });
     await _clearProfileServerPrefsNoLongerReferenced(
       profileId: profileId,
       removedServerIds: removedServerIds,
       clearEverywhereWhenUnreferenced: connection is JellyfinConnection,
     );
 
-    if (connection is JellyfinConnection) {
-      await _removeUnreferencedJellyfinConnection(connection);
+    if (removedConnection && connection is JellyfinConnection) {
+      await _finishRemovedConnection(connection);
     }
   }
 
@@ -161,20 +164,30 @@ class ProfileConnectionCleanup {
 
     for (final connection in all.whereType<JellyfinConnection>()) {
       if (referencedConnectionIds.contains(connection.id)) continue;
-      await _removeJellyfinConnection(connection);
+      final deleted = await connections.identityTransaction(() => _deleteIfUnreferenced(connection));
+      if (!deleted) continue;
+      await _finishRemovedConnection(connection);
       removed++;
     }
 
     return removed;
   }
 
-  Future<void> _removeUnreferencedJellyfinConnection(JellyfinConnection connection) async {
-    if ((await profileConnections.listForConnection(connection.id)).isNotEmpty) return;
-    await _removeJellyfinConnection(connection);
+  /// Called inside the transaction that removes the last reference, or inside
+  /// a prune transaction that rechecks its earlier snapshot.
+  Future<bool> _deleteIfUnreferenced(JellyfinConnection connection) async {
+    if ((await profileConnections.listForConnection(connection.id)).isNotEmpty ||
+        await connections.get(connection.id) == null) {
+      return false;
+    }
+    await connections.remove(connection.id);
+    return true;
   }
 
-  Future<void> _removeJellyfinConnection(JellyfinConnection connection) async {
-    await connections.remove(connection.id);
+  Future<void> _finishRemovedConnection(JellyfinConnection connection) async {
+    // A new login can recreate this same canonical account during recovery
+    // persistence. Its runtime client now belongs to the new login.
+    if (await connections.get(connection.id) != null) return;
     serverManager?.removeJellyfinConnection(connection);
     final serverId = ServerId.tryParse(connection.serverMachineId);
     if (serverId != null && !await _isServerReferenced(serverId)) {

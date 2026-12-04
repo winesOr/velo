@@ -9,6 +9,7 @@ import '../media/media_hub.dart';
 import '../media/media_item.dart';
 import '../media/media_server_client.dart';
 import '../profiles/profile.dart';
+import '../profiles/media_browser_selection.dart';
 import '../profiles/profile_connection.dart';
 import '../utils/active_client_scope.dart';
 import '../utils/app_logger.dart';
@@ -49,6 +50,7 @@ class HomeSnapshotOwner {
         if (binding.profileId == profile.id) binding.connectionId,
       ?profile.parentConnectionId,
     };
+    final selected = selectedMediaBrowserConnections(profile.id, bindings, connections);
     final owners = <String, HomeSnapshotOwner>{};
     for (final id in ids) {
       switch (connections[id]) {
@@ -74,7 +76,8 @@ class HomeSnapshotOwner {
           :final accessToken,
         ):
           final bound = bindings.where((binding) => binding.connectionId == id && binding.profileId == profile.id);
-          if (excludedServerIds.contains(serverMachineId) ||
+          if (selected[serverMachineId]?.id != id ||
+              excludedServerIds.contains(serverMachineId) ||
               serverMachineId.isEmpty ||
               userId.isEmpty ||
               !bound.any((binding) => binding.userIdentifier == userId)) {

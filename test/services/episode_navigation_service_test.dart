@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:plezy/media/ids.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +12,7 @@ import 'package:plezy/models/plex/play_queue_response.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/providers/playback_state_provider.dart';
 import 'package:plezy/services/episode_navigation_service.dart';
+import 'package:plezy/services/multi_server_manager.dart';
 import 'package:provider/provider.dart';
 import '../test_helpers/media_items.dart';
 import '../test_helpers/multi_server_fixtures.dart';
@@ -54,19 +57,24 @@ class _RecordingClient implements MediaServerClient {
     required this.seriesEpisodes,
     this.clientBackend = MediaBackend.jellyfin,
     this.fetchError,
+    this.fetchGate,
     String serverId = 'srv-jf',
   }) : serverId = ServerId(serverId);
 
   @override
   final ServerId serverId;
+  @override
+  final Object authenticationSessionId = Object();
   final List<MediaItem> seriesEpisodes;
   final MediaBackend clientBackend;
   final Object? fetchError;
+  final Completer<void>? fetchGate;
   final List<String> seriesQueueCalls = [];
 
   @override
   Future<List<MediaItem>?> fetchClientSideEpisodeQueue(String seriesId) async {
     seriesQueueCalls.add(seriesId);
+    if (fetchGate != null) await fetchGate!.future;
     final error = fetchError;
     if (error != null) throw error;
     return seriesEpisodes;
@@ -80,6 +88,13 @@ class _RecordingClient implements MediaServerClient {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _ScopedServerManager extends MultiServerManager {
+  final accounts = <String, MediaServerClient>{};
+
+  @override
+  MediaServerClient? getClientByScope(String clientScopeId) => accounts[clientScopeId];
 }
 
 class _ProbeWidget extends StatefulWidget {
@@ -113,6 +128,64 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('loadAdjacentEpisodes', () {
+    testWidgets('same series ids remain private and a late fetch cannot publish after switching', (tester) async {
+      final manager = _ScopedServerManager();
+      addTearDown(manager.dispose);
+      final servers = testMultiServerProvider(manager);
+      addTearDown(servers.dispose);
+      final queue = PlaybackStateProvider();
+      addTearDown(queue.dispose);
+      final current = _jfEpisode('same', seriesId: 'show');
+      final a = _RecordingClient(
+        seriesEpisodes: [
+          current,
+          _jfEpisode('a-only', seriesId: 'show'),
+        ],
+      );
+      final b = _RecordingClient(
+        seriesEpisodes: [
+          current,
+          _jfEpisode('b-only', seriesId: 'show'),
+        ],
+      );
+      manager.accounts.addAll({'srv-jf/a': a, 'srv-jf/b': b});
+      late BuildContext route;
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<PlaybackStateProvider>.value(value: queue),
+            ChangeNotifierProvider<MultiServerProvider>.value(value: servers),
+          ],
+          child: Builder(
+            builder: (context) {
+              route = context;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      final service = EpisodeNavigationService();
+      Future<AdjacentEpisodes> load(String scope) =>
+          service.loadAdjacentEpisodes(context: route, metadata: current, clientScopeId: scope);
+      expect((await load('srv-jf/a')).next?.id, 'a-only');
+      expect((await load('srv-jf/b')).nextStatus, QueueNavigationStatus.failed);
+      queue.clearShuffle();
+      expect((await load('srv-jf/b')).next?.id, 'b-only');
+      expect(b.seriesQueueCalls, ['show']);
+      queue.clearShuffle();
+      final gate = Completer<void>();
+      manager.accounts['srv-jf/a'] = _RecordingClient(seriesEpisodes: a.seriesEpisodes, fetchGate: gate);
+      final lateFetch = load('srv-jf/a');
+      queue.clearShuffle();
+      expect((await load('srv-jf/b')).next?.id, 'b-only');
+      gate.complete();
+      expect((await lateFetch).nextStatus, QueueNavigationStatus.failed);
+      expect(queue.queueAccountScope, 'srv-jf/b');
+      expect(b.seriesQueueCalls, ['show']);
+      manager.accounts.remove('srv-jf/b');
+      expect((await load('srv-jf/b')).nextStatus, QueueNavigationStatus.failed);
+    });
+
     testWidgets('returns unavailable when no play queue is active for a standalone movie', (tester) async {
       final playback = PlaybackStateProvider();
       addTearDown(playback.dispose);

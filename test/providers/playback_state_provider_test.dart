@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/media/media_backend.dart';
 import 'package:plezy/media/media_item.dart';
@@ -61,6 +62,34 @@ PlayQueueResponse _queue({
 
 void main() {
   group('PlaybackStateProvider', () {
+    test('switching browsing accounts resets the shared queue while keeping the playing account isolated', () async {
+      final identity = ValueNotifier(0);
+      addTearDown(identity.dispose);
+      final shared = PlaybackStateProvider(browsingIdentity: identity);
+      addTearDown(shared.dispose);
+      final sameItem = _item('same', 1);
+      shared.setPlaybackFromLocalQueue(
+        LocalPlayQueue(items: [sameItem, _item('private-a', 2)], currentIndex: 0),
+        clientScopeId: 'srv/a',
+      );
+      final a = shared.forkForPlayback('srv/a');
+      final b = shared.forkForPlayback('srv/b');
+      addTearDown(a.dispose);
+      addTearDown(b.dispose);
+      expect(b.isQueueActive, isFalse);
+      final before = shared.queueRevision;
+      identity.value++;
+      expect(shared.queueRevision, greaterThan(before));
+      expect(shared.isQueueActive, isFalse);
+      shared.setPlaybackFromLocalQueue(
+        LocalPlayQueue(items: [sameItem, _item('private-b', 2)], currentIndex: 0),
+        clientScopeId: 'srv/b',
+      );
+      expect(a.adoptPreparedQueue(shared), isFalse);
+      expect((await a.getNextEpisode('same')).item?.id, 'private-a');
+      expect((await shared.getNextEpisode('same')).item?.id, 'private-b');
+    });
+
     test('starts in idle state with no queue', () {
       final p = PlaybackStateProvider();
       expect(p.isQueueActive, isFalse);
@@ -120,6 +149,24 @@ void main() {
       expect(requested, isEmpty);
 
       p.dispose();
+    });
+
+    test('a successor queue cannot fetch with the cleared queue session', () async {
+      final provider = PlaybackStateProvider();
+      addTearDown(provider.dispose);
+      var oldFetches = 0;
+      provider.setPlayQueueWindowFetcher((id, {center, window = 50}) async {
+        oldFetches++;
+        return null;
+      });
+      await provider.setPlaybackFromPlayQueue(_queue(selectedItemID: 1, items: [_item('old', 1)]), 'old');
+      provider.clearShuffle();
+      await provider.setPlaybackFromPlayQueue(
+        _queue(playQueueID: 2, selectedItemID: 4, totalCount: 2, items: [_item('new', 4)]),
+        'new',
+      );
+      await provider.getNextEpisode('new');
+      expect(oldFetches, 0);
     });
 
     test('queue modes retain the cursor and restore the complete opaque queue order', () async {

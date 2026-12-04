@@ -123,6 +123,49 @@ void main() {
     expect(action.shouldMarkWatched, isFalse);
   });
 
+  test('external playback falls back to the launch account after switching the browsing account', () async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    final manager = MultiServerManager();
+    final service = OfflineWatchSyncService(database: db, serverManager: manager)..setActiveProfileId('p');
+    addTearDown(() async {
+      service.dispose();
+      manager.dispose();
+      await db.close();
+    });
+    for (final user in ['a', 'b']) {
+      await db
+          .into(db.connections)
+          .insert(
+            ConnectionsCompanion.insert(
+              id: 'srv/$user',
+              kind: 'emby',
+              displayName: user,
+              configJson: '{}',
+              createdAt: 0,
+            ),
+          );
+      await db
+          .into(db.profileConnections)
+          .insert(ProfileConnectionsCompanion.insert(profileId: 'p', connectionId: 'srv/$user', userIdentifier: user));
+    }
+    final bound = {'srv/a', 'srv/b'};
+    manager.configureMediaBrowserAccounts({'srv': 'srv/a'}, bound);
+    final owner = service.watchOwner(ServerId('srv'));
+    manager.configureMediaBrowserAccounts({'srv': 'srv/b'}, bound);
+    final client = _RecordingClient(backend: MediaBackend.emby, scopedServerId: 'srv/a')..failStop = true;
+    await ExternalPlayerService.reportAndroidExternalProgressForTesting(
+      positionMs: 4500,
+      durationMs: 10000,
+      metadata: _item(),
+      client: client,
+      offlineWatchService: service,
+      watchOwner: owner,
+    );
+    final actions = await db.getPendingWatchActions(profileId: 'p');
+    expect(actions.single.clientScopeId, 'srv/a');
+    expect(actions.single.viewOffset, 4500);
+  });
+
   test('Android external progress emits the exact client cache scope', () async {
     final scope = buildPlexProfileScopeId(serverId: ServerId('srv'), profileId: 'profile-a');
     final client = _RecordingClient(scopedServerId: scope);

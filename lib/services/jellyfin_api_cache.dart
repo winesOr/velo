@@ -51,6 +51,7 @@ class JellyfinApiCache extends ApiCache {
   /// via [deleteForServer] or [clearAll].
   @override
   Future<void> deleteForItem(ServerId serverId, String itemId) async {
+    if (!serverId.contains('/')) return;
     final segmentKeys = [
       for (final endpoint in [mediaSegmentsEndpoint(itemId), embyIntroTimestampsEndpoint(itemId)])
         '$serverId:$endpoint',
@@ -63,6 +64,7 @@ class JellyfinApiCache extends ApiCache {
   /// Pin the metadata row(s) for [itemId] so they survive cache eviction.
   @override
   Future<void> pinForOffline(ServerId serverId, String itemId) async {
+    if (!serverId.contains('/')) return;
     await Future.wait([
       (database.update(database.apiCache)..where((t) => _resolver.itemKeyPredicate(t.cacheKey, serverId, itemId)))
           .write(const ApiCacheCompanion(pinned: Value(true))),

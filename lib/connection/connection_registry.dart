@@ -68,30 +68,32 @@ class ConnectionRegistry {
     void Function()? checkCurrent,
     bool updateServerRoutes = false,
   }) async {
-    await _db.runIdentityMutation(() async {
+    final written = await _db.runIdentityMutation(() async {
       final existing = await (_db.select(_db.connections)..where((t) => t.id.equals(connection.id))).getSingleOrNull();
       checkCurrent?.call();
+      final current = existing == null ? null : await _rowToConnection(existing, migrate: false);
       if (expected != null) {
-        final current = existing == null ? null : await _rowToConnection(existing, migrate: false);
         checkCurrent?.call();
-        if (current == null || !hasSameConfig(current, expected)) {
-          throw StateError('The connection changed after validation.');
+        if (current == null ||
+            current.id != expected.id ||
+            current.kind != expected.kind ||
+            current.lastAuthenticatedAt?.millisecondsSinceEpoch !=
+                expected.lastAuthenticatedAt?.millisecondsSinceEpoch ||
+            !hasSameConfig(current, expected)) {
+          return false;
         }
       }
       // Reauthentication rebuilds connection models. Retain route metadata,
       // while explicit per-server settings (including an empty route list)
       // replace their previous value.
-      if (existing != null) {
-        final previous = await _rowToConnection(existing, migrate: false);
-        if (previous != null) {
-          final routes = updateServerRoutes
-              ? {...previous.serverRoutes, ...connection.serverRoutes}
-              : {...connection.serverRoutes, ...previous.serverRoutes};
-          connection = switch (connection) {
-            PlexAccountConnection c => c.copyWith(serverRoutes: routes),
-            JellyfinConnection c => c.copyWith(serverRoutes: routes),
-          };
-        }
+      if (current != null) {
+        final routes = updateServerRoutes
+            ? {...current.serverRoutes, ...connection.serverRoutes}
+            : {...connection.serverRoutes, ...current.serverRoutes};
+        connection = switch (connection) {
+          final PlexAccountConnection c => c.copyWith(serverRoutes: routes),
+          final JellyfinConnection c => c.copyWith(serverRoutes: routes),
+        };
       }
       final createdAt = existing?.createdAt ?? connection.createdAt.millisecondsSinceEpoch;
       final protectedConfig = await CredentialVault.protectConnectionConfig(
@@ -107,9 +109,45 @@ class ConnectionRegistry {
         lastAuthenticatedAt: Value(connection.lastAuthenticatedAt?.millisecondsSinceEpoch),
       );
       checkCurrent?.call();
-      await _db.into(_db.connections).insertOnConflictUpdate(row);
+      if (expected == null) {
+        await _db.into(_db.connections).insertOnConflictUpdate(row);
+      } else {
+        // The vault uses randomized encryption. Match the original stored
+        // bytes, not a re-encryption of the expected cleartext projection.
+        final observed = existing!;
+        final count =
+            await (_db.update(_db.connections)..where(
+                  (t) =>
+                      t.id.equals(observed.id) &
+                      t.kind.equals(observed.kind) &
+                      t.configJson.equals(observed.configJson) &
+                      t.createdAt.equals(observed.createdAt) &
+                      t.lastAuthenticatedAt.equalsNullable(observed.lastAuthenticatedAt),
+                ))
+                .write(row);
+        if (count != 1) return false;
+      }
+      return true;
     });
+    // An expected CAS miss is a no-op. Let tvOS finish its authoritative
+    // recovery snapshot before reporting the conflict to the caller.
+    if (!written) throw StateError('The connection changed after validation.');
     appLogger.d('ConnectionRegistry: upserted ${connection.kind.id}/${connection.id}');
+  }
+
+  /// A probe can finish while a login is renewing the token or after unbind
+  /// removed the row. Runtime metadata may only update that same live login.
+  Future<void> updateMediaBrowserSession(JellyfinConnection observed) async {
+    final stored = await get(observed.id);
+    if (stored is! JellyfinConnection ||
+        stored.dialect != observed.dialect ||
+        stored.accountScopeId != observed.accountScopeId ||
+        stored.deviceId != observed.deviceId ||
+        stored.accessToken != observed.accessToken ||
+        stored.lastAuthenticatedAt?.millisecondsSinceEpoch != observed.lastAuthenticatedAt?.millisecondsSinceEpoch) {
+      return;
+    }
+    await upsert(observed, expected: stored);
   }
 
   /// Shared edit-screen/command validation. Probes public server identity only;
@@ -142,6 +180,10 @@ class ConnectionRegistry {
       await _db.delete(_db.connections).go();
     });
   }
+
+  /// Commit a multi-row identity change together with its recovery snapshot.
+  Future<T> identityTransaction<T>(Future<T> Function() action) =>
+      _db.runIdentityMutation(() => _db.transaction(action));
 
   /// All Plex accounts in insertion order. Convenience over
   /// `(await list()).whereType<PlexAccountConnection>()` — cuts ~3 lines from
@@ -184,7 +226,13 @@ class ConnectionRegistry {
       };
       _decryptedConfigs[connection] = revealed.config;
       if (revealed.migrated && migrate) {
-        await upsert(connection);
+        final protected = await CredentialVault.protectConnectionConfig(kind.id, revealed.config);
+        await _db.runIdentityMutation(
+          () =>
+              (_db.update(_db.connections)
+                    ..where((t) => t.id.equals(row.id) & t.kind.equals(row.kind) & t.configJson.equals(row.configJson)))
+                  .write(ConnectionsCompanion(configJson: Value(jsonEncode(protected)))),
+        );
       }
       return connection;
     } catch (e, st) {

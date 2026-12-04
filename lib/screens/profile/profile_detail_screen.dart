@@ -28,6 +28,7 @@ import '../../widgets/focused_scroll_scaffold.dart';
 import '../../widgets/settings_section.dart';
 import '../../utils/dialogs.dart';
 import '../settings/add_connection_screen.dart';
+import '../settings/add_jellyfin_screen.dart';
 import '../settings/edit_jellyfin_connection_screen.dart';
 import 'pin_entry_dialog.dart';
 import 'pin_status_row.dart';
@@ -168,15 +169,32 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> with Controll
       // Release downloads only for servers the profile actually loses — the
       // same server can stay reachable through another connection (a second
       // Plex account sharing the server, another Jellyfin user).
-      final retainedServerIds = await _retainedServerIds(
-        excludingConnectionId: conn.id,
-        profileConnections: scope.profileConnections,
-        connections: scope.connections,
-      );
-      await scope.downloads.releaseDownloadsForProfileServers(
-        _profile.id,
-        _serverIdsForConnection(conn).difference(retainedServerIds),
-      );
+      if (conn is JellyfinConnection) {
+        final bindings = await scope.profileConnections.listForProfile(_profile.id);
+        final otherIds = {
+          for (final row in bindings)
+            if (row.connectionId != conn.id) row.connectionId,
+        };
+        final aliases = (await scope.connections.list()).whereType<JellyfinConnection>();
+        if (!aliases.any(
+          (other) =>
+              otherIds.contains(other.id) &&
+              other.dialect == conn.dialect &&
+              other.accountScopeId == conn.accountScopeId,
+        )) {
+          await scope.downloads.releaseDownloadsForProfileScope(_profile.id, conn.accountScopeId);
+        }
+      } else {
+        final retainedServerIds = await _retainedServerIds(
+          excludingConnectionId: conn.id,
+          profileConnections: scope.profileConnections,
+          connections: scope.connections,
+        );
+        await scope.downloads.releaseDownloadsForProfileServers(
+          _profile.id,
+          _serverIdsForConnection(conn).difference(retainedServerIds),
+        );
+      }
       await scope.cleanup.removeProfileConnection(profileId: _profile.id, connection: conn);
       await scope.hiddenLibraries?.refresh();
       // Deliberately not `resumeFreshSystemShelf`: a rebind failure on the
@@ -471,14 +489,34 @@ class _ConnectionsListState extends State<_ConnectionsList> {
                     for (final pc in visiblePcs)
                       if (byId[pc.connectionId] case final conn?)
                         PressFeedbackListTile(
+                          key: ValueKey(pc.connectionId),
                           leading: BackendBadge(backend: conn.backend, size: 24),
                           title: Text(conn.displayLabel),
                           subtitle: _ConnectionSubtitle.build(conn: conn, pc: pc, homeCache: homeCache, theme: theme),
                           trailing: FocusablePopupMenuButton<String>(
                             icon: const AppIcon(Symbols.more_vert_rounded, fill: 1),
                             tooltip: t.profiles.manage,
-                            onSelected: (value) {
-                              if (value == 'default') {
+                            onSelected: (value) async {
+                              if (conn is JellyfinConnection && value == 'browse') {
+                                try {
+                                  await context.read<ActiveProfileBinder>().selectMediaBrowserAccount(
+                                    profile.id,
+                                    conn.id,
+                                  );
+                                } catch (_) {
+                                  if (context.mounted) showErrorSnackBar(context, t.connections.switchAccountFailed);
+                                }
+                              } else if (conn is JellyfinConnection && value == 'add_user') {
+                                await Navigator.of(context).push<bool>(
+                                  MaterialPageRoute(
+                                    builder: (_) => AddJellyfinScreen(
+                                      targetProfile: profile,
+                                      dialect: conn.dialect,
+                                      knownServer: conn,
+                                    ),
+                                  ),
+                                );
+                              } else if (value == 'default') {
                                 unawaited(pcRegistry.setDefault(profile.id, pc.connectionId));
                               } else if (value == 'edit') {
                                 unawaited(widget.onEdit(conn));
@@ -487,6 +525,10 @@ class _ConnectionsListState extends State<_ConnectionsList> {
                               }
                             },
                             itemBuilder: (_) => [
+                              if (conn is JellyfinConnection && !pc.isSelectedForServer)
+                                AppMenuItem(value: 'browse', label: t.connections.useForBrowsing),
+                              if (conn is JellyfinConnection)
+                                AppMenuItem(value: 'add_user', label: t.connections.anotherUser),
                               if (!pc.isDefault) AppMenuItem(value: 'default', label: t.profiles.makeDefault),
                               if (conn is JellyfinConnection) AppMenuItem(value: 'edit', label: t.common.edit),
                               AppMenuItem(value: 'remove', label: t.profiles.removeConnection),
@@ -523,7 +565,8 @@ class _ConnectionSubtitle {
         if (user != null) parts.add(t.profiles.connectionAs(displayName: user.displayName));
       }
     }
-    if (pc.isDefault) parts.add(t.profiles.connectionDefault);
+    if (conn is JellyfinConnection && pc.isSelectedForServer) parts.add(t.connections.currentBrowsingAccount);
+    if (pc.isDefault) parts.add(t.connections.profileDefault);
     if (parts.isEmpty) return null;
     return Text(parts.join(' · '));
   }

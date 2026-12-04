@@ -6,6 +6,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as path;
 import 'package:plezy/database/app_database.dart';
+import 'package:plezy/database/account_scoped_offline_migration.dart';
 import 'package:plezy/database/download_operations.dart';
 import 'package:plezy/models/download_models.dart';
 
@@ -1001,6 +1002,105 @@ void main() {
       expect(owner.createdAt, createdAt);
       expect(owner.backend, 'jellyfin');
       expect(owner.clientScopeId, 'srv/user-a');
+    });
+
+    test('two accounts in one profile independently own the same Emby file and pending actions', () async {
+      await insertProfile('viewer');
+      const key = 'shared:item';
+      await db.insertDownload(
+        serverId: ServerId('shared'),
+        ratingKey: 'item',
+        globalKey: key,
+        type: 'movie',
+        clientScopeId: 'shared/a',
+        status: DownloadStatus.queued.index,
+      );
+      for (final account in ['shared/a', 'shared/b']) {
+        await db.addDownloadOwner(profileId: 'viewer', globalKey: key, backendId: 'emby', clientScopeId: account);
+        await db.insertWatchAction(
+          profileId: 'viewer',
+          serverId: ServerId('shared'),
+          clientScopeId: account,
+          ratingKey: 'item',
+          actionType: 'watched',
+        );
+        await db.insertSyncRule(
+          profileId: 'viewer',
+          serverId: ServerId('shared'),
+          ratingKey: 'show',
+          clientScopeId: account,
+          globalKey: 'viewer|$account:show',
+          targetType: 'show',
+          episodeCount: 3,
+        );
+      }
+      expect(await db.getVisibleDownloadKeys('viewer', (_) async => 'shared/c'), isEmpty);
+      expect(await db.getDownloadOwner(profileId: 'viewer', globalKey: key), isNull);
+      final removed = await db.removeSharedDownloadOwnerAndRebindIncompleteMedia(
+        profileId: 'viewer',
+        globalKey: key,
+        ownerScopeKey: 'shared/a',
+      );
+      expect(removed.hasRemainingOwner, isTrue);
+      expect((await db.getDownloadedMedia(key))?.clientScopeId, 'shared/b');
+      await db.clearOfflineDataForProfileScope('viewer', 'shared/a');
+      expect((await db.getPendingWatchActions(profileId: 'viewer')).single.clientScopeId, 'shared/b');
+      expect((await db.getSyncRules(profileId: 'viewer')).single.clientScopeId, 'shared/b');
+      expect(await db.getVisibleDownloadKeys('viewer', (_) async => 'shared/a'), isEmpty);
+      expect(await db.getVisibleDownloadKeys('viewer', (_) async => 'shared/b'), {key});
+      final last = await db.removeSharedDownloadOwnerAndRebindIncompleteMedia(
+        profileId: 'viewer',
+        globalKey: key,
+        ownerScopeKey: 'shared/b',
+      );
+      expect(last.hasRemainingOwner, isFalse);
+      expect((await db.getDownloadOwnersForProfile('viewer')).single.ownerScopeKey, 'shared/b');
+    });
+
+    test('v26 migration proves unique unscoped grants and defers ambiguous grants and rules', () async {
+      for (final account in ['a', 'b']) {
+        await db
+            .into(db.connections)
+            .insert(
+              ConnectionsCompanion.insert(
+                id: 'shared/$account',
+                kind: 'emby',
+                displayName: account,
+                configJson: '{"serverMachineId":"shared","userId":"$account"}',
+                createdAt: 1,
+              ),
+            );
+        await db
+            .into(db.profileConnections)
+            .insert(
+              ProfileConnectionsCompanion.insert(
+                profileId: 'both',
+                connectionId: 'shared/$account',
+                userIdentifier: account,
+              ),
+            );
+      }
+      await db
+          .into(db.profileConnections)
+          .insert(
+            ProfileConnectionsCompanion.insert(profileId: 'single', connectionId: 'shared/a', userIdentifier: 'a'),
+          );
+      for (final profile in ['single', 'both']) {
+        await db.addDownloadOwner(profileId: profile, globalKey: 'shared:ep', backendId: 'emby');
+        await db.insertSyncRule(
+          profileId: profile,
+          serverId: ServerId('shared'),
+          ratingKey: 'show',
+          globalKey: '$profile|shared:show',
+          targetType: 'show',
+          episodeCount: 2,
+        );
+      }
+      await migrateAccountScopedOfflineData(db);
+      expect((await db.getDownloadOwnersForProfile('single')).single.ownerScopeKey, 'shared/a');
+      expect((await db.getSyncRules(profileId: 'single')).single.globalKey, 'single|shared/a:show');
+      expect(await db.getVisibleDownloadKeys('both', (_) async => 'shared/a'), isEmpty);
+      expect((await db.getSyncRules(profileId: 'both')).single.clientScopeId, isNull);
     });
 
     test('owner counts ignore orphan local profiles', () async {

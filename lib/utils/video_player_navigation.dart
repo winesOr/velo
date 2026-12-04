@@ -13,6 +13,7 @@ import '../mpv/mpv.dart';
 import '../models/transcode_quality_preset.dart';
 import '../providers/download_provider.dart';
 import '../providers/multi_server_provider.dart';
+import '../providers/playback_state_provider.dart';
 import '../providers/watch_state_store.dart';
 import '../watch_together/providers/watch_together_provider.dart';
 import '../watch_together/services/watch_together_controller.dart';
@@ -296,6 +297,7 @@ Future<bool?> navigateToVideoPlayer(
   bool usePushReplacement = false,
   bool isOffline = false,
   bool resolveWatchState = true,
+  String? playbackAccountScope,
   WatchPlaybackLease? watchTogetherLease,
   bool Function()? isLaunchCurrent,
   Duration? initialPosition,
@@ -308,8 +310,15 @@ Future<bool?> navigateToVideoPlayer(
     watchTogetherLease = watchTogether?.capturePlaybackLease(selection: watchTogether.isHost);
   }
   final playbackLease = watchTogetherLease;
-  bool launchCurrent() =>
+  final servers = context.read<MultiServerProvider>();
+  final machine = serverIdOrNull(metadata.serverId);
+  final startingAccount =
+      playbackAccountScope ?? (machine == null ? null : servers.serverManager.selectedMediaBrowserAccount(machine));
+  bool browsingOriginalAccount() =>
+      machine == null || servers.serverManager.selectedMediaBrowserAccount(machine) == startingAccount;
+  bool sessionCurrent() =>
       (isLaunchCurrent?.call() ?? true) && (launchObserver?.isCurrent ?? true) && (playbackLease?.isCurrent ?? true);
+  bool launchCurrent() => sessionCurrent() && (playbackAccountScope != null || browsingOriginalAccount());
   if (!launchCurrent()) return null;
   if (!isOffline && playbackLease != null) {
     final localVersion = context.read<WatchTogetherProvider?>()?.resolveLocalVersion(metadata);
@@ -319,20 +328,28 @@ Future<bool?> navigateToVideoPlayer(
       strictMediaSelection = true;
     }
   }
-  if (resolveWatchState) {
+  if (resolveWatchState && browsingOriginalAccount()) {
     metadata = context.readFreshWatchState(metadata);
   }
   final navigator = Navigator.of(context);
   final sourceRoute = ModalRoute.of(context);
+  final sourceQueue = context.read<PlaybackStateProvider?>();
   final downloadProvider = context.read<DownloadProvider>();
   final launchMusic = launchObserver == null ? null : context.read<MusicPlaybackService>();
   // Use the manager-routed lookup so Jellyfin items don't trip the
   // Plex-only client. The player branches on the returned type internally.
-  final manager = context.read<MultiServerProvider>().serverManager;
+  final manager = servers.serverManager;
   final offlineWatchService = context.read<OfflineWatchSyncService>();
-  final serverId = serverIdOrNull(metadata.serverId);
-  final mediaClient = serverId != null && (!isOffline || manager.isClientOnline(serverId))
-      ? manager.getClient(serverId)
+  final serverId = machine;
+  final owner = serverId == null ? null : offlineWatchService.watchOwner(serverId);
+  final watchOwner = startingAccount == null || owner == null
+      ? owner
+      : (profileId: owner.profileId, generation: owner.generation, clientScopeId: startingAccount);
+  final mediaClient =
+      serverId != null && (!isOffline || manager.isClientOnline(serverId, clientScopeId: startingAccount))
+      ? startingAccount == null
+            ? manager.getClient(serverId)
+            : manager.getClientByScope(startingAccount)
       : null;
 
   // Plain Play on a downloaded item must target the version actually on
@@ -344,7 +361,10 @@ Future<bool?> navigateToVideoPlayer(
   // a local session does not sync with the room.
   int? downloadedMediaIndex;
   String? downloadedMediaSourceId;
-  if ((isOffline || playbackLease == null) && selectedMediaIndex == null && selectedMediaSourceId == null) {
+  if (browsingOriginalAccount() &&
+      (isOffline || playbackLease == null) &&
+      selectedMediaIndex == null &&
+      selectedMediaSourceId == null) {
     final downloaded = await downloadProvider.getCompletedDownload(metadata.globalKey);
     if (downloaded != null) {
       downloadedMediaIndex = downloaded.mediaIndex;
@@ -397,7 +417,7 @@ Future<bool?> navigateToVideoPlayer(
     // initialized is reused — getInstance() is awaited at most once per
     // launch on this path.
     try {
-      if (PlatformDetector.supportsExternalPlayers()) {
+      if (browsingOriginalAccount() && PlatformDetector.supportsExternalPlayers()) {
         final settingsService = SettingsService.instanceOrNull ?? await SettingsService.getInstance();
         if (!launchCurrent()) return null;
         if (settingsService.read(SettingsService.useExternalPlayer)) {
@@ -427,6 +447,10 @@ Future<bool?> navigateToVideoPlayer(
               metadata: metadata,
               client: mediaClient,
               offlineWatchService: offlineWatchService,
+              watchOwner: watchOwner,
+              canReportProgress: () =>
+                  sessionCurrent() &&
+                  (serverId == null || offlineWatchService.watchOwner(serverId).profileId == watchOwner?.profileId),
               mediaIndex: mediaIndex,
               mediaSourceId: mediaSourceId,
               isLaunchCurrent: launchCurrent,
@@ -471,24 +495,29 @@ Future<bool?> navigateToVideoPlayer(
       return null;
     }
 
+    final sessionQueue = startingAccount == null ? null : sourceQueue?.forkForPlayback(startingAccount);
+    final screen = VideoPlayerScreen(
+      metadata: metadata,
+      accountScopeAtLaunch: startingAccount,
+      preferredAudioTrack: preferredAudioTrack,
+      preferredSubtitleTrack: preferredSubtitleTrack,
+      preferredSecondarySubtitleTrack: preferredSecondarySubtitleTrack,
+      selectedMediaIndex: mediaIndex,
+      selectedMediaSourceId: mediaSourceId,
+      preferredVersionSignature: savedVersion?.signature,
+      selectedQualityPreset: selectedQualityPreset,
+      isOffline: isOffline,
+      watchTogetherLease: playbackLease,
+      initialPosition: initialPosition,
+      strictMediaSelection: strictMediaSelection,
+      isLaunchCurrent: isLaunchCurrent,
+      launchObserver: launchObserver,
+    );
     final route = VideoPlayerRoute(
       watchTogetherLease: playbackLease,
-      builder: (_) => VideoPlayerScreen(
-        metadata: metadata,
-        preferredAudioTrack: preferredAudioTrack,
-        preferredSubtitleTrack: preferredSubtitleTrack,
-        preferredSecondarySubtitleTrack: preferredSecondarySubtitleTrack,
-        selectedMediaIndex: mediaIndex,
-        selectedMediaSourceId: mediaSourceId,
-        preferredVersionSignature: savedVersion?.signature,
-        selectedQualityPreset: selectedQualityPreset,
-        isOffline: isOffline,
-        watchTogetherLease: playbackLease,
-        initialPosition: initialPosition,
-        strictMediaSelection: strictMediaSelection,
-        isLaunchCurrent: isLaunchCurrent,
-        launchObserver: launchObserver,
-      ),
+      builder: (_) => sessionQueue == null
+          ? screen
+          : ChangeNotifierProvider(create: (_) => sessionQueue, lazy: false, child: screen),
     );
 
     pushFuture = route.push(navigator, replaceCurrent: usePushReplacement);

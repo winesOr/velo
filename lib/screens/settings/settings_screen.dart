@@ -11,6 +11,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:provider/provider.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import '../../connection/connection.dart';
 import '../../focus/focus_memory_tracker.dart';
 import '../../focus/focusable_text_field.dart';
 import '../../focus/input_mode_tracker.dart';
@@ -18,8 +19,8 @@ import '../../i18n/strings.g.dart';
 import '../main_screen.dart';
 import '../../mixins/mounted_set_state_mixin.dart';
 import '../../mixins/refreshable.dart';
+import '../../navigation/profile_navigation_scope.dart';
 import '../../providers/account_preferences_controller.dart';
-import '../../providers/hidden_libraries_provider.dart';
 import '../../providers/download_provider.dart';
 import '../../providers/libraries_provider.dart';
 import '../../services/crash_reporting_config.dart';
@@ -275,7 +276,7 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
                     SettingNavigationTile(
                       icon: Symbols.dns_rounded,
                       title: t.settings.serverAccounts,
-                      value: t.settings.serverCount(count: _serverIds(sheetContext).length),
+                      value: _serverAccountCount(sheetContext),
                       onTap: () => _openDestination(_SettingsDestination.connections),
                     ),
                     if (!PlatformDetector.isAppleTV())
@@ -327,6 +328,7 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
   void _openDestination(_SettingsDestination destination) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
+        settings: settingsSubpageRoute,
         builder: (_) => SettingsScreen._category(
           destination: destination,
           downloadDirectoryWritableChecker: widget.downloadDirectoryWritableChecker,
@@ -522,7 +524,10 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
           subtitle: Text(
             [
               if (backends.isNotEmpty) backends.map((backend) => backend.dialect?.productName ?? 'Plex').join(' / '),
-              t.settings.serverSummary(count: ids.length),
+              if (connectionIds.isEmpty)
+                t.settings.serverSummary(count: ids.length)
+              else
+                t.connections.serverAccountSummary(servers: ids.length, accounts: connectionIds.length),
             ].join(' · '),
             style: SettingsPresentation.value(context),
           ),
@@ -566,10 +571,32 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
     destinationBuilder: (context) => const AppearanceSettingsScreen(),
   );
 
+  String _serverAccountCount(BuildContext context) {
+    final profiles = context.watch<ActiveProfileProvider>();
+    final active = profiles.active;
+    final accounts = {
+      ?active?.parentConnectionId,
+      ...?profiles.connectionsByProfile[active?.id]?.map((row) => row.connectionId),
+    };
+    final count = _serverIds(context).length;
+    return accounts.isEmpty
+        ? t.settings.serverCount(count: count)
+        : t.connections.serverAccountSummary(servers: count, accounts: accounts.length);
+  }
+
   List<String> _serverIds(BuildContext context) {
     final servers = context.watch<MultiServerProvider?>();
     final libraries = context.watch<LibrariesProvider>().libraries;
-    return servers?.expectedServerIds ?? libraries.map((library) => library.serverId).nonNulls.toSet().toList();
+    final profiles = context.watch<ActiveProfileProvider>();
+    final bindings = profiles.connectionsByProfile[profiles.activeId];
+    return {
+      ...?servers?.expectedServerIds,
+      if (servers == null) ...libraries.map((library) => library.serverId).nonNulls,
+      if (bindings != null)
+        for (final binding in bindings)
+          if (profiles.connectionsById[binding.connectionId] case JellyfinConnection(:final serverMachineId))
+            serverMachineId,
+    }.toList();
   }
 
   Widget _buildNetworkTile() => SettingValueBuilder<settings.PlaybackBufferTier>(
@@ -649,7 +676,13 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
           subtitle: subtitle,
           onTap: () {
             final active = context.read<ActiveProfileProvider>().active;
-            Navigator.push(context, MaterialPageRoute(builder: (_) => AddConnectionScreen(targetProfile: active)));
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                settings: settingsSubpageRoute,
+                builder: (_) => AddConnectionScreen(targetProfile: active),
+              ),
+            );
           },
         ),
         if (PlatformDetector.isTV())
@@ -818,7 +851,10 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
           onTap: () {
             Navigator.push(
               context,
-              MaterialPageRoute(builder: (context) => KeyboardShortcutsScreen(keyboardService: _keyboardService!)),
+              MaterialPageRoute(
+                settings: settingsSubpageRoute,
+                builder: (context) => KeyboardShortcutsScreen(keyboardService: _keyboardService!),
+              ),
             );
           },
         ),
@@ -1155,14 +1191,7 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
       isDestructive: true,
     );
     if (!mounted || !confirmed) return;
-    final previousRootConfiguration = SettingsMutationService.captureRootConfiguration();
-    await context.read<DownloadProvider>().resetDownloadLocation();
-    await _settingsService.resetAllSettings();
-    if (!mounted) return;
-    final failures = await const SettingsMutationService().applyStoredEffects(
-      context,
-      previousRootConfiguration: previousRootConfiguration,
-    );
+    final failures = await const SettingsMutationService().resetAll(context);
     if (!mounted) return;
     // Every pref is reset either way; only some runtime effect declined, so the
     // reset itself is not a failure — name what did not take.
@@ -1204,26 +1233,11 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
         // The two typed import failures carry their own message, so they are
         // handled here instead of falling through to the generic guard.
         try {
-          final previousRootConfiguration = SettingsMutationService.captureRootConfiguration();
-          final result = await (widget.settingsImporter ?? SettingsExportService.importFromFile)();
-          if (!mounted) return;
-          if (result == null) return; // user cancelled file picker
-
-          final hiddenLibrariesProvider = context.read<HiddenLibrariesProvider>();
-          final librariesProvider = context.read<LibrariesProvider>();
-
-          // Import wrote directly to SharedPreferences, bypassing `write`. Push
-          // fresh values into active listenables before providers re-read settings.
-          _settingsService.refreshListenables();
-          await hiddenLibrariesProvider.refresh();
-          unawaited(librariesProvider.refresh());
-          if (!mounted) return;
-          final failures = await const SettingsMutationService().applyStoredEffects(
+          final failures = await const SettingsMutationService().importSettings(
             context,
-            previousRootConfiguration: previousRootConfiguration,
+            widget.settingsImporter ?? SettingsExportService.importFromFile,
           );
-
-          if (!mounted) return;
+          if (!mounted || failures == null) return;
           if (failures.isEmpty) {
             showSuccessSnackBar(context, t.settings.importSettingsSuccess);
           } else {

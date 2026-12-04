@@ -100,6 +100,20 @@ void main() {
     expect(match?.connection.id, 'server/user-b');
   });
 
+  test('an explicit scope must match the profile and an ambiguous machine requires a selection', () async {
+    await insertConnection('shared', 'a', profileId: 'viewer');
+    await insertConnection('shared', 'b', profileId: 'viewer');
+    expect(await resolver.findProfileScopeId('shared/b', 'viewer'), 'shared/b');
+    expect(await resolver.findProfileScopeId('shared/c', 'viewer'), isNull);
+    expect(await resolver.findProfileScopeId('shared', 'viewer'), isNull);
+    await db.customStatement(
+      "UPDATE profile_connections SET selected_server_key = (SELECT kind || '/shared' FROM connections WHERE id = 'shared/b') WHERE connection_id = 'shared/b'",
+    );
+    expect(await resolver.findProfileScopeId('shared', 'viewer'), 'shared/b');
+    expect(await resolver.findProfileScopeId('shared/a', 'viewer'), 'shared/a');
+    expect(await resolver.findProfileScopeId('shared', 'viewer', onlyWhenUnique: true), isNull);
+  });
+
   test('rejects a cache row whose compound scope and user segment disagree', () async {
     await insertConnection('server', 'user-a');
     await insertConnection('server', 'user-b');

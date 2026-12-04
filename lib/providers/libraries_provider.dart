@@ -32,6 +32,7 @@ class LibrariesProvider extends ChangeNotifier with DisposableChangeNotifierMixi
     // or restart. Removed in [dispose] so a profile switch can't leave a
     // stale listener on the app-global provider.
     _multiServer?.addOnlineServersListener(syncToOnlineServers);
+    _multiServer?.browsingIdentity.addListener(clear);
     // Server push events mark affected libraries stale; tabs consume the
     // epoch when they are next shown. Cancelled in [dispose].
     _libraryEventSubscription = LibraryContentNotifier().stream.listen(_onLibraryContentChanged);
@@ -232,13 +233,14 @@ class LibrariesProvider extends ChangeNotifier with DisposableChangeNotifierMixi
   /// emission retries them.
   Future<void> _loadDelta(Set<String> serverIds) async {
     if (isDisposed) return;
+    final generation = _identityGeneration;
     // A full pass may have covered these ids while they sat in the queue.
     final ids = serverIds.difference(_loadedServerIds);
     if (ids.isEmpty) return;
 
     try {
       final result = await _aggregationService!.getMediaLibrariesFromAllServers(serverIds: ids);
-      if (isDisposed) return;
+      if (isDisposed || generation != _identityGeneration) return;
       // A pass in which zero servers succeeded is never authoritative: keep
       // the current list and leave every id un-loaded so the next status
       // emission retries the whole delta.
@@ -260,7 +262,7 @@ class LibrariesProvider extends ChangeNotifier with DisposableChangeNotifierMixi
       var storage = _storageService;
       if (storage == null) {
         storage = await StorageService.getInstance();
-        if (isDisposed) return;
+        if (isDisposed || generation != _identityGeneration) return;
         _storageService = storage;
       }
       _libraries = _applyLibraryOrder(merged, storage.getLibraryOrder());
@@ -271,13 +273,14 @@ class LibrariesProvider extends ChangeNotifier with DisposableChangeNotifierMixi
       appLogger.i('LibrariesProvider: merged ${fresh.length} libraries from $ids');
       safeNotifyListeners();
     } catch (e, stackTrace) {
-      if (isDisposed) return;
+      if (isDisposed || generation != _identityGeneration) return;
       appLogger.e('LibrariesProvider: delta load failed for $ids', error: e, stackTrace: stackTrace);
     }
   }
 
   Future<void> _loadLibrariesInternal() async {
     if (isDisposed) return;
+    final generation = _identityGeneration;
     if (_aggregationService == null) {
       appLogger.w('LibrariesProvider: Cannot load libraries - not initialized');
       return;
@@ -301,7 +304,7 @@ class LibrariesProvider extends ChangeNotifier with DisposableChangeNotifierMixi
       // The aggregation service converts Plex-typed responses to MediaLibrary
       // internally; Jellyfin clients return MediaLibrary natively.
       final result = await _aggregationService!.getMediaLibrariesFromAllServers();
-      if (isDisposed) return;
+      if (isDisposed || generation != _identityGeneration) return;
 
       // A pass in which zero servers succeeded is never authoritative — it
       // must not replace existing data, and it may only commit "loaded,
@@ -329,7 +332,7 @@ class LibrariesProvider extends ChangeNotifier with DisposableChangeNotifierMixi
       var storage = _storageService;
       if (storage == null) {
         storage = await StorageService.getInstance();
-        if (isDisposed) return;
+        if (isDisposed || generation != _identityGeneration) return;
         _storageService = storage;
       }
       final savedOrder = storage.getLibraryOrder();
@@ -368,7 +371,7 @@ class LibrariesProvider extends ChangeNotifier with DisposableChangeNotifierMixi
       appLogger.i('LibrariesProvider: Loaded ${_libraries.length} libraries');
       safeNotifyListeners();
     } catch (e, stackTrace) {
-      if (isDisposed) return;
+      if (isDisposed || generation != _identityGeneration) return;
       appLogger.e('LibrariesProvider: Failed to load libraries', error: e, stackTrace: stackTrace);
       // A refresh that fails over an existing list keeps the last good data and
       // `loaded` state instead of blanking to an error screen; the next status
@@ -419,9 +422,13 @@ class LibrariesProvider extends ChangeNotifier with DisposableChangeNotifierMixi
     appLogger.d('LibrariesProvider: Updated library order');
   }
 
+  int _identityGeneration = 0;
+
   /// Clear all library data (for profile switch or logout).
   void clear() {
     if (isDisposed) return;
+    _identityGeneration++;
+    _contentEpochByGlobalKey.clear();
     _libraries = [];
     _loadState = LibrariesLoadState.initial;
     _errorMessage = null;
@@ -433,6 +440,7 @@ class LibrariesProvider extends ChangeNotifier with DisposableChangeNotifierMixi
 
   @override
   void dispose() {
+    _multiServer?.browsingIdentity.removeListener(clear);
     _multiServer?.removeOnlineServersListener(syncToOnlineServers);
     _libraryEventSubscription?.cancel();
     _libraryEventSubscription = null;

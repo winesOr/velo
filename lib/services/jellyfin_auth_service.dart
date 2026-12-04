@@ -11,6 +11,7 @@ import '../media/media_browser_dialect.dart';
 import '../utils/media_server_http_client.dart';
 import '../utils/media_server_timeouts.dart';
 import '../utils/log_redaction_manager.dart';
+import '../utils/app_logger.dart';
 import '../utils/poll_with_backoff.dart';
 import 'jellyfin_auth_header.dart';
 import 'jellyfin_endpoint_discovery.dart';
@@ -319,7 +320,6 @@ class JellyfinConnectionAuthService {
 
     if (approved != true) return null;
 
-    // Exchange the approved secret for an access token.
     final exchangeClient = _buildHttpClient(
       baseUrl: normalised,
       headers: {'Authorization': authHeader, 'Content-Type': 'application/json'},
@@ -352,6 +352,30 @@ class JellyfinConnectionAuthService {
       );
     } finally {
       exchangeClient.close();
+    }
+  }
+
+  /// Reauth first identifies the account on a disposable device. Only after
+  /// that proof may the saved device be used to renew its original session.
+  Future<void> closeProvisionalSession(JellyfinConnection connection) async {
+    final client = _buildHttpClient(
+      baseUrl: connection.baseUrl,
+      headers: {
+        'Authorization': buildJellyfinAuthHeader(
+          clientName: clientName,
+          clientVersion: clientVersion,
+          deviceName: deviceName,
+          deviceId: connection.deviceId,
+          accessToken: connection.accessToken,
+        ),
+      },
+    );
+    try {
+      await client.post('/Sessions/Logout', timeout: MediaServerTimeouts.jellyfinProbe);
+    } catch (error) {
+      appLogger.d('Could not release provisional MediaBrowser session', error: error.runtimeType);
+    } finally {
+      client.close();
     }
   }
 

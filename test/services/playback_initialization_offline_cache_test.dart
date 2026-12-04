@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'package:plezy/media/ids.dart';
 import 'dart:io';
 
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' hide isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
@@ -375,7 +375,7 @@ void main() {
     );
   });
 
-  test('pure-offline Jellyfin cache works without a connection row', () async {
+  test('pure-offline Jellyfin cache requires the exact file owner even without a live connection row', () async {
     await _insertDownloaded(
       db,
       serverId: ServerId('jf-machine'),
@@ -393,18 +393,41 @@ void main() {
           ),
         );
 
-    final result = await PlaybackInitializationService(database: db).getPlaybackData(
-      PlaybackInitializationOptions(
-        metadata: testMediaItem(
-          id: 'item-1',
-          backend: MediaBackend.jellyfin,
-          kind: MediaKind.movie,
-          serverId: ServerId('jf-machine'),
-        ),
-        selectedMediaIndex: 0,
-      ),
-      preferOffline: true,
+    await db.addDownloadOwner(
+      profileId: 'viewer',
+      globalKey: 'jf-machine:item-1',
+      backendId: 'jellyfin',
+      clientScopeId: 'jf-machine/user-a',
     );
+    expect(
+      await PlaybackInitializationService(database: db).getOfflineVideoPath(ServerId('jf-machine'), 'item-1'),
+      isNull,
+    );
+    expect(
+      await PlaybackInitializationService(
+        database: db,
+        activeProfileId: 'viewer',
+        clientScopeId: 'jf-machine/user-b',
+      ).getOfflineVideoPath(ServerId('jf-machine'), 'item-1'),
+      isNull,
+    );
+    final result =
+        await PlaybackInitializationService(
+          database: db,
+          activeProfileId: 'viewer',
+          clientScopeId: 'jf-machine/user-a',
+        ).getPlaybackData(
+          PlaybackInitializationOptions(
+            metadata: testMediaItem(
+              id: 'item-1',
+              backend: MediaBackend.jellyfin,
+              kind: MediaKind.movie,
+              serverId: ServerId('jf-machine'),
+            ),
+            selectedMediaIndex: 0,
+          ),
+          preferOffline: true,
+        );
 
     expect(result.videoUrl, 'content://offline/jf-item-1');
     expect(result.mediaInfo?.audioTracks.single.languageCode, 'eng');

@@ -14,6 +14,7 @@ import 'package:plezy/models/plex/plex_home_user.dart';
 import 'package:plezy/navigation/fusion_navigation.dart';
 import 'package:plezy/navigation/profile_navigation_scope.dart';
 import 'package:plezy/navigation/profile_session_screen.dart';
+import 'package:plezy/navigation/settings_shortcut.dart';
 import 'package:plezy/profiles/active_profile_provider.dart';
 import 'package:plezy/profiles/active_profile_binder.dart';
 import 'package:plezy/profiles/plex_home_service.dart';
@@ -37,6 +38,7 @@ import 'package:plezy/services/plex_auth_service.dart';
 import 'package:plezy/services/settings_service.dart';
 import 'package:plezy/theme/mono_theme.dart';
 import 'package:plezy/utils/platform_detector.dart';
+import 'package:plezy/utils/video_player_navigation.dart';
 import 'package:plezy/widgets/home_startup_gate.dart';
 import 'package:plezy/services/multi_server_manager.dart';
 import 'package:plezy/services/offline_watch_sync_service.dart';
@@ -58,6 +60,63 @@ void main() {
     CredentialVault.resetKeyForTesting();
     SystemShelfService().debugReset();
   });
+
+  for (final protectedRoute in [kSettingsRouteName, settingsSubpageRoute.name!, kVideoPlayerRouteName]) {
+    testWidgets('same-profile account change removes old detail behind $protectedRoute', (tester) async {
+      final graph = await _SessionGraph.create();
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+        await graph.dispose();
+      });
+      await graph.pump(
+        tester,
+        httpClientFactory: () => FakeHttpClient(200, const <int>[]),
+        profileShellBuilder: (_) => const Text('profile home'),
+      );
+      final nav = profileNavigationRegistry.navigator!;
+      const bound = {'m/a', 'm/b'};
+      graph.multiServer.configureMediaBrowserAccounts('p', {'m': 'm/a'}, bound);
+      BuildContext? detailContext;
+      final detail = MaterialPageRoute<void>(
+        builder: (context) {
+          detailContext = context;
+          return const Text('account A detail');
+        },
+      );
+      unawaited(nav.push(detail));
+      await tester.pumpAndSettle();
+      unawaited(
+        nav.push(
+          MaterialPageRoute<void>(
+            settings: RouteSettings(name: protectedRoute),
+            builder: (_) => const Text('protected page'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (protectedRoute != kVideoPlayerRouteName) {
+        unawaited(nav.push(MaterialPageRoute<void>(builder: (_) => const Text('account controls'))));
+        await tester.pumpAndSettle();
+      }
+      // A health/rebind update for the same account preserves its pages.
+      graph.multiServer.configureMediaBrowserAccounts('p', {'m': 'm/a'}, bound);
+      await tester.pumpAndSettle();
+      expect(detailContext!.mounted, isTrue);
+      graph.multiServer.configureMediaBrowserAccounts('p', {'m': 'm/b'}, bound);
+      await tester.pumpAndSettle();
+      expect(detailContext!.mounted, isFalse);
+      if (protectedRoute != kVideoPlayerRouteName) {
+        expect(find.text('account controls'), findsOneWidget);
+        nav.pop();
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('protected page'), findsOneWidget);
+      nav.pop();
+      await tester.pumpAndSettle();
+      expect(find.text('profile home'), findsOneWidget);
+    });
+  }
 
   for (final startupOffline in [false, true]) {
     testWidgets(
@@ -172,8 +231,8 @@ void main() {
         expect(find.byType(DiscoverScreen).hitTestable(), findsOneWidget);
         expect(find.text('Cached title').hitTestable(), findsWidgets);
         expect(find.text(t.common.reconnect).hitTestable(), findsNothing);
-        expect(find.byType(FusionNavigation).hitTestable(), startupOffline ? findsNothing : findsOneWidget);
-        expect(find.byType(NavigationBar).hitTestable(), startupOffline ? findsOneWidget : findsNothing);
+        final navigation = find.byType(FusionNavigation).hitTestable();
+        expect(tester.widget<FusionNavigation>(navigation).isOffline, startupOffline);
         final cachedRows = (await graph.db.select(graph.db.apiCache).get()).length;
         expect(cachedRows, greaterThan(0));
         await PlexApiCache.instance.put(ServerId(client.scopedServerId), '/runtime-api-response', {
@@ -185,7 +244,7 @@ void main() {
           await tester.pump(const Duration(milliseconds: 40));
         }
         expect(find.byType(DiscoverScreen).hitTestable(), findsOneWidget);
-        expect(find.byType(NavigationBar).hitTestable(), findsOneWidget);
+        expect(tester.widget<FusionNavigation>(navigation).isOffline, isTrue);
         expect(
           (await graph.db.select(graph.db.apiCache).get()).length,
           cachedRows,

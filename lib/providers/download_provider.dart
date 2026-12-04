@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'package:drift/drift.dart' show Value;
 import '../media/ids.dart';
 import 'package:flutter/foundation.dart';
 import '../i18n/strings.g.dart';
@@ -13,6 +14,9 @@ import '../media/media_kind.dart';
 import '../media/media_version.dart';
 import '../models/download_models.dart';
 import '../utils/download_version_utils.dart';
+import '../utils/serial_future_queue.dart';
+import '../utils/downloaded_version_match.dart';
+import '../utils/active_client_scope.dart';
 import '../database/app_database.dart';
 import '../database/download_collection_operations.dart';
 import '../database/download_operations.dart';
@@ -134,6 +138,22 @@ class DownloadProvider extends ChangeNotifier with DisposableChangeNotifierMixin
 
   String? _activeProfileId;
   int _profileGeneration = 0;
+  ValueListenable<int>? _browsingIdentity;
+  final Map<String, String> _visibleOwnerScopes = {};
+  final Map<String, SerialFutureQueue> _ownerMutations = {};
+
+  Future<T> _serializeOwnerMutation<T>(String key, Future<T> Function() operation) {
+    final queue = _ownerMutations.putIfAbsent(key, SerialFutureQueue.new);
+    final result = queue.run(operation);
+    final tail = queue.settled;
+    unawaited(
+      tail.then((_) {
+        if (identical(_ownerMutations[key], queue) && identical(queue.settled, tail)) _ownerMutations.remove(key);
+      }),
+    );
+    return result;
+  }
+
   Future<void>? _profileScopedReloadFuture;
 
   _QueueOwnership _captureQueueOwnership() => (profileId: _requireActiveProfileId(), generation: _profileGeneration);
@@ -210,14 +230,25 @@ class DownloadProvider extends ChangeNotifier with DisposableChangeNotifierMixin
   /// intentionally not reloaded because they are shared across profiles.
   void setActiveProfileId(String? profileId) {
     if (_activeProfileId == profileId) return;
+    _activeProfileId = profileId;
+    refreshAccountScopes();
+  }
+
+  void bindBrowsingIdentity(ValueListenable<int> identity) {
+    if (identical(_browsingIdentity, identity)) return;
+    _browsingIdentity?.removeListener(refreshAccountScopes);
+    _browsingIdentity = identity..addListener(refreshAccountScopes);
+  }
+
+  void refreshAccountScopes() {
     _profileGeneration++;
+    _visibleOwnerScopes.clear();
     _queueing.clear();
     _ownedDownloadKeys.clear();
     _syncRules.clear();
     _collections.clear();
     _metadata.clear();
-    _activeProfileId = profileId;
-    _metadataStore.setActiveProfileId(profileId);
+    _metadataStore.setActiveProfileId(_activeProfileId);
     safeNotifyListeners();
     final reload = _reloadProfileScopedStateForActiveProfile();
     _profileScopedReloadFuture = reload;
@@ -251,7 +282,13 @@ class DownloadProvider extends ChangeNotifier with DisposableChangeNotifierMixin
   /// Claim [globalKey] for an explicit [profileId] — sync rules claim for
   /// the RULE'S owner, not whoever is active when the pass lands, so a
   /// mid-run profile switch can't leak ownership across profiles.
-  Future<bool> _claimDownloadForProfile(String globalKey, _QueueOwnership ownership, MediaServerClient client) async {
+  Future<bool> _claimDownloadForProfile(
+    String globalKey,
+    _QueueOwnership ownership,
+    MediaServerClient client, {
+    bool requiresFile = false,
+  }) => _serializeOwnerMutation(globalKey, () async {
+    if (requiresFile && await _database.getDownloadedMedia(globalKey) == null) return false;
     if (!_isQueueOwnershipCurrent(ownership)) return false;
     if (_ownedDownloadKeys.contains(globalKey)) return false;
     await _database.addDownloadOwner(
@@ -261,9 +298,10 @@ class DownloadProvider extends ChangeNotifier with DisposableChangeNotifierMixin
       clientScopeId: client.cacheServerId,
     );
     if (!_isQueueOwnershipCurrent(ownership)) return false;
+    _visibleOwnerScopes[globalKey] = client.backend.usesMediaBrowserApi ? client.cacheServerId : '';
     _ownedDownloadKeys.add(globalKey);
     return true;
-  }
+  });
 
   Future<bool> _releaseDownloadForProfile(
     String globalKey,
@@ -271,20 +309,31 @@ class DownloadProvider extends ChangeNotifier with DisposableChangeNotifierMixin
     bool onlyIfShared = false,
     DownloadOwnerItem? ownerHint,
   }) async {
+    final ownerScopeKey = ownerHint?.ownerScopeKey ?? _visibleOwnerScopes[globalKey];
     DownloadOwnerItem? owner = ownerHint;
+
     if (onlyIfShared) {
       // Capture the departing cache namespace before the atomic database
       // release; the ownership row is gone by the time cache cleanup runs.
-      owner ??= await _database.getDownloadOwner(profileId: profileId, globalKey: globalKey);
+      owner ??= await _database.getDownloadOwner(
+        profileId: profileId,
+        globalKey: globalKey,
+        ownerScopeKey: ownerScopeKey,
+      );
       final result = await _database.removeSharedDownloadOwnerAndRebindIncompleteMedia(
         profileId: profileId,
         globalKey: globalKey,
+        ownerScopeKey: ownerScopeKey,
       );
       if (!result.hasRemainingOwner) return false;
       owner = result.removedOwner ?? owner;
     } else {
-      owner ??= await _database.getDownloadOwner(profileId: profileId, globalKey: globalKey);
-      await _database.removeDownloadOwner(profileId: profileId, globalKey: globalKey);
+      owner ??= await _database.getDownloadOwner(
+        profileId: profileId,
+        globalKey: globalKey,
+        ownerScopeKey: ownerScopeKey,
+      );
+      await _database.removeDownloadOwner(profileId: profileId, globalKey: globalKey, ownerScopeKey: ownerScopeKey);
     }
 
     final parsed = parseGlobalKey(globalKey);
@@ -298,7 +347,9 @@ class DownloadProvider extends ChangeNotifier with DisposableChangeNotifierMixin
         clientScopeId: owner.clientScopeId,
       );
     }
-    if (_activeProfileId == profileId) {
+    if (_activeProfileId == profileId &&
+        (_visibleOwnerScopes[globalKey] == null || _visibleOwnerScopes[globalKey] == ownerScopeKey)) {
+      _visibleOwnerScopes.remove(globalKey);
       _ownedDownloadKeys.remove(globalKey);
     }
     return true;
@@ -335,41 +386,33 @@ class DownloadProvider extends ChangeNotifier with DisposableChangeNotifierMixin
   /// owner remains.
   Future<void> releaseDownloadsForProfileServers(String profileId, Set<String> serverIds) async {
     if (serverIds.isEmpty) return;
-    await _releaseDownloadsForProfileWhere(profileId, (globalKey) {
-      final parsed = parseGlobalKey(globalKey);
+    await _releaseDownloadsForProfileWhere(profileId, (owner) {
+      final parsed = parseGlobalKey(owner.globalKey);
       return parsed != null && serverIds.contains(parsed.serverId);
     });
   }
 
-  Future<void> _releaseDownloadsForProfileWhere(String profileId, bool Function(String globalKey) shouldRelease) async {
-    if (profileId.isEmpty) return;
-    final ownedKeys = await _database.getDownloadOwnerKeysForProfile(profileId);
-    var changed = false;
-    for (final globalKey in ownedKeys) {
-      if (!shouldRelease(globalKey)) continue;
-      final meta = _metadata[globalKey];
-      final releasedAsShared = await _releaseDownloadForProfile(globalKey, profileId, onlyIfShared: true);
-      if (releasedAsShared) {
-        // The row survives for its other owner, but it is gone from this
-        // profile: surfaces built from our ownership (offline detail) must
-        // drop it or they offer a download that can no longer be played.
-        if (meta != null && _activeProfileId == profileId) {
-          DeletionNotifier().notifyDeletedItem(item: meta, isDownloadOnly: true);
-        }
-        changed = true;
-        continue;
-      }
+  Future<void> releaseDownloadsForProfileScope(String profileId, String clientScopeId) =>
+      _releaseDownloadsForProfileWhere(profileId, (owner) => owner.ownerScopeKey == clientScopeId);
 
-      // Keep the final durable owner until physical deletion succeeds. A
-      // retry can then resume cleanup without orphaning the shared row.
-      final finalOwner = await _database.getDownloadOwner(profileId: profileId, globalKey: globalKey);
-      await _downloadManager.deleteDownload(globalKey);
-      await _releaseDownloadForProfile(globalKey, profileId, ownerHint: finalOwner);
-      _downloads.remove(globalKey);
-      _metadata.remove(globalKey);
-      _artworkPaths.remove(globalKey);
-      _downloadLibraries.remove(globalKey);
-      if (meta != null) {
+  Future<void> _releaseDownloadsForProfileWhere(
+    String profileId,
+    bool Function(DownloadOwnerItem owner) shouldRelease,
+  ) async {
+    if (profileId.isEmpty) return;
+    final owners = await _database.getDownloadOwnersForProfile(profileId);
+    var changed = false;
+    for (final owner in owners) {
+      if (!shouldRelease(owner)) continue;
+      final globalKey = owner.globalKey;
+      final meta = _metadata[globalKey];
+      await _removeOwnedDownload(
+        globalKey,
+        profileId,
+        () => _downloadManager.deleteDownload(globalKey),
+        ownerHint: owner,
+      );
+      if (meta != null && _activeProfileId == profileId && !_ownsDownloadKey(globalKey)) {
         DeletionNotifier().notifyDeletedItem(item: meta, isDownloadOnly: true);
       }
       changed = true;
@@ -527,8 +570,16 @@ class DownloadProvider extends ChangeNotifier with DisposableChangeNotifierMixin
     if (generation != _profileGeneration) return;
     final loaded = Map.of(_collections);
     _collections.clear();
-    for (final (:serverId, :collectionId, :memberIds) in stored) {
+    for (final record in stored) {
+      final collectionId = record.collectionId;
+      final memberIds = record.memberIds;
+      final serverId = record.serverId.split('/').first;
       final scopeId = pinned.scopesByServer[serverId];
+      if (record.serverId.contains('/')) {
+        if (record.serverId != scopeId) continue;
+      } else if (scopeId != null && isJellyfinUserScopeId(serverId: ServerId(serverId), cacheServerId: scopeId)) {
+        continue;
+      }
       final globalKey = buildGlobalKey(ServerId(serverId), collectionId);
       final cached =
           (scopeId == null ? null : pinned.items[buildGlobalKey(ServerId(scopeId), collectionId)]) ??
@@ -685,6 +736,7 @@ class DownloadProvider extends ChangeNotifier with DisposableChangeNotifierMixin
 
   @override
   void dispose() {
+    _browsingIdentity?.removeListener(refreshAccountScopes);
     _progressNotifyTimer?.cancel();
     _progressNotifyTimer = null;
     BackgroundWorkDiagnosticsService.instance.unbindActivitySource(downloadActivitySnapshot);
@@ -1172,7 +1224,8 @@ class DownloadProvider extends ChangeNotifier with DisposableChangeNotifierMixin
     // A profile mid-hydration has no titles yet; refreshing then would erase
     // membership that is still valid.
     if (titleIds.isEmpty) return;
-    final previous = await _database.getDownloadCollectionSync(profileId: profileId, serverId: serverId);
+    final storageServer = client.backend.usesMediaBrowserApi ? client.cacheServerId : serverId;
+    final previous = await _database.getDownloadCollectionSync(profileId: profileId, serverId: storageServer);
     final now = DateTime.now();
     if (previous != null &&
         previous.checkedIds.containsAll(titleIds) &&
@@ -1190,7 +1243,7 @@ class DownloadProvider extends ChangeNotifier with DisposableChangeNotifierMixin
     }
     await _database.replaceDownloadCollections(
       profileId: profileId,
-      serverId: serverId,
+      serverId: storageServer,
       membersByCollection: {for (final entry in refreshed.entries) entry.key: entry.value.memberIds},
       checkedIds: titleIds,
       syncedAt: now.millisecondsSinceEpoch,
@@ -1513,17 +1566,23 @@ class DownloadProvider extends ChangeNotifier with DisposableChangeNotifierMixin
   /// the row's mediaIndex/mediaSourceId to target the version actually on
   /// disk instead of assuming the server default.
   Future<DownloadedMediaItem?> getCompletedDownload(String globalKey) async {
+    final generation = _profileGeneration;
     if (!_ownsDownloadKey(globalKey)) return null;
     final downloadedItem = await _downloadManager.getDownloadedMedia(globalKey);
+    if (generation != _profileGeneration || !_ownsDownloadKey(globalKey)) return null;
     if (downloadedItem == null || downloadedItem.status != DownloadStatus.completed.index) {
       return null;
     }
-    return downloadedItem;
+    final ownerScope = _visibleOwnerScopes[globalKey];
+    return ownerScope != null && ownerScope.isNotEmpty
+        ? downloadedItem.copyWith(clientScopeId: Value(ownerScope))
+        : downloadedItem;
   }
 
   /// Get the local video file path for a downloaded item
   /// Returns null if not downloaded or file doesn't exist
   Future<String?> getVideoFilePath(String globalKey, {int? mediaIndex, String? mediaSourceId}) async {
+    final generation = _profileGeneration;
     appLogger.d('getVideoFilePath called with globalKey: $globalKey');
     if (!_ownsDownloadKey(globalKey)) {
       appLogger.w('Profile does not own downloaded item: $globalKey');
@@ -1541,7 +1600,7 @@ class DownloadProvider extends ChangeNotifier with DisposableChangeNotifierMixin
       requestedMediaIndex: mediaIndex,
       requestedMediaSourceId: mediaSourceId,
     );
-    return source?.path;
+    return generation == _profileGeneration && _ownsDownloadKey(globalKey) ? source?.path : null;
   }
 
   /// Queue a download for a media item.
@@ -1731,17 +1790,39 @@ class DownloadProvider extends ChangeNotifier with DisposableChangeNotifierMixin
     if (!_downloadManager.downloadsSupported) return false;
 
     if (!_isQueueOwnershipCurrent(ownership)) return false;
+    if (client.backend.usesMediaBrowserApi) {
+      final selected = await _downloadManager.profileClientScopeIdForServer(client.serverId, ownership.profileId);
+      if (!_isQueueOwnershipCurrent(ownership) || (selected != null && selected != client.cacheServerId)) return false;
+    }
     var metadataToStore = metadata.serverId == null ? metadata.copyWith(serverId: client.serverId) : metadata;
     final globalKey = metadataToStore.globalKey;
 
-    // Don't duplicate the physical download. If another profile already owns
-    // the shared row, claiming it makes it visible for the owning profile.
-    if (_downloads.containsKey(globalKey)) {
-      final existing = _downloads[globalKey]!;
-      if (existing.status == DownloadStatus.downloading ||
-          existing.status == DownloadStatus.completed ||
-          existing.status == DownloadStatus.queued ||
-          existing.status == DownloadStatus.paused) {
+    // A durable transfer may exist before its first provider progress event.
+    final physical = client.backend.usesMediaBrowserApi ? await _database.getDownloadedMedia(globalKey) : null;
+    final existingStatus = physical != null ? DownloadStatus.values[physical.status] : _downloads[globalKey]?.status;
+    if (existingStatus != null) {
+      if (existingStatus == DownloadStatus.downloading ||
+          existingStatus == DownloadStatus.completed ||
+          existingStatus == DownloadStatus.queued ||
+          existingStatus == DownloadStatus.paused) {
+        if (client.backend.usesMediaBrowserApi && !_ownsDownloadKey(globalKey)) {
+          final row = physical;
+          // The shared file does not confer access. Verify the item's visibility
+          // with the claiming account before granting its first logical owner.
+          if (row != null && row.clientScopeId != client.cacheServerId) {
+            final permitted = await client.fetchItem(metadata.id);
+            if (permitted == null || !_isQueueOwnershipCurrent(ownership)) return false;
+            metadataToStore = _ensureServerId(permitted, client.serverId);
+          }
+          final requestedId = metadataToStore.mediaVersions?.elementAtOrNull(mediaIndex)?.id;
+          if (row != null &&
+              !downloadedVersionMatches(row, requestedMediaIndex: mediaIndex, requestedMediaSourceId: requestedId)) {
+            return false;
+          }
+          if (row?.mediaSourceId != null && row?.clientScopeId != client.cacheServerId && requestedId == null) {
+            return false;
+          }
+        }
         try {
           await _downloadManager.saveMetadata(metadataToStore, client);
         } catch (e) {
@@ -1750,7 +1831,7 @@ class DownloadProvider extends ChangeNotifier with DisposableChangeNotifierMixin
           appLogger.w('Failed to pin metadata while claiming $globalKey', error: e);
         }
         if (!_isQueueOwnershipCurrent(ownership)) return false;
-        final claimed = await _claimDownloadForProfile(globalKey, ownership, client);
+        final claimed = await _claimDownloadForProfile(globalKey, ownership, client, requiresFile: physical != null);
         if (!_isQueueOwnershipCurrent(ownership)) return false;
         if (claimed) {
           await _hydrateClaimedDownload(metadataToStore, client, ownership: ownership, relatedContext: relatedContext);
@@ -2108,9 +2189,9 @@ class DownloadProvider extends ChangeNotifier with DisposableChangeNotifierMixin
     final profileGeneration = _profileGeneration;
     for (final globalKey in globalKeys.toList(growable: false)) {
       if (isDisposed || profileGeneration != _profileGeneration) return;
-      final client = clientFor(globalKey);
-      if (client == null) continue;
       try {
+        final client = clientFor(globalKey);
+        if (client == null) continue;
         await retryDownload(globalKey, client);
       } catch (e, st) {
         appLogger.e('Failed to retry download $globalKey', error: e, stackTrace: st);
@@ -2125,14 +2206,11 @@ class DownloadProvider extends ChangeNotifier with DisposableChangeNotifierMixin
     if (progress != null) {
       final profileId = _requireActiveProfileId();
       final removedMeta = _metadata[globalKey];
-      var released = await _releaseDownloadForProfile(globalKey, profileId, onlyIfShared: true);
-      if (!released) {
-        released = await _removeExclusiveDownload(
-          globalKey,
-          profileId,
-          () => _downloadManager.cancelAndRemoveDownload(globalKey),
-        );
-      }
+      final released = await _removeOwnedDownload(
+        globalKey,
+        profileId,
+        () => _downloadManager.cancelAndRemoveDownload(globalKey),
+      );
       if (removedMeta != null) {
         DeletionNotifier().notifyDeletedItem(item: removedMeta, isDownloadOnly: true);
       } else if (!released) {
@@ -2184,16 +2262,7 @@ class DownloadProvider extends ChangeNotifier with DisposableChangeNotifierMixin
       }
 
       final profileId = _requireActiveProfileId();
-      final releasedAsShared = await _releaseDownloadForProfile(globalKey, profileId, onlyIfShared: true);
-      if (releasedAsShared) {
-        if (notify && meta != null) {
-          DeletionNotifier().notifyDeletedItem(item: meta, isDownloadOnly: true);
-        }
-        if (notify) safeNotifyListeners();
-        return;
-      }
-
-      await _removeExclusiveDownload(globalKey, profileId, () => _downloadManager.deleteDownload(globalKey));
+      await _removeOwnedDownload(globalKey, profileId, () => _downloadManager.deleteDownload(globalKey));
 
       if (notify && meta != null) {
         DeletionNotifier().notifyDeletedItem(item: meta, isDownloadOnly: true);
@@ -2206,18 +2275,31 @@ class DownloadProvider extends ChangeNotifier with DisposableChangeNotifierMixin
     }
   }
 
-  /// Physically removes [globalKey] for its last owner [profileId]: [remove]
-  /// runs the manager operation, then the ownership row is released and the
-  /// item dropped from the in-memory maps. Returns the release result.
-  Future<bool> _removeExclusiveDownload(String globalKey, String profileId, Future<void> Function() remove) async {
-    final finalOwner = await _database.getDownloadOwner(profileId: profileId, globalKey: globalKey);
-    await remove();
-    final released = await _releaseDownloadForProfile(globalKey, profileId, ownerHint: finalOwner);
-    _downloads.remove(globalKey);
-    _metadata.remove(globalKey);
-    _artworkPaths.remove(globalKey);
-    _downloadLibraries.remove(globalKey);
-    return released;
+  /// A new grant cannot slip between the final-owner check and unlinking
+  /// the shared file. Failures preserve the durable row for a later retry.
+  Future<bool> _removeOwnedDownload(
+    String globalKey,
+    String profileId,
+    Future<void> Function() remove, {
+    DownloadOwnerItem? ownerHint,
+  }) {
+    final scopeKey = ownerHint?.ownerScopeKey ?? _visibleOwnerScopes[globalKey];
+    return _serializeOwnerMutation(globalKey, () async {
+      final owner = await _database.getDownloadOwner(
+        profileId: profileId,
+        globalKey: globalKey,
+        ownerScopeKey: scopeKey,
+      );
+      if (ownerHint != null && owner == null) return false;
+      if (await _releaseDownloadForProfile(globalKey, profileId, onlyIfShared: true, ownerHint: owner)) return true;
+      await remove();
+      final released = await _releaseDownloadForProfile(globalKey, profileId, ownerHint: owner);
+      _downloads.remove(globalKey);
+      _metadata.remove(globalKey);
+      _artworkPaths.remove(globalKey);
+      _downloadLibraries.remove(globalKey);
+      return released;
+    });
   }
 
   /// Delete the active profile's downloads under the container [globalKey].
@@ -2455,11 +2537,19 @@ class DownloadProvider extends ChangeNotifier with DisposableChangeNotifierMixin
   String syncRuleKeyFor(ServerId serverId, String ratingKey, {String? profileId}) {
     final owner = profileId ?? _activeProfileId;
     if (owner == null || owner.isEmpty) return buildGlobalKey(ServerId(serverId), ratingKey);
-    return buildProfileScopedGlobalKey(owner, ServerId(serverId), ratingKey);
+    final scope = _downloadManager.activeClientScopeIdForServer(serverId);
+    final identity = scope != null && isJellyfinUserScopeId(serverId: serverId, cacheServerId: scope)
+        ? scope
+        : serverId;
+    return buildProfileScopedGlobalKey(owner, ServerId(identity), ratingKey);
   }
 
   String syncRuleKeyForClient(MediaServerClient client, String ratingKey, {ServerId? serverId}) {
-    return syncRuleKeyFor(serverId ?? client.serverId, ratingKey);
+    final id = serverId ?? client.serverId;
+    if (client.backend.usesMediaBrowserApi && _activeProfileId != null) {
+      return buildProfileScopedGlobalKey(_activeProfileId!, ServerId(client.cacheServerId), ratingKey);
+    }
+    return syncRuleKeyFor(id, ratingKey);
   }
 
   /// Candidate active-profile sync-rule keys touched by a watched item event.
@@ -2550,9 +2640,14 @@ class DownloadProvider extends ChangeNotifier with DisposableChangeNotifierMixin
   }) async {
     final profileId = _requireActiveProfileId();
     final publicGlobalKey = buildGlobalKey(ServerId(serverId), ratingKey);
-    final scopedGlobalKey = syncRuleKeyFor(ServerId(serverId), ratingKey, profileId: profileId);
+    final selectedScope = await _downloadManager.profileClientScopeIdForServer(serverId, profileId);
+    final account = selectedScope != null && isJellyfinUserScopeId(serverId: serverId, cacheServerId: selectedScope)
+        ? selectedScope
+        : null;
+    final scopedGlobalKey = buildProfileScopedGlobalKey(profileId, ServerId(account ?? serverId), ratingKey);
     await _database.insertSyncRule(
       profileId: profileId,
+      clientScopeId: account,
       serverId: serverId,
       ratingKey: ratingKey,
       globalKey: scopedGlobalKey,
@@ -2737,7 +2832,9 @@ class DownloadProvider extends ChangeNotifier with DisposableChangeNotifierMixin
       profileId: target.profileId,
       serverId: ServerId(target.serverId),
     );
-    final requiredRules = rules.where((rule) => rule.enabled || rule.globalKey == target.globalKey);
+    final requiredRules = rules.where(
+      (rule) => rule.clientScopeId == target.clientScopeId && (rule.enabled || rule.globalKey == target.globalKey),
+    );
     for (final rule in requiredRules) {
       if (!_isQueueOwnershipCurrent(ownership)) {
         throw const SyncRuleCleanupBusyException();
@@ -2879,13 +2976,27 @@ class DownloadProvider extends ChangeNotifier with DisposableChangeNotifierMixin
         _syncRules.clear();
         return;
       }
+      final generation = _profileGeneration;
       await _database.adoptLegacySyncRulesForProfile(profileId);
       if (_activeProfileId != profileId) return;
       final rules = await _database.getSyncRules(profileId: profileId);
       if (_activeProfileId != profileId) return;
+      final scopes = <String, String?>{};
+      for (final serverId in rules.map((rule) => rule.serverId).toSet()) {
+        scopes[serverId] = await _downloadManager.profileClientScopeIdForServer(ServerId(serverId), profileId);
+      }
+      if (generation != _profileGeneration || _activeProfileId != profileId) return;
+      final visibleRules = rules.where((rule) {
+        final scope = scopes[rule.serverId];
+        final selectedAccount =
+            scope != null && isJellyfinUserScopeId(serverId: ServerId(rule.serverId), cacheServerId: scope)
+            ? scope
+            : null;
+        return rule.clientScopeId == selectedAccount;
+      });
       _syncRules
         ..clear()
-        ..addEntries(rules.map((rule) => MapEntry(rule.globalKey, rule)));
+        ..addEntries(visibleRules.map((rule) => MapEntry(rule.globalKey, rule)));
     } catch (e) {
       appLogger.w('Failed to load sync rules', error: e);
     }
@@ -2903,11 +3014,17 @@ class DownloadProvider extends ChangeNotifier with DisposableChangeNotifierMixin
       await _database.adoptLegacyDownloadsForProfile(profileId, isStillActive: isStillActive);
       await _downloadManager.adoptTransferredPlexMetadataForProfile(profileId, isStillActive: isStillActive);
       if (!isStillActive()) return;
-      final ownedKeys = await _database.getDownloadOwnerKeysForProfile(profileId);
+      final owners = await _database.getVisibleDownloadOwners(
+        profileId,
+        (id) => _downloadManager.profileClientScopeIdForServer(id, profileId),
+      );
       if (!isStillActive()) return;
+      _visibleOwnerScopes
+        ..clear()
+        ..addEntries(owners.map((row) => MapEntry(row.globalKey, row.ownerScopeKey)));
       _ownedDownloadKeys
         ..clear()
-        ..addAll(ownedKeys);
+        ..addAll(_visibleOwnerScopes.keys);
     } catch (e) {
       appLogger.w('Failed to load download ownership', error: e);
     }

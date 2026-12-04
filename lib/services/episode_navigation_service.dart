@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../media/media_item.dart';
+import '../media/media_server_client.dart';
 import '../media/media_item_types.dart';
 import '../media/play_queue.dart';
 import '../providers/multi_server_provider.dart';
@@ -40,6 +41,8 @@ class AdjacentEpisodes {
 
 enum _EpisodeQueueAvailability { active, unavailable, failed }
 
+typedef _SeriesCacheKey = ({String server, String? scope, String series, Object authentication});
+
 /// Manages queue-based adjacency for video playback.
 ///
 /// Handles:
@@ -53,7 +56,7 @@ enum _EpisodeQueueAvailability { active, unavailable, failed }
 /// Jellyfin is used as a fallback. Playlist and collection queues may contain
 /// movies; once membership is verified, they use the same adjacency path.
 class EpisodeNavigationService {
-  /// Cached client-side episode lists, keyed by `seriesId`. Populated for
+  /// Cached client-side episode lists, keyed by server, account, authentication session, and series. Populated for
   /// Jellyfin and when Plex's server-side queue is unavailable. Fetched once
   /// per series; subsequent navigation within the show reuses the cache.
   ///
@@ -62,7 +65,7 @@ class EpisodeNavigationService {
   /// unbounded map opens an OOM door for users who hop between many shows
   /// in one session. `LinkedHashMap` preserves insertion order; we re-touch
   /// on hit to keep the most recently used at the back.
-  final Map<String, List<MediaItem>> _seriesEpisodeCache = <String, List<MediaItem>>{};
+  final Map<_SeriesCacheKey, List<MediaItem>> _seriesEpisodeCache = {};
 
   /// Maximum number of distinct series whose episode lists stay resident.
   /// 5 covers any plausible "binge a few shows in parallel" workflow without
@@ -82,6 +85,7 @@ class EpisodeNavigationService {
     required BuildContext context,
     required MediaItem metadata,
     String? playedPartId,
+    String? clientScopeId,
   }) async {
     try {
       // Resolve providers up-front so we don't reach for `context` after
@@ -94,17 +98,40 @@ class EpisodeNavigationService {
       // Preserve a server-side Plex queue when available. Otherwise build a
       // full-series local queue for Plex or Jellyfin before resolving
       // adjacency.
-      final availability = await _ensureLocalEpisodeQueue(serverManager, playbackState, metadata);
+      final machine = serverIdOrNull(metadata.serverId);
+      final scope =
+          clientScopeId ??
+          playbackState.playbackAccountScope ??
+          (machine == null ? null : serverManager.selectedMediaBrowserAccount(machine));
+      if (playbackState.playbackAccountScope != null && playbackState.playbackAccountScope != scope) {
+        return const AdjacentEpisodes.failed();
+      }
+      final scopedClient = scope == null ? null : serverManager.getClientByScope(scope);
+      if (scope != null && (scopedClient == null || scopedClient.serverId != machine)) {
+        return const AdjacentEpisodes.failed();
+      }
+      final authentication = scopedClient?.authenticationSessionId;
+      final availability = await _ensureLocalEpisodeQueue(serverManager, playbackState, metadata, scope);
 
       if (availability == _EpisodeQueueAvailability.unavailable) {
         return const AdjacentEpisodes.unavailable();
       }
-      if (availability == _EpisodeQueueAvailability.failed || !playbackState.isQueueActive) {
+      if (availability == _EpisodeQueueAvailability.failed ||
+          !playbackState.isQueueActive ||
+          playbackState.queueAccountScope != scope) {
         return const AdjacentEpisodes.failed();
       }
 
+      final revision = playbackState.queueRevision;
       final nextResult = await playbackState.getNextEpisode(metadata.id, playedPartId: playedPartId);
       final previousResult = await playbackState.getPreviousEpisode(metadata.id, playedPartId: playedPartId);
+      if (playbackState.isDisposed ||
+          playbackState.queueRevision != revision ||
+          (scope != null &&
+              (!identical(serverManager.getClientByScope(scope), scopedClient) ||
+                  !identical(scopedClient?.authenticationSessionId, authentication)))) {
+        return const AdjacentEpisodes.failed();
+      }
       final nextStatus = nextResult.status == QueueNavigationStatus.unavailable
           ? QueueNavigationStatus.failed
           : nextResult.status;
@@ -139,6 +166,7 @@ class EpisodeNavigationService {
     MultiServerManager serverManager,
     PlaybackStateProvider playbackState,
     MediaItem metadata,
+    String? clientScopeId,
   ) async {
     // Queue membership and current-cursor identity are media-kind agnostic.
     // Prove them before applying the episode-only series-build prerequisites
@@ -149,6 +177,9 @@ class EpisodeNavigationService {
     // re-anchors the cursor, replacing the re-anchor the rebuild used to
     // provide. Without this gate a shuffled show queue was clobbered by a
     // sequential rebuild after the first episode (#1466).
+    if (playbackState.isQueueActive && playbackState.queueAccountScope != clientScopeId) {
+      return _EpisodeQueueAvailability.failed;
+    }
     if (playbackState.isItemInActiveQueue(metadata)) {
       playbackState.setCurrentItem(metadata);
       return _EpisodeQueueAvailability.active;
@@ -174,33 +205,48 @@ class EpisodeNavigationService {
     if (playbackState.isQueueActive && activeKey != null && activeKey != seriesId) {
       return _EpisodeQueueAvailability.failed;
     }
-    var allEpisodes = _readSeriesCache(seriesId);
+    final serverId = ServerId(metadata.serverId!);
+    MediaServerClient? resolveClient() =>
+        clientScopeId == null ? serverManager.getClient(serverId) : serverManager.getClientByScope(clientScopeId);
+    final client = resolveClient();
+    if (client == null || client.serverId != serverId) return _EpisodeQueueAvailability.failed;
+    final key = (
+      server: serverId,
+      scope: clientScopeId,
+      series: seriesId,
+      authentication: client.authenticationSessionId,
+    );
+    var allEpisodes = _readSeriesCache(key);
     if (allEpisodes == null) {
-      final client = serverManager.getClient(ServerId(metadata.serverId!));
-      if (client == null) return _EpisodeQueueAvailability.failed;
+      final revision = playbackState.queueRevision;
       try {
         allEpisodes = await client.fetchClientSideEpisodeQueue(seriesId);
       } catch (e, st) {
         appLogger.w('Failed series-episodes fetch for queue', error: e, stackTrace: st);
         return _EpisodeQueueAvailability.failed;
       }
-      if (allEpisodes == null || allEpisodes.isEmpty) {
+      if (allEpisodes == null ||
+          allEpisodes.isEmpty ||
+          playbackState.isDisposed ||
+          revision != playbackState.queueRevision ||
+          !identical(client, resolveClient()) ||
+          !identical(client.authenticationSessionId, key.authentication)) {
         return _EpisodeQueueAvailability.failed;
       }
-      _writeSeriesCache(seriesId, allEpisodes);
+      _writeSeriesCache(key, allEpisodes);
     }
     final anchorIdx = allEpisodes.indexWhere((m) => m.id == metadata.id);
     if (anchorIdx < 0) return _EpisodeQueueAvailability.failed;
 
     final queue = LocalPlayQueue(items: allEpisodes, currentIndex: anchorIdx);
-    playbackState.setPlaybackFromLocalQueue(queue, contextKey: seriesId);
+    playbackState.setPlaybackFromLocalQueue(queue, contextKey: seriesId, clientScopeId: clientScopeId);
     appLogger.d('Local episode queue (${allEpisodes.length} episodes, anchor: $anchorIdx)');
     return _EpisodeQueueAvailability.active;
   }
 
   /// LRU-touching read: re-inserts the entry so it becomes the most recent.
   /// Returns null on miss.
-  List<MediaItem>? _readSeriesCache(String seriesId) {
+  List<MediaItem>? _readSeriesCache(_SeriesCacheKey seriesId) {
     final value = _seriesEpisodeCache.remove(seriesId);
     if (value != null) {
       _seriesEpisodeCache[seriesId] = value;
@@ -209,7 +255,7 @@ class EpisodeNavigationService {
   }
 
   /// LRU-bounded write: evicts the oldest entry when capacity is exceeded.
-  void _writeSeriesCache(String seriesId, List<MediaItem> episodes) {
+  void _writeSeriesCache(_SeriesCacheKey seriesId, List<MediaItem> episodes) {
     _seriesEpisodeCache.remove(seriesId);
     _seriesEpisodeCache[seriesId] = episodes;
     while (_seriesEpisodeCache.length > _seriesCacheCapacity) {

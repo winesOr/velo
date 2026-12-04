@@ -11,10 +11,27 @@ typedef ArtworkUrlResolver = String? Function(String path);
 /// fetching, but persisted DB rows and hashed local filenames must not contain
 /// long-lived tokens.
 String artworkStorageKey(String pathOrUrl) {
-  final uri = Uri.tryParse(pathOrUrl);
-  if (uri == null || !uri.hasQuery) return pathOrUrl;
-  final params = Map<String, String>.from(uri.queryParameters)..remove('api_key');
-  return uri.replace(queryParameters: params.isEmpty ? null : params).toString();
+  final queryStart = pathOrUrl.indexOf('?');
+  if (queryStart < 0) return pathOrUrl;
+  final fragment = pathOrUrl.indexOf('#');
+  if (fragment >= 0 && fragment < queryStart) return pathOrUrl;
+  final end = fragment < 0 ? pathOrUrl.length : fragment;
+  final parts = pathOrUrl.substring(queryStart + 1, end).split('&');
+  final safe = parts.where((part) {
+    final equals = part.indexOf('=');
+    final encodedKey = equals < 0 ? part : part.substring(0, equals);
+    try {
+      final key = Uri.decodeQueryComponent(encodedKey).toLowerCase();
+      return key != 'api_key' && key != 'apikey' && !key.contains('token') && key != 'authorization';
+    } on FormatException {
+      return false;
+    } on ArgumentError {
+      return false;
+    }
+  }).toList();
+  if (safe.length == parts.length) return pathOrUrl;
+  final query = safe.where((part) => part.isNotEmpty).join('&');
+  return '${pathOrUrl.substring(0, queryStart)}${query.isEmpty ? '' : '?$query'}${pathOrUrl.substring(end)}';
 }
 
 /// Build [DownloadArtworkSpec]s for the four standard [MediaItem] image

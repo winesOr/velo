@@ -9,6 +9,7 @@ import 'package:plezy/services/download_storage_service.dart';
 import 'package:plezy/services/multi_server_manager.dart';
 import 'package:plezy/services/offline_watch_sync_service.dart';
 import 'package:plezy/services/plex_api_cache.dart';
+import 'package:plezy/utils/watch_state_notifier.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -63,6 +64,41 @@ void main() {
       expect(notified, greaterThanOrEqualTo(1));
 
       p.dispose();
+    });
+
+    for (final watched in [true, false]) {
+      test('discards pending mark ($watched) on a profile switch during scope resolution', () async {
+        final provider = OfflineWatchProvider(syncService: syncService, downloadProvider: downloadProvider);
+        final events = <WatchStateEvent>[];
+        final subscription = WatchStateNotifier().stream.listen(events.add);
+        addTearDown(subscription.cancel);
+        addTearDown(provider.dispose);
+        syncService.setActiveProfileId('A');
+        final pending = watched
+            ? provider.markAsWatched(serverId: ServerId('srv'), itemId: 'shared')
+            : provider.markAsUnwatched(serverId: ServerId('srv'), itemId: 'shared');
+        syncService.setActiveProfileId('B');
+        syncService.setActiveProfileId('A');
+        await pending;
+        await pumpEventQueue();
+        expect(await db.getPendingSyncCount(), 0);
+        expect(events, isEmpty);
+      });
+    }
+
+    test('a switch after persistence keeps the row with its owner and suppresses the event', () async {
+      final provider = OfflineWatchProvider(syncService: syncService, downloadProvider: downloadProvider);
+      addTearDown(provider.dispose);
+      final events = <WatchStateEvent>[];
+      final subscription = WatchStateNotifier().stream.listen(events.add);
+      addTearDown(subscription.cancel);
+      syncService.setActiveProfileId('A');
+      syncService.addListener(() => syncService.setActiveProfileId('B'));
+      await provider.markAsWatched(serverId: ServerId('srv'), itemId: 'shared');
+      await pumpEventQueue();
+      expect(await db.getPendingSyncCount(profileId: 'A'), 1);
+      expect(await db.getPendingSyncCount(profileId: 'B'), 0);
+      expect(events, isEmpty);
     });
 
     test('markAsUnwatched queues an offline action and notifies', () async {

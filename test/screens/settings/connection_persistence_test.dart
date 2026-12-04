@@ -252,6 +252,58 @@ void main() {
     await db.close();
   });
 
+  testWidgets('a concurrent first sign-in cannot replace the account device or bind the losing token', (tester) async {
+    final profile = _profile('existing-profile');
+    final established = _connection();
+    final concurrent = established.copyWith(deviceId: 'second-provisional-device', accessToken: 'other-session');
+    await mountHost(tester);
+    await tester.runAsync(() async {
+      await ConnectionRegistry(db).upsert(established);
+      await ProfileRegistry(db).upsert(profile);
+    });
+    final error = await _runProvisioning(
+      tester,
+      () => persistAndBindConnection(
+        context: hostContext!,
+        connection: concurrent,
+        bindToProfile: _join(profile, concurrent),
+      ),
+    );
+    expect(error, isA<StateError>());
+    final restored = await tester.runAsync(() => ConnectionRegistry(db).get(established.id)) as JellyfinConnection;
+    expect(restored.deviceId, established.deviceId);
+    expect(restored.accessToken, established.accessToken);
+    expect(await ProfileConnectionRegistry(db).get(profile.id, established.id), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('rotating an old shared device cannot overwrite a more recent login', (tester) async {
+    final profile = _profile('existing-profile');
+    final observed = _connection(token: 'old-session');
+    final newer = observed.copyWith(accessToken: 'fresh-session');
+    final rotation = observed.copyWith(deviceId: 'private-device', accessToken: 'provisional-session');
+    await mountHost(tester);
+    await tester.runAsync(() async {
+      await ConnectionRegistry(db).upsert(newer);
+      await ProfileRegistry(db).upsert(profile);
+    });
+    final error = await _runProvisioning(
+      tester,
+      () => persistAndBindConnection(
+        context: hostContext!,
+        connection: rotation,
+        bindToProfile: _join(profile, rotation),
+        replacingSharedDeviceOf: observed,
+      ),
+    );
+    expect(error, isA<StateError>());
+    final persisted = await tester.runAsync(() => ConnectionRegistry(db).get(newer.id)) as JellyfinConnection;
+    expect(persisted.accessToken, newer.accessToken);
+    expect(persisted.deviceId, newer.deviceId);
+    expect(await ProfileConnectionRegistry(db).get(profile.id, newer.id), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('profile statement failure rolls back the complete first-run bundle', (tester) async {
     final profile = _profile('fixture-new-profile');
     final connection = _connection();

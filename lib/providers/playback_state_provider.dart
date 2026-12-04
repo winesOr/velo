@@ -67,7 +67,28 @@ class _IndexLookupResult {
 /// Manages playback state using Plex's play queue API.
 /// This provider is session-only and does not persist across app restarts.
 class PlaybackStateProvider with ChangeNotifier, DisposableChangeNotifierMixin {
-  PlaybackStateProvider({Random? random}) : _random = random ?? Random();
+  PlaybackStateProvider({Random? random, this.playbackAccountScope, this.browsingIdentity})
+    : _random = random ?? Random() {
+    browsingIdentity?.addListener(clearShuffle);
+  }
+
+  final ValueListenable<int>? browsingIdentity;
+  final String? playbackAccountScope;
+  String? _queueAccountScope;
+  String? get queueAccountScope => _queueAccountScope;
+
+  /// Snapshot only the queue the authenticated playback route is allowed to use.
+  PlaybackStateProvider forkForPlayback(String scopeId) {
+    final fork = PlaybackStateProvider(playbackAccountScope: scopeId);
+    if (!isDisposed && _queueAccountScope == scopeId) fork.adoptPreparedQueue(this);
+    return fork;
+  }
+
+  @override
+  void dispose() {
+    browsingIdentity?.removeListener(clearShuffle);
+    super.dispose();
+  }
 
   final Random _random;
   int _queueRevision = 0;
@@ -234,7 +255,9 @@ class PlaybackStateProvider with ChangeNotifier, DisposableChangeNotifierMixin {
   /// dialog can be canceled without replacing the queue that was playing.
   bool adoptPreparedQueue(PlaybackStateProvider prepared) {
     if (isDisposed || !prepared.isQueueActive || prepared.queueModeChangePending) return false;
+    if (playbackAccountScope != null && playbackAccountScope != prepared._queueAccountScope) return false;
     _resetQueueModes();
+    _queueAccountScope = prepared._queueAccountScope;
     _playQueueId = prepared._playQueueId;
     _playQueueTotalCount = prepared._playQueueTotalCount;
     _playQueueVersion = prepared._playQueueVersion;
@@ -267,6 +290,7 @@ class PlaybackStateProvider with ChangeNotifier, DisposableChangeNotifierMixin {
   void _resetQueueModes() {
     ++_queueRevision;
     ++_modeRevision;
+    _queueAccountScope = null;
     _canonicalOrderIds = null;
     _effectiveOrderIds = null;
     _retainedItems.clear();
@@ -417,8 +441,12 @@ class PlaybackStateProvider with ChangeNotifier, DisposableChangeNotifierMixin {
   /// Window-extension paths (`_ensureItemsLoaded`, `getNextEpisode`) consult
   /// `_windowFetcher`, which stays null for client-side queues — JF callers
   /// resolve adjacent items through [EpisodeNavigationService] instead.
-  void setPlaybackFromLocalQueue(LocalPlayQueue queue, {String? contextKey}) {
+  void setPlaybackFromLocalQueue(LocalPlayQueue queue, {String? contextKey, String? clientScopeId}) {
+    if (clientScopeId != null && playbackAccountScope != null && playbackAccountScope != clientScopeId) {
+      throw StateError('Playback queue belongs to a different account');
+    }
     _resetQueueModes();
+    _queueAccountScope = clientScopeId ?? playbackAccountScope;
     _sourceQueueShuffled = queue.shuffled;
     _playQueueId = -1; // sentinel for "client-side queue"
     _playQueueTotalCount = queue.items.length;
@@ -825,6 +853,7 @@ class PlaybackStateProvider with ChangeNotifier, DisposableChangeNotifierMixin {
     _syntheticIds = const [];
     _contextKey = null;
     _isQueueMode = false;
+    _windowFetcher = null;
     safeNotifyListeners();
   }
 }

@@ -38,6 +38,7 @@ import 'screens/profile/profile_switch_screen.dart';
 import 'services/storage_service.dart';
 import 'services/assistive_technology_service.dart';
 import 'services/device_performance.dart';
+import 'services/glass_controller.dart';
 import 'services/video_decode_capabilities.dart';
 import 'services/macos_window_service.dart';
 import 'services/native_window_service.dart';
@@ -1067,6 +1068,7 @@ void _startNonessentialInitialization(SettingsService settings) {
     unawaited(AndroidExitDiagnostics.logPreviousExit());
   }
 
+  bestEffort('Liquid Glass', AppGlassController.initialize);
   bestEffort('Shader licenses', _registerShaderLicenses);
   bestEffort('Project licenses', ProjectLicenses.register);
   // The startup-gate application can precede the engine's first metrics
@@ -1746,7 +1748,7 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
         ),
         ChangeNotifierProvider(
           create: (context) {
-            _serverManager.onJellyfinConnectionUpdated = context.read<ConnectionRegistry>().upsert;
+            _serverManager.onJellyfinConnectionUpdated = context.read<ConnectionRegistry>().updateMediaBrowserSession;
             return MultiServerProvider(_serverManager, _aggregationService);
           },
         ),
@@ -1795,7 +1797,11 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
         // Download provider. Downloads are shared, but sync rules are scoped to
         // the active profile and reload when the profile changes.
         ChangeNotifierProxyProvider<ActiveProfileProvider, DownloadProvider>(
-          create: (context) => DownloadProvider(downloadManager: _downloadManager, database: _appDatabase),
+          create: (context) {
+            final downloads = DownloadProvider(downloadManager: _downloadManager, database: _appDatabase);
+            downloads.bindBrowsingIdentity(context.read<MultiServerProvider>().browsingIdentity);
+            return downloads;
+          },
           update: (context, activeProfile, previous) {
             final provider = previous!;
             provider.setActiveProfileId(activeProfile.activeId);
@@ -1807,6 +1813,7 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
             final offlineModeProvider = context.read<OfflineModeProvider>();
             final downloadProvider = context.read<DownloadProvider>();
             final activeProfile = context.read<ActiveProfileProvider>();
+            _offlineWatchSyncService.bindBrowsingIdentity(context.read<MultiServerProvider>().browsingIdentity);
             _offlineWatchSyncService.setActiveProfileId(
               activeProfile.activeId,
               // Legacy-adoption gate: only trust the count once the provider
@@ -1980,7 +1987,7 @@ Widget rootShell(Widget? child) {
   return FormFactorScale(
     child: Scaffold(
       backgroundColor: Colors.transparent,
-      body: AppToastHost(key: rootToastContextKey, child: child ?? const SizedBox.shrink()),
+      body: AppGlassController.wrap(AppToastHost(key: rootToastContextKey, child: child ?? const SizedBox.shrink())),
     ),
   );
 }

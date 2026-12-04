@@ -347,6 +347,21 @@ void main() {
       );
     });
 
+    test('a later matching sample cannot erase a known identity conflict', () async {
+      var samples = 0;
+      final discovery = JellyfinEndpointDiscovery(
+        testHttpClientFactory: () => MockClient((_) async {
+          samples++;
+          return _info(id: samples == 2 ? 'different' : 'srv-1');
+        }),
+      );
+      await expectLater(
+        discovery.raceEndpoints(['https://media.test'], expectedMachineId: 'srv-1', baseUrlsToValidate: const []),
+        throwsA(isA<JellyfinEndpointIdentityMismatch>()),
+      );
+      expect(samples, 3);
+    });
+
     test('Emby machine-id mismatch errors name the selected product', () async {
       final discovery = JellyfinEndpointDiscovery(
         dialect: MediaBrowserDialect.emby,

@@ -13,6 +13,9 @@ import '../../providers/multi_server_provider.dart';
 import '../../services/sync_rule_executor.dart';
 import '../../utils/content_utils.dart';
 import '../../utils/download_utils.dart';
+import '../../utils/app_logger.dart';
+import '../../utils/error_message_utils.dart';
+import '../../utils/snackbar_helper.dart';
 import '../../widgets/focused_scroll_scaffold.dart';
 import '../../widgets/app_icon.dart';
 import '../libraries/state_messages.dart';
@@ -216,6 +219,17 @@ class _SyncRuleTileState extends State<_SyncRuleTile> {
     return meta?.title ?? rule.ratingKey;
   }
 
+  Future<void> _setEnabled(bool enabled) async {
+    try {
+      await downloadProvider.updateSyncRuleOptions(rule.globalKey, enabled: enabled);
+    } on SyncRuleCleanupBusyException {
+      if (mounted) showErrorSnackBar(context, t.downloads.syncRuleCleanupBusy);
+    } catch (error, stackTrace) {
+      appLogger.e('Failed to toggle sync rule', error: error, stackTrace: stackTrace);
+      if (mounted) showErrorSnackBar(context, t.messages.errorLoading(error: localizedErrorReason(error)));
+    }
+  }
+
   Future<void> _removeRule(BuildContext context) async {
     await removeSyncRuleAndSnack(
       context,
@@ -271,13 +285,10 @@ class _SyncRuleTileState extends State<_SyncRuleTile> {
                     useBackgroundFocus: true,
                     descendantsAreFocusable: false,
                     borderRadius: 20,
-                    onSelect: () => downloadProvider.updateSyncRuleOptions(rule.globalKey, enabled: !rule.enabled),
+                    onSelect: () => _setEnabled(!rule.enabled),
                     onNavigateLeft: () => _rowFocusNode.requestFocus(),
                     onNavigateRight: () => _removeFocusNode.requestFocus(),
-                    child: Switch(
-                      value: rule.enabled,
-                      onChanged: (value) => downloadProvider.updateSyncRuleOptions(rule.globalKey, enabled: value),
-                    ),
+                    child: Switch(value: rule.enabled, onChanged: _setEnabled),
                   ),
                   // The swipe action is touch-only; this is the remove path for
                   // D-pad, keyboard and mouse — the only one for list rules,
