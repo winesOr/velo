@@ -535,12 +535,14 @@ class PlexServer {
       probe: (candidate, timeout) => PlexClient.testConnectionWithLatency(
         candidate.url,
         accessToken,
+        expectedMachineId: this.clientIdentifier,
         timeout: timeout,
         clientIdentifier: clientIdentifier,
       ),
       measure: (candidate) => PlexClient.testConnectionWithAverageLatency(
         candidate.url,
         accessToken,
+        expectedMachineId: this.clientIdentifier,
         attempts: 2,
         clientIdentifier: clientIdentifier,
       ),
@@ -810,6 +812,7 @@ class PlexServer {
     final result = await PlexClient.testConnectionWithLatency(
       httpsUrl,
       accessToken,
+      expectedMachineId: this.clientIdentifier,
       timeout: MediaServerTimeouts.connectionRace,
       clientIdentifier: clientIdentifier,
     );
@@ -901,7 +904,7 @@ class PlexServer {
     return InternetAddress.tryParse(bare) != null;
   }
 
-  /// Every probe and request carries X-Plex-Token from the first byte, so a
+  /// The capability probe carries X-Plex-Token after verifying identity, so a
   /// cleartext fallback is only synthesized where the path stays on the LAN:
   /// a non-relay connection plex.tv flags local whose address is private. A
   /// public address flagged local (a server with a public interface) is

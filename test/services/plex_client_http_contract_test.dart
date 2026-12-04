@@ -20,6 +20,7 @@ import 'package:plezy/utils/media_server_http_client.dart';
 
 import '../test_helpers/backend_client_fixtures.dart';
 import '../test_helpers/media_items.dart';
+import '../test_helpers/http_fixtures.dart' as fixtures;
 import '../test_helpers/prefs.dart';
 
 void main() {
@@ -1681,7 +1682,94 @@ void main() {
     expect(await PlexApiCache.instance.get(scopeA.cacheServerId, bypassEndpoint), isNotNull);
   });
 
-  test('cache-first miss keeps the sending profile identity and cache scope together', () async {
+  test('live children ignores cached rows and rejects an incomplete server page', () async {
+    const path = '/library/metadata/season/children';
+    final offsets = <String?>[];
+    final client = makeClient((request) async {
+      final offset = request.url.queryParameters['X-Plex-Container-Start'];
+      offsets.add(offset);
+      return fixtures.jsonResponse({
+        'MediaContainer': {
+          'size': offset == '0' ? 1 : 0,
+          'totalSize': 2,
+          'Metadata': [
+            if (offset == '0') {'ratingKey': 'ep1', 'type': 'episode'},
+          ],
+        },
+      });
+    });
+    addTearDown(client.close);
+    await PlexApiCache.instance.put(defaultProfileScopeId.cacheServerId, path, {
+      'MediaContainer': {'size': 0},
+    });
+    await expectLater(client.fetchLiveChildren('season'), throwsFormatException);
+    expect(offsets, ['0', '1']);
+  });
+
+  test('a failed GET cannot start a transient retry under a different profile', () async {
+    final started = Completer<void>();
+    final release = Completer<void>();
+    final tokens = <String?>[];
+    final client = makeClient((request) async {
+      if (request.url.path == '/hubs') {
+        tokens.add(request.headers['X-Plex-Token']);
+        started.complete();
+        await release.future;
+        throw http.ClientException('connection reset');
+      }
+      return fixtures.jsonResponse({
+        'MediaContainer': {'machineIdentifier': publicServerId.value},
+      });
+    });
+    addTearDown(client.close);
+    final pending = client.fetchGlobalHubs();
+    await started.future;
+    await client.applyProfileUpdate(newToken: 'new', newProfileScopeId: defaultProfileScopeId);
+    release.complete();
+    expect(await pending, isEmpty);
+    expect(tokens, ['token']);
+  });
+
+  test('a profile switch while page one is in flight cancels remaining pages and cache writes', () async {
+    final started = Completer<void>();
+    final release = Completer<void>();
+    const path = '/library/metadata/season/children';
+    final tokens = <String?>[];
+    final client = makeClient((request) async {
+      if (request.url.path == path) {
+        tokens.add(request.headers['X-Plex-Token']);
+        started.complete();
+        await release.future;
+        return fixtures.jsonResponse({
+          'MediaContainer': {
+            'totalSize': 2,
+            'Metadata': [
+              {'ratingKey': 'ep1', 'type': 'episode', 'title': 'One'},
+            ],
+          },
+        });
+      }
+      return fixtures.jsonResponse({
+        'MediaContainer': {'machineIdentifier': publicServerId.value},
+      });
+    });
+    addTearDown(client.close);
+    final pending = client.fetchChildren('season');
+    await started.future;
+    final other = buildPlexProfileScopeId(serverId: publicServerId, profileId: 'other');
+    await client.applyProfileUpdate(newToken: 'other-token', newProfileScopeId: other);
+    final dropped = expectLater(
+      pending,
+      throwsA(isA<MediaServerHttpException>().having((e) => e.isCancellation, 'cancelled', true)),
+    );
+    release.complete();
+    await dropped;
+    expect(tokens, ['token']);
+    expect(await PlexApiCache.instance.get(defaultProfileScopeId.cacheServerId, path), isNull);
+    expect(await PlexApiCache.instance.get(other.cacheServerId, path), isNull);
+  });
+
+  test('cache-first miss discards the lookup when its originating profile changes', () async {
     final scopeA = buildPlexProfileScopeId(serverId: publicServerId, profileId: 'profile-a');
     final scopeB = buildPlexProfileScopeId(serverId: publicServerId, profileId: 'profile-b');
     const tokenA = 'synthetic-token-a';
@@ -1762,9 +1850,9 @@ void main() {
     await heldTransaction;
 
     final extras = await extrasFuture;
-    expect(extras.markers.single.id, 101);
-    expect(requests.where((request) => request.path == endpoint).map((request) => request.token), [tokenA]);
-    expect(await PlexApiCache.instance.get(scopeA.cacheServerId, endpoint), payload('Profile A response', 101));
+    expect(extras.markers, isEmpty);
+    expect(requests.where((request) => request.path == endpoint), isEmpty);
+    expect(await PlexApiCache.instance.get(scopeA.cacheServerId, endpoint), isNull);
     expect(await PlexApiCache.instance.get(scopeB.cacheServerId, endpoint), isNull);
   });
 

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
 
@@ -79,6 +80,13 @@ class CompanionRemoteProvider with ChangeNotifier, DisposableChangeNotifierMixin
   bool _resumeReconnectPending = false;
   int _resumeReconnectGeneration = 0;
   int _remoteGeneration = 0;
+  int _hostGeneration = 0;
+  (int, int) get _hostLifetime => (_remoteGeneration, _hostGeneration);
+
+  void _checkHostLifetime((int, int) lifetime) {
+    if (isDisposed || lifetime != _hostLifetime) throw const _HostStartCancelled();
+  }
+
   final Expando<int> _intentionalDisconnectGeneration = Expando<int>(
     'companion remote intentional disconnect generation',
   );
@@ -127,6 +135,16 @@ class CompanionRemoteProvider with ChangeNotifier, DisposableChangeNotifierMixin
   bool get isPlayerActive => _isPlayerActive;
   bool get isHostServerRunning => _peerService?.isServerRunning ?? false;
   List<String> get hostServerAddresses => _hostServerAddresses;
+
+  String? _hostPairingCode;
+  List<RemoteAuthContext>? _manualReconnectContexts;
+
+  /// Only rendered locally. Invitations never enter beacons, socket URLs,
+  /// diagnostics or preferences, and expire when the host server stops.
+  List<String> get manualPairingAddresses => [
+    for (final address in _hostServerAddresses)
+      if (_hostPairingCode case final code?) '$address#$code' else address,
+  ];
 
   Future<void> _initializeDeviceInfo() async {
     final identity = await DeviceIdentityService.resolve();
@@ -181,25 +199,21 @@ class CompanionRemoteProvider with ChangeNotifier, DisposableChangeNotifierMixin
     }
     if (!isHostServerRunning) return;
 
+    final lifetime = _hostLifetime;
     await _serializeLifecycle(() async {
-      if (isDisposed || !isHostServerRunning) return;
-      final generation = _remoteGeneration;
-      final ok = await _ensureCryptoReadyLocked(
-        null,
-        connections: connections,
-        activeProfile: activeProfile,
-        profileConnections: profileConnections,
-        plexHomeForConnection: plexHome.materializePlexHomeForConnection,
-      );
-      // Unchanged identities leave the host running (no restart). When they
-      // change, the rebuild tore the host down — bring it back so the new set
-      // is what's broadcasting. When every identity is gone the host stays
-      // down by design (`ok` is false). Nor is it restarted when the provider
-      // was disposed (a profile switch replaces it) or the session moved on
-      // while the rebuild ran: a server and a LAN broadcast started now would
-      // belong to no one.
-      if (ok && !isHostServerRunning && !isDisposed && generation == _remoteGeneration) {
-        await _startHostServerLocked();
+      if (isDisposed || !isHostServerRunning || lifetime != _hostLifetime) return;
+      try {
+        final ok = await _ensureCryptoReadyLocked(
+          null,
+          connections: connections,
+          activeProfile: activeProfile,
+          profileConnections: profileConnections,
+          plexHomeForConnection: plexHome.materializePlexHomeForConnection,
+          checkCurrent: () => _checkHostLifetime(lifetime),
+        );
+        if (ok && !isHostServerRunning) await _startHostServerLocked(lifetime);
+      } on _HostStartCancelled {
+        // The profile or session that scheduled this refresh already left.
       }
     });
   }
@@ -398,6 +412,7 @@ class CompanionRemoteProvider with ChangeNotifier, DisposableChangeNotifierMixin
     final homeSecret = await auth.deriveJellyfinSecret(
       serverMachineId: connection.serverMachineId,
       userId: connection.userId,
+      secret: connection.accessToken,
     );
     return RemoteAuthContext(
       id: auth.computeAuthContextId(homeSecret),
@@ -408,7 +423,37 @@ class CompanionRemoteProvider with ChangeNotifier, DisposableChangeNotifierMixin
       clientIdentifier: connection.deviceId.isNotEmpty ? connection.deviceId : connection.id,
       userUuid: connection.userId,
       allowedUserUuids: [connection.userId],
+      mediaBrowserMachineId: connection.serverMachineId,
     );
+  }
+
+  Future<List<RemoteAuthContext>> _manualContexts(String code) async {
+    final auth = RemoteAuthService.instance;
+    final contexts = <RemoteAuthContext>[];
+    for (final context in _authContexts) {
+      final machine = context.mediaBrowserMachineId;
+      if (machine == null) continue;
+      final secret = await auth.deriveJellyfinSecret(
+        serverMachineId: machine,
+        userId: context.userUuid,
+        secret: code,
+        manual: true,
+      );
+      contexts.add(
+        RemoteAuthContext(
+          id: auth.computeAuthContextId(secret),
+          backend: context.backend,
+          connectionId: context.connectionId,
+          homeSecret: secret,
+          discoveryKey: await auth.deriveDiscoveryKey(secret),
+          clientIdentifier: context.clientIdentifier,
+          userUuid: context.userUuid,
+          allowedUserUuids: context.allowedUserUuids,
+          mediaBrowserMachineId: machine,
+        ),
+      );
+    }
+    return contexts;
   }
 
   bool _sameAuthContexts(List<RemoteAuthContext> a, List<RemoteAuthContext> b) {
@@ -458,6 +503,7 @@ class CompanionRemoteProvider with ChangeNotifier, DisposableChangeNotifierMixin
 
   void _clearCryptoContext() {
     _authContexts = const [];
+    _manualReconnectContexts = null;
     _cryptoProfileId = null;
   }
 
@@ -526,6 +572,7 @@ class CompanionRemoteProvider with ChangeNotifier, DisposableChangeNotifierMixin
   }
 
   _RemoteConnectRequest _beginRemoteConnectRequest() {
+    _manualReconnectContexts = null;
     final wasHost = isHost || isHostServerRunning;
     final peers = _invalidateRemoteLifecycle();
     _reconnectAttempts = 0;
@@ -588,79 +635,95 @@ class CompanionRemoteProvider with ChangeNotifier, DisposableChangeNotifierMixin
   @visibleForTesting
   bool get debugIsDiscoveryListening => _discoveryService?.isListening ?? false;
 
-  Future<void> startHostServer({void Function()? checkCurrent}) =>
-      _serializeLifecycle(() => _startHostServerLocked(checkCurrent: checkCurrent));
+  Future<void> startHostServer({void Function()? checkCurrent}) {
+    final lifetime = _hostLifetime;
+    return _serializeLifecycle(() => _startHostServerLocked(lifetime, checkCurrent: checkCurrent));
+  }
 
-  Future<void> _startHostServerLocked({void Function()? checkCurrent}) async {
-    checkCurrent?.call();
-    if (isDisposed || _peerService?.isServerRunning == true) return;
-    if (!isCryptoReady) {
-      appLogger.w('CompanionRemote: Cannot start host — crypto not initialized');
-      return;
+  Future<void> _startHostServerLocked((int, int) lifetime, {void Function()? checkCurrent}) async {
+    void check() {
+      _checkHostLifetime(lifetime);
+      checkCurrent?.call();
     }
 
-    appLogger.d('CompanionRemote: Starting host server');
+    if (isDisposed || lifetime != _hostLifetime) return;
+    check();
+    if (isHostServerRunning || !isCryptoReady) return;
 
-    final peer = _peerService ??= _peerServiceFactory();
-    _setupPeerServiceListeners(peer, _remoteGeneration);
-
+    // A pending bind owns its own peer. Disposal before it returns must
+    // not close the peer first and leave a subsequently opened socket alive.
+    final previous = _peerService;
+    if (previous != null) {
+      _peerService = null;
+      _cleanupSubscriptions();
+      await _disposePeer(previous);
+      if (isDisposed || lifetime != _hostLifetime) return;
+      check();
+    }
+    final peer = _peerServiceFactory();
+    var committed = false;
+    LanDiscoveryService? broadcaster;
     try {
-      final contexts = List<RemoteAuthContext>.unmodifiable(_authContexts);
-      final result = await _peerService!.createSessionForContexts(_deviceName, _platform, contexts);
-      try {
-        checkCurrent?.call();
-      } catch (_) {
-        // The serialized start still owns this candidate. Retire it instead
-        // of leaving a stale authorized listener running after a profile switch.
-        if (identical(_peerService, peer)) await _stopHostServerLocked();
-        rethrow;
-      }
+      final code = _authContexts.any((context) => context.mediaBrowserMachineId != null)
+          ? base64UrlEncode(RemoteAuthService.instance.generateNonce().sublist(0, 16)).replaceAll('=', '')
+          : null;
+      final contexts = [..._authContexts, if (code != null) ...await _manualContexts(code)];
+      check();
+      final result = await peer.createSessionForContexts(_deviceName, _platform, contexts);
+      check();
+      broadcaster = _discoveryService ??= _discoveryServiceFactory();
+      await broadcaster.startBroadcastingForContexts(
+        contexts: _authContexts,
+        deviceName: _deviceName,
+        platform: _platform,
+        wsPort: result.port,
+        ips: result.addresses.map((address) => address.split(':').first).toList(),
+        checkCurrent: check,
+      );
+      check();
+      _peerService = peer;
+      _setupPeerServiceListeners(peer, _remoteGeneration);
+      _hostPairingCode = code;
       _hostServerAddresses = result.addresses;
-
       _session = RemoteSession(
         role: RemoteSessionRole.host,
         status: RemoteSessionStatus.connected,
         createdAt: DateTime.now(),
       );
+      committed = true;
       safeNotifyListeners();
-
-      // Start LAN discovery broadcasting
-      _discoveryService ??= _discoveryServiceFactory();
-      final localIps = result.addresses.map((a) => a.split(':').first).toList();
-      await _discoveryService!.startBroadcastingForContexts(
-        contexts: contexts,
-        deviceName: _deviceName,
-        platform: _platform,
-        wsPort: result.port,
-        ips: localIps,
-      );
-      try {
-        checkCurrent?.call();
-      } catch (_) {
-        if (identical(_peerService, peer)) await _stopHostServerLocked();
-        rethrow;
-      }
-
-      appLogger.d('CompanionRemote: Host server running, broadcasting on LAN');
-    } catch (e) {
+    } on _HostStartCancelled {
+      // A newer session owns the UI and resources.
+    } catch (error) {
+      if (isDisposed || lifetime != _hostLifetime) return;
       checkCurrent?.call();
-      appLogger.e('CompanionRemote: Failed to start host server', error: e);
-      _hostServerAddresses = const [];
+      appLogger.e('CompanionRemote: Failed to start host server', error: error);
       _session = RemoteSession(
         role: RemoteSessionRole.host,
         status: RemoteSessionStatus.error,
-        errorMessage: _localizedRemoteError(e, (details) => t.companionRemote.errors.serverStartFailed(error: details)),
+        errorMessage: _localizedRemoteError(
+          error,
+          (details) => t.companionRemote.errors.serverStartFailed(error: details),
+        ),
         createdAt: DateTime.now(),
       );
       safeNotifyListeners();
+    } finally {
+      if (!committed) {
+        await broadcaster?.stopBroadcasting();
+        await _disposePeer(peer);
+      }
     }
   }
 
-  /// Stop the host server and LAN broadcasting.
-  Future<void> stopHostServer({void Function()? checkCurrent}) => _serializeLifecycle(() async {
+  Future<void> stopHostServer({void Function()? checkCurrent}) {
     checkCurrent?.call();
-    await _stopHostServerLocked();
-  });
+    _hostGeneration++;
+    return _serializeLifecycle(() async {
+      checkCurrent?.call();
+      await _stopHostServerLocked();
+    });
+  }
 
   Future<void> _stopHostServerLocked() async {
     final stopGeneration = _remoteGeneration;
@@ -670,6 +733,7 @@ class CompanionRemoteProvider with ChangeNotifier, DisposableChangeNotifierMixin
     try {
       await _discoveryService?.stopBroadcasting();
       _discoveryService?.stopListening();
+      _hostPairingCode = null;
       _hostServerAddresses = const [];
 
       if (identical(_peerService, peer)) {
@@ -757,15 +821,25 @@ class CompanionRemoteProvider with ChangeNotifier, DisposableChangeNotifierMixin
   }
 
   /// Connect to a host by manual IP:port entry.
-  Future<void> connectToManualHost(String hostAddress) async {
+  Future<void> connectToManualHost(String addressOrInvitation) async {
     if (!isCryptoReady) {
       throw RemotePeerError(type: RemotePeerErrorType.authFailed, message: t.companionRemote.pairing.cryptoInitFailed);
     }
 
+    final parts = addressOrInvitation.split('#');
+    final hostAddress = parts.first;
+    if (parts.length > 2 || (parts.length == 2 && !RegExp(r'^[A-Za-z0-9_-]{22}$').hasMatch(parts.last))) {
+      throw RemotePeerError(type: RemotePeerErrorType.authFailed, message: t.companionRemote.pairing.authFailed);
+    }
     final request = _beginRemoteConnectRequest();
     if (!await _prepareRemoteConnect(request)) return;
 
     final generation = request.generation;
+    final contexts = parts.length == 2 ? [...await _manualContexts(parts.last), ..._authContexts] : _authContexts;
+    if (generation != _remoteGeneration || isDisposed) return;
+    if (contexts.isEmpty) {
+      throw RemotePeerError(type: RemotePeerErrorType.authFailed, message: t.companionRemote.pairing.authFailed);
+    }
     _lastHostAddresses = [hostAddress];
     _lastHostClientId = '';
     _lastAuthContextId = null;
@@ -776,8 +850,9 @@ class CompanionRemoteProvider with ChangeNotifier, DisposableChangeNotifierMixin
       generation: generation,
       seedConnectingSession: true,
       rethrowOnFailure: true,
-      join: (peer) => peer.joinSessionWithContexts(_deviceName, _platform, hostAddress, _authContexts),
+      join: (peer) => peer.joinSessionWithContexts(_deviceName, _platform, hostAddress, contexts),
       onConnected: (peer) {
+        _manualReconnectContexts = parts.length == 2 ? contexts : null;
         _lastAuthContextId = peer.selectedAuthContextId;
         _lastHostClientId = peer.selectedHostClientId ?? '';
         _session = _session?.copyWith(status: RemoteSessionStatus.connected);
@@ -1127,7 +1202,8 @@ class CompanionRemoteProvider with ChangeNotifier, DisposableChangeNotifierMixin
     }
     if (generation != _remoteGeneration || isDisposed) return;
 
-    final authContextId = _authContextForId(_lastAuthContextId)?.id;
+    final contexts = _manualReconnectContexts ?? _authContexts;
+    final authContextId = contexts.where((context) => context.id == _lastAuthContextId).firstOrNull?.id;
     final expectedHostClientId = _lastHostClientId ?? '';
 
     final reconnected = await _runRemoteConnect(
@@ -1136,7 +1212,7 @@ class CompanionRemoteProvider with ChangeNotifier, DisposableChangeNotifierMixin
         _deviceName,
         _platform,
         hostAddresses.first,
-        _authContexts,
+        contexts,
         authContextId: authContextId,
         expectedHostClientId: expectedHostClientId,
       ),
@@ -1165,6 +1241,7 @@ class CompanionRemoteProvider with ChangeNotifier, DisposableChangeNotifierMixin
   }
 
   Future<void> cancelReconnect() async {
+    _manualReconnectContexts = null;
     final wasHost = isHost || isHostServerRunning;
     final detachedPeers = _invalidateRemoteLifecycle();
     _reconnectAttempts = 0;
@@ -1183,6 +1260,7 @@ class CompanionRemoteProvider with ChangeNotifier, DisposableChangeNotifierMixin
     final leavingGeneration = _remoteGeneration;
     _markIntentionalDisconnect(_peerService, leavingGeneration);
     _markIntentionalDisconnect(_pendingRemotePeer, leavingGeneration);
+    _manualReconnectContexts = null;
     final wasHost = isHost || isHostServerRunning;
     final detachedPeers = _invalidateRemoteLifecycle();
     _reconnectAttempts = 0;
@@ -1220,6 +1298,10 @@ class CompanionRemoteProvider with ChangeNotifier, DisposableChangeNotifierMixin
     RemoteAuthService.instance.clearCache();
     super.dispose();
   }
+}
+
+class _HostStartCancelled implements Exception {
+  const _HostStartCancelled();
 }
 
 class _RemoteConnectRequest {

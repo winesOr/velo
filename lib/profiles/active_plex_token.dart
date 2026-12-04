@@ -17,36 +17,45 @@ class ActivePlexToken {
 }
 
 /// Resolve the active profile's effective Plex credential for cloud callers.
-///
-/// One policy: the profile's per-user token (the `ProfileConnection` row
-/// bound to the identity's account, minted via `/home/users/{uuid}/switch`)
-/// wins when present; otherwise the account-owner token.
-///
-/// [allowAccountTokenForHomeUser] controls the owner-token fallback for Plex
-/// Home profiles. Cloud Discover and Seerr pass `true` — any credential on
-/// the account is acceptable there. Account preferences resolve separately:
-/// their Home principal requires its exact parent's switched token, without
-/// owner or other-account fallback. Local profiles retain owner-token fallback.
+/// A virtual Home profile can only use its own parent's switched token,
+/// or the owner token when its Home UUID identifies that exact account.
 Future<ActivePlexToken?> resolveActivePlexToken({
   required ActiveProfileProvider activeProfile,
   required ConnectionRegistry connections,
   required ProfileConnectionRegistry profileConnections,
-  required bool allowAccountTokenForHomeUser,
 }) async {
+  await activeProfile.initialize();
+  final generation = activeProfile.committedIdentityGeneration;
+  final profile = activeProfile.active;
   final identity = await resolveActivePlexIdentity(
     activeProfile: activeProfile,
     connections: connections,
     profileConnections: profileConnections,
   );
-  if (identity == null) return null;
+  if (identity == null || generation != activeProfile.committedIdentityGeneration) return null;
+  if (profile == null) return null;
+  final row = await profileConnections.get(profile.id, identity.account.id);
+  if (generation != activeProfile.committedIdentityGeneration || activeProfile.activeId != profile.id) return null;
 
-  final profile = activeProfile.active;
-  if (profile != null) {
-    final profileConnection = await profileConnections.get(profile.id, identity.account.id);
-    if (profileConnection?.hasToken ?? false) {
-      return ActivePlexToken(identity: identity, token: profileConnection!.userToken!);
+  if (profile.kind == ProfileKind.plexHome) {
+    final uuid = profile.plexHomeUserUuid;
+    if (identity.account.id != profile.parentConnectionId || uuid == null || uuid.isEmpty) return null;
+    final isOwner = profile.plexAdmin && identity.account.id == 'plex.$uuid';
+    if (row?.hasToken == true &&
+        row!.userIdentifier == uuid &&
+        (isOwner || row.userToken != identity.account.accountToken)) {
+      return ActivePlexToken(identity: identity, token: row.userToken!);
     }
+    if (!isOwner) return null;
+  } else {
+    if (row == null || row.userIdentifier != (identity.userUuid ?? '')) return null;
+    // A local profile can also borrow a specific Home user. An explicit
+    // child binding must never silently acquire the account owner's token.
+    final ownerBinding = row.userIdentifier.isEmpty || identity.account.id == 'plex.${row.userIdentifier}';
+    if (row.hasToken && (ownerBinding || row.userToken != identity.account.accountToken)) {
+      return ActivePlexToken(identity: identity, token: row.userToken!);
+    }
+    if (!ownerBinding) return null;
   }
-  if (!allowAccountTokenForHomeUser && profile?.kind == ProfileKind.plexHome) return null;
   return ActivePlexToken(identity: identity, token: identity.account.accountToken);
 }

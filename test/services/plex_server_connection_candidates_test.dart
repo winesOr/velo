@@ -40,7 +40,11 @@ Future<HttpServer> _startPlexRoot({Duration delay = Duration.zero}) async {
     request.response
       ..statusCode = HttpStatus.ok
       ..headers.contentType = ContentType.json
-      ..write(jsonEncode({'MediaContainer': <String, Object?>{}}));
+      ..write(
+        jsonEncode({
+          'MediaContainer': {'machineIdentifier': 'srv-1'},
+        }),
+      );
     await request.response.close();
   });
   return server;

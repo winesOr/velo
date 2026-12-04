@@ -277,8 +277,8 @@ class _RemoteSessionDialogState extends State<RemoteSessionDialog> with MountedS
                     const SizedBox(height: 8),
                     Text(t.companionRemote.session.manualAddressHint, style: Theme.of(context).textTheme.bodySmall),
                     const SizedBox(height: 2),
-                    Text(
-                      provider.hostServerAddresses.join('\n'),
+                    SelectableText(
+                      provider.manualPairingAddresses.join('\n'),
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(color: tokens(context).textMuted),
                     ),
                   ],

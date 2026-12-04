@@ -493,6 +493,34 @@ void main() {
     expect(h.exhausted, isEmpty);
   });
 
+  for (final retryStatus in [200, 502, null]) {
+    test('promotion survives a pending fallback retry ending with ${retryStatus ?? 'an exception'}', () async {
+      final started = Completer<void>();
+      final retry = Completer<http.Response>();
+      final h = build(
+        handler: (request, _) async {
+          if (request.url.host == 'primary.example.com') return http.Response('', 503);
+          started.complete();
+          return retry.future;
+        },
+      );
+      final pending = h.client.get('/path');
+      await started.future;
+      h.client.resetEndpoints(const [primary, tertiary], currentBaseUrl: tertiary);
+      h.client.baseUrl = tertiary;
+      if (retryStatus == null) {
+        retry.completeError(TimeoutException('down'));
+        await expectLater(pending, throwsA(isA<MediaServerHttpException>()));
+      } else {
+        retry.complete(http.Response('', retryStatus));
+        expect((await pending).statusCode, retryStatus);
+      }
+      expect(h.client.baseUrl, tertiary);
+      expect(h.switches, [(url: fallback, persist: false)]);
+      expect(h.exhausted, isEmpty);
+    });
+  }
+
   test('rejected later candidate keeps the last accepted endpoint authoritative', () async {
     final validations = <String>[];
     final h = build(

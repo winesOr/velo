@@ -20,8 +20,10 @@ class _StalledPlexAuthService extends PlexAuthService {
   _StalledPlexAuthService()
     : super.forTesting(http: MediaServerHttpClient(client: MockClient((_) async => http.Response('{}', 200))));
 
+  int pinRequests = 0;
+
   @override
-  Future<Map<String, dynamic>> createPin() async => <String, dynamic>{'id': 1, 'code': 'ABCD'};
+  Future<Map<String, dynamic>> createPin() async => <String, dynamic>{'id': ++pinRequests, 'code': 'ABCD'};
 
   @override
   String getAuthUrl(String pinCode) => 'https://app.plex.tv/auth#?code=$pinCode';
@@ -71,7 +73,7 @@ void main() {
     TvDetectionService.debugReset();
   });
 
-  Future<void> pumpFlow(WidgetTester tester) async {
+  Future<void> pumpFlow(WidgetTester tester, {_StalledPlexAuthService? service}) async {
     await tester.pumpWidget(
       TranslationProvider(
         child: MaterialApp(
@@ -80,7 +82,7 @@ void main() {
             body: PlexPinAuthFlow(
               onTokenReceived: (_) async {},
               autoStartQrOnTV: false,
-              serviceFactory: () async => _StalledPlexAuthService(),
+              serviceFactory: () async => service ?? _StalledPlexAuthService(),
             ),
           ),
         ),
@@ -151,6 +153,22 @@ void main() {
     expect(find.byType(QrImageView), findsNothing);
     expect(find.text(t.auth.signInWithPlex), findsOneWidget);
     expect(find.text(t.auth.showQRCode), findsOneWidget);
+  });
+
+  testWidgets('cancelling a queued retry neither requests another PIN nor reopens the browser', (tester) async {
+    TvDetectionService.debugSetAutomotiveOverride(false);
+    final service = _StalledPlexAuthService();
+    await pumpFlow(tester, service: service);
+    await tester.tap(find.text(t.auth.signInWithPlex));
+    await tester.pump();
+
+    await tester.tap(find.text(t.common.retry));
+    await tester.tap(find.text(t.common.cancel));
+    await tester.pump(const Duration(milliseconds: 150));
+
+    expect(service.pinRequests, 1);
+    expect(launched, hasLength(1));
+    expect(find.text(t.auth.signInWithPlex), findsOneWidget);
   });
 
   testWidgets('cancel exits the browser wait back to the initial actions', (tester) async {

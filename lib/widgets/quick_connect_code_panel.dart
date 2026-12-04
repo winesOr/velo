@@ -16,6 +16,7 @@ import 'loading_indicator_box.dart';
 class QuickConnectCodePanel extends StatelessWidget {
   /// Code the user types into Jellyfin's Quick Connect screen.
   final String code;
+  final String? instructions;
 
   /// Focused after the panel appears so a remote can dismiss it.
   final FocusNode? cancelFocusNode;
@@ -32,6 +33,7 @@ class QuickConnectCodePanel extends StatelessWidget {
     required this.onCancel,
     this.cancelFocusNode,
     this.errorText,
+    this.instructions,
   });
 
   @override
@@ -44,7 +46,7 @@ class QuickConnectCodePanel extends StatelessWidget {
         mainAxisSize: .min,
         children: [
           Text(
-            t.auth.quickConnectInstructions,
+            instructions ?? t.auth.quickConnectInstructions,
             textAlign: TextAlign.center,
             style: theme.textTheme.bodyLarge?.copyWith(color: muted),
           ),

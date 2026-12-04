@@ -100,6 +100,8 @@ class MediaServerHttpClient {
   MediaServerHttpClient({
     http.Client? client,
     this.baseUrl = '',
+    this.admitEndpoint,
+    this.additionalCredentialTargets = const {},
     Map<String, String> defaultHeaders = const {},
     this.connectTimeout = MediaServerTimeouts.connect,
     this.responseTimeout = MediaServerTimeouts.response,
@@ -110,6 +112,11 @@ class MediaServerHttpClient {
   /// The underlying [http.Client] for direct streaming / multipart requests.
   http.Client get inner => _client;
 
+  final Future<void> Function(String baseUrl, AbortController? abort)? admitEndpoint;
+
+  /// Explicit service endpoints (for example Plex cloud favorites) which
+  /// consume the server credential directly. Redirects never use this list.
+  final Set<Uri> additionalCredentialTargets;
   String baseUrl;
   Map<String, String> defaultHeaders;
   final Duration connectTimeout;
@@ -209,7 +216,13 @@ class MediaServerHttpClient {
       },
       consume: (streamed, scope) async {
         if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
-          await streamed.stream.drain<void>();
+          // No body is needed for failed downloads. Some transports wait for
+          // the peer even during cancellation, so bound that cleanup too.
+          try {
+            await scope.receive(streamed.stream.listen(null).cancel());
+          } catch (_) {
+            // The received HTTP status is more informative than a cleanup error.
+          }
           throw MediaServerHttpException(
             type: MediaServerHttpErrorType.unknown,
             statusCode: streamed.statusCode,
@@ -269,7 +282,7 @@ class MediaServerHttpClient {
       consume: (streamed, scope) async {
         final effectiveUri = switch (streamed) {
           http.BaseResponseWithUrl(:final url) => url,
-          _ => scope.uri,
+          _ => scope.effectiveUri,
         };
 
         final bytes = await scope.receive(streamed.stream.toBytes());
@@ -325,20 +338,10 @@ class MediaServerHttpClient {
 
     final requestAbort = AbortController();
     _activeAborts.add(requestAbort);
-    final request = http.AbortableRequest(method, uri, abortTrigger: _abortTrigger(requestAbort, abort));
-    request.headers.addAll({...defaultHeaders, ...?headers});
-    _setBody(request, body);
-
     final scope = _RequestScope(this, uri, operation, requestAbort, timeout ?? receiveTimeout);
     try {
-      // `send` resolves when the response headers arrive, so this phase spans
-      // the connect *and* the server's think time. The transport bounds the
-      // connect to [connectTimeout] on its own; the server then gets the full
-      // [responseTimeout] to answer. Bounding the whole phase by the connect
-      // budget alone failed every query a large library needs more than 10 s
-      // for (#2581).
       final streamed = await _withAbortOnTimeout(
-        _client.send(request),
+        _sendFollowingRedirects(method, uri, headers, body, scope, requestAbort, abort),
         timeout ?? connectTimeout + responseTimeout,
         operation: '$operation ${uri.path} response',
         abort: requestAbort,
@@ -364,6 +367,77 @@ class MediaServerHttpClient {
       _activeAborts.remove(requestAbort);
     }
   }
+
+  // Match dart:io's automatic redirect methods. In particular, never
+  // replay a mutation or its body at a Location supplied by another host.
+  Future<http.StreamedResponse> _sendFollowingRedirects(
+    String method,
+    Uri uri,
+    Map<String, String>? headers,
+    Object? body,
+    _RequestScope scope,
+    AbortController owned,
+    AbortController? external,
+  ) async {
+    final trigger = _abortTrigger(owned, external);
+    final admit = admitEndpoint;
+    final boundBase = baseUrl.isEmpty ? null : Uri.parse(baseUrl);
+    final basePath = boundBase?.path.replaceFirst(RegExp(r'/+$'), '');
+    final targetsServer =
+        boundBase == null ||
+        (uri.origin == boundBase.origin && (uri.path == basePath || uri.path.startsWith('$basePath/')));
+    final hopHeaders = <String, String>{...defaultHeaders, ...?headers};
+    if (!targetsServer && !additionalCredentialTargets.contains(uri)) {
+      hopHeaders.removeWhere((key, _) => _credentialHeaders.contains(key.toLowerCase()));
+    }
+    if (admit != null && targetsServer) {
+      final admissionAbort = AbortController();
+      unawaited(trigger.then((_) => admissionAbort.abort()));
+      await admit(baseUrl, admissionAbort);
+    }
+    for (var redirects = 0; ; redirects++) {
+      owned.throwIfAborted();
+      external?.throwIfAborted();
+      final request = http.AbortableRequest(method, uri, abortTrigger: trigger)..followRedirects = false;
+      request.headers.addAll(hopHeaders);
+      _setBody(request, body);
+      final response = await _client.send(request);
+      final status = response.statusCode;
+      final location = _headerValue(response.headers, 'location');
+      final readRedirect = (method == 'GET' || method == 'HEAD') && const {301, 302, 303, 307, 308}.contains(status);
+      final postToGet = method == 'POST' && status == 303;
+      if (location == null || (!readRedirect && !postToGet)) {
+        scope.effectiveUri = uri;
+        return response;
+      }
+
+      await response.stream.drain<void>();
+      if (redirects >= request.maxRedirects) throw const FormatException('Too many HTTP redirects');
+      final next = uri.resolve(location);
+      if ((next.scheme != 'http' && next.scheme != 'https') || next.host.isEmpty || next.userInfo.isNotEmpty) {
+        throw const FormatException('Invalid HTTP redirect target');
+      }
+      if (next.origin != uri.origin) {
+        hopHeaders.removeWhere((key, _) => _credentialHeaders.contains(key.toLowerCase()));
+      }
+      if (postToGet) method = 'GET';
+      body = null;
+      hopHeaders.removeWhere((key, _) => const {'content-length', 'content-type', 'host'}.contains(key.toLowerCase()));
+      uri = next;
+    }
+  }
+
+  static const _credentialHeaders = {
+    'authorization',
+    'proxy-authorization',
+    'cookie',
+    'x-plex-token',
+    'x-emby-token',
+    'x-emby-authorization',
+    'x-mediabrowser-token',
+    'x-mediabrowser-authorization',
+    'x-api-key',
+  };
 
   void _abortActiveRequests() {
     for (final abort in _activeAborts.toList()) {
@@ -500,6 +574,7 @@ class _RequestScope {
 
   final MediaServerHttpClient _owner;
   final Uri uri;
+  late Uri effectiveUri;
   final String _operation;
   final AbortController _abort;
   final Duration _receiveTimeout;

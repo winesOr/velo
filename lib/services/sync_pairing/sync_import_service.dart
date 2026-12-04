@@ -40,26 +40,39 @@ class SyncImportService {
     if (payload.connections.isEmpty) {
       throw const FormatException('No media server connections were included');
     }
-    for (final connection in payload.connections) {
-      await connections.upsert(connection);
-    }
-
-    for (final profile in payload.profiles) {
-      if (!profile.isPlexHome) {
-        await profiles.upsert(profile.toProfile());
+    final byId = {for (final connection in payload.connections) connection.id: connection};
+    final bindings = payload.profileConnections.where((pc) => byId.containsKey(pc.connectionId)).toList()
+      ..sort((a, b) {
+        if (a.isDefault != b.isDefault) return a.isDefault ? -1 : 1;
+        return a.connectionId.compareTo(b.connectionId);
+      });
+    await connections.identityTransaction(() async {
+      for (final connection in payload.connections) {
+        await connections.upsert(connection);
       }
-    }
+      for (final profile in payload.profiles) {
+        if (!profile.isPlexHome) await profiles.upsert(profile.toProfile());
+      }
+      // Older senders omit selections. An existing TV selection survives;
+      // newly imported groups start on their default, then lowest stable id.
+      final selected = <(String, String, String)>{};
+      for (final pc in bindings) {
+        await profileConnections.upsert(pc, makeDefault: pc.isDefault);
+        if (pc.isSelectedForServer) {
+          final connection = byId[pc.connectionId];
+          if (connection is! JellyfinConnection ||
+              !selected.add((pc.profileId, connection.kind.id, connection.serverMachineId))) {
+            throw const FormatException('Invalid MediaBrowser server selection in sync payload');
+          }
+          await profileConnections.selectMediaBrowserAccount(pc.profileId, pc.connectionId);
+        }
+      }
+    });
 
     for (final entry in payload.plexHomeUsers.entries) {
       await storage.savePlexHomeUsersCache(entry.key, entry.value.map((user) => user.toJson()).toList());
     }
     if (payload.plexHomeUsers.isNotEmpty) await plexHome.reloadFromStorage();
-
-    final connectionIds = payload.connections.map((connection) => connection.id).toSet();
-    for (final pc in payload.profileConnections) {
-      if (!connectionIds.contains(pc.connectionId)) continue;
-      await profileConnections.upsert(pc, makeDefault: pc.isDefault);
-    }
 
     final activeId = payload.activeProfileId;
     final importedProfileIds = payload.profiles.map((profile) => profile.id).toSet();

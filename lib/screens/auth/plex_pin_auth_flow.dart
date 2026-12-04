@@ -142,6 +142,7 @@ class _PlexPinAuthFlowState extends State<PlexPinAuthFlow> {
         } catch (_) {
           // Chrome Custom Tabs may not be available — fall back to default
           // external browser.
+          if (!_isCurrentAttempt(attemptId)) return;
           await launchUrl(uri, mode: LaunchMode.externalApplication);
         }
       }
@@ -200,9 +201,9 @@ class _PlexPinAuthFlowState extends State<PlexPinAuthFlow> {
 
   void _retry() {
     final useQr = _useQr;
-    _attemptId++;
+    final retryId = ++_attemptId;
     Future.delayed(const Duration(milliseconds: 100), () {
-      if (mounted) unawaited(_start(useQr: useQr));
+      if (_isCurrentAttempt(retryId)) unawaited(_start(useQr: useQr));
     });
   }
 

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -49,6 +50,47 @@ void main() {
       p.dispose();
     });
 
+    for (final action in ['stop', 'dispose', 'session change', 'external cancellation']) {
+      test('late host creation after $action cannot publish a session or start discovery', () async {
+        final gate = Completer<void>();
+        final host = _FakeCompanionRemotePeerService(createGate: gate);
+        final discovery = _FakeLanDiscoveryService();
+        final harness = await _RemoteHarness.create(
+          _FakePeerFactory([host]).call,
+          discoveryServiceFactory: () => discovery,
+        );
+        addTearDown(harness.close);
+        var current = true;
+        final starting = harness.provider.startHostServer(
+          checkCurrent: () {
+            if (!current) throw StateError('Cancelled by caller');
+          },
+        );
+        await host.createStarted.future;
+        Future<void>? stopping;
+        if (action == 'stop') {
+          stopping = harness.provider.stopHostServer();
+        } else if (action == 'dispose') {
+          harness.provider.dispose();
+        } else if (action == 'session change') {
+          stopping = harness.provider.leaveSession();
+        } else {
+          current = false;
+        }
+        gate.complete();
+        if (action == 'external cancellation') {
+          await expectLater(starting, throwsStateError);
+        } else {
+          await starting;
+        }
+        await stopping;
+        expect(host.disposeCalls, 1);
+        expect(host.isServerRunning, isFalse);
+        expect(discovery.isBroadcasting, isFalse);
+        expect(harness.provider.session, isNull);
+        expect(harness.provider.hostServerAddresses, isEmpty);
+      });
+    }
     test('host listen addresses are exposed while running and cleared on stop', () async {
       final host = _FakeCompanionRemotePeerService();
       final harness = await _RemoteHarness.create(
@@ -67,7 +109,7 @@ void main() {
   });
 
   group('CompanionRemoteProvider — live host identity refresh', () {
-    test('a refresh still rebuilding when the provider is disposed does not restart the host', () async {
+    Future<void> disposeDuringRefresh({required bool afterRebuild}) async {
       final stack = await ProfileStack.create();
       addTearDown(stack.dispose);
       final first = _localProfile('profile-a');
@@ -85,13 +127,16 @@ void main() {
 
       final disconnectGate = Completer<void>();
       final host = _FakeCompanionRemotePeerService(disconnectGate: disconnectGate);
-      final peers = _FakePeerFactory([host, _FakeCompanionRemotePeerService()]);
+      final createGate = Completer<void>();
+      final replacement = _FakeCompanionRemotePeerService(createGate: createGate);
+      final peers = _FakePeerFactory([host, replacement]);
       final provider = CompanionRemoteProvider.forTesting(
         peerServiceFactory: peers.call,
         discoveryServiceFactory: _FakeLanDiscoveryService.new,
       );
       addTearDown(() {
         if (!disconnectGate.isCompleted) disconnectGate.complete();
+        if (!createGate.isCompleted) createGate.complete();
         if (!provider.isDisposed) provider.dispose();
       });
       expect(
@@ -118,13 +163,31 @@ void main() {
       // down to rebuild, and the provider is disposed while it does.
       expect(await stack.active.activate(second), isTrue);
       await host.disconnectStarted.future;
-      provider.dispose();
-      disconnectGate.complete();
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-
-      expect(peers.created, 1);
+      if (afterRebuild) {
+        disconnectGate.complete();
+        await replacement.createStarted.future;
+        provider.dispose();
+        createGate.complete();
+        await replacement.disconnectStarted.future;
+      } else {
+        provider.dispose();
+        disconnectGate.complete();
+      }
+      // Queue behind the host refresh, so every assertion follows its cleanup.
+      await provider.startHostServer();
+      expect(peers.created, afterRebuild ? 2 : 1);
+      expect(replacement.isServerRunning, isFalse);
       expect(provider.isHostServerRunning, isFalse);
-    });
+    }
+
+    test(
+      'disposing during crypto rebuild cancels a scheduled restart',
+      () => disposeDuringRefresh(afterRebuild: false),
+    );
+    test(
+      'disposing during the automatic host restart retires the late peer',
+      () => disposeDuringRefresh(afterRebuild: true),
+    );
   });
 
   group('CompanionRemoteProvider — host player state', () {
@@ -661,18 +724,69 @@ void main() {
   });
 
   group('CompanionRemoteProvider — crypto identity', () {
-    test('Jellyfin remote secret is stable across tokens for the same server user', () async {
+    test('MediaBrowser automatic pairing binds credentials to the server and user', () async {
       final auth = RemoteAuthService.instance;
-      auth.clearCache();
+      Future<List<int>> derive(String token, {String machine = 'server', String user = 'user'}) =>
+          auth.deriveJellyfinSecret(serverMachineId: machine, userId: user, secret: token);
+      final secret = await derive('token-a');
+      expect(await derive('token-a', machine: 'SERVER'), secret);
+      expect(await derive('token-b'), isNot(secret));
+      expect(await derive('token-a', user: 'other'), isNot(secret));
+      await expectLater(derive(''), throwsArgumentError);
+    });
 
-      final tokenA = await auth.deriveJellyfinSecret(serverMachineId: 'machine-a', userId: 'user-a');
-      final tokenAAgain = await auth.deriveJellyfinSecret(serverMachineId: 'machine-a', userId: 'user-a');
-      final tokenB = await auth.deriveJellyfinSecret(serverMachineId: 'machine-a', userId: 'user-a');
-      final otherUser = await auth.deriveJellyfinSecret(serverMachineId: 'machine-a', userId: 'user-b');
+    test('an invitation pairs separate device logins without putting its secret on the socket URL', () async {
+      final stack = await ProfileStack.create();
+      addTearDown(stack.dispose);
+      final profile = _localProfile('local');
+      final connection = _jellyfinConnection('a');
+      await stack.connections.upsert(connection);
+      await stack.profiles.upsert(profile);
+      await stack.profileConnections.upsert(
+        ProfileConnection(profileId: profile.id, connectionId: connection.id, userIdentifier: connection.userId),
+      );
+      await stack.storage.setActiveProfileId(profile.id);
+      final hostPeer = _FakeCompanionRemotePeerService();
+      final remotePeer = _FakeCompanionRemotePeerService();
+      Future<CompanionRemoteProvider> makeProvider(_FakeCompanionRemotePeerService peer) async {
+        final provider = CompanionRemoteProvider.forTesting(
+          peerServiceFactory: () => peer,
+          discoveryServiceFactory: _FakeLanDiscoveryService.new,
+        );
+        addTearDown(provider.dispose);
+        await provider.ensureCryptoReady(
+          null,
+          connections: stack.connections,
+          activeProfile: stack.active,
+          profileConnections: stack.profileConnections,
+        );
+        return provider;
+      }
 
-      expect(tokenAAgain, tokenA);
-      expect(tokenB, tokenA);
-      expect(otherUser, isNot(tokenA));
+      final host = await makeProvider(hostPeer);
+      await host.startHostServer();
+      final invitation = host.manualPairingAddresses.single;
+      expect(invitation, startsWith('${host.hostServerAddresses.single}#'));
+      await stack.connections.upsert(connection.copyWith(accessToken: 'independent-login', deviceId: 'other-device'));
+      final phone = await makeProvider(remotePeer);
+      await phone.connectToManualHost(invitation);
+      expect(remotePeer.joinAddress, host.hostServerAddresses.single);
+      expect(remotePeer.contexts.last.id, isNot(hostPeer.contexts.first.id));
+      expect(remotePeer.contexts.first.homeSecret, hostPeer.contexts.last.homeSecret);
+
+      final tvSocket = CompanionRemotePeerService.forTesting();
+      final phoneSocket = CompanionRemotePeerService.forTesting();
+      addTearDown(tvSocket.dispose);
+      addTearDown(phoneSocket.dispose);
+      final listener = await tvSocket.createSessionForContexts('TV', 'test', hostPeer.contexts);
+      await HttpOverrides.runWithHttpOverrides(
+        () => phoneSocket.joinSessionWithContexts('Phone', 'test', '127.0.0.1:${listener.port}', remotePeer.contexts),
+        _LoopbackHttpOverrides(),
+      );
+      expect(tvSocket.selectedAuthContextId, hostPeer.contexts.last.id);
+      expect(phoneSocket.selectedAuthContextId, tvSocket.selectedAuthContextId);
+      await host.stopHostServer();
+      expect(host.manualPairingAddresses, isEmpty);
     });
 
     test('ensureCryptoReady rebuilds when the active profile/account changes', () async {
@@ -947,7 +1061,10 @@ class _FakePeerFactory {
 }
 
 class _FakeCompanionRemotePeerService extends CompanionRemotePeerService {
-  _FakeCompanionRemotePeerService({this.joinGate, this.disconnectGate, this.joinError});
+  _FakeCompanionRemotePeerService({this.joinGate, this.disconnectGate, this.joinError, this.createGate});
+
+  final Completer<void>? createGate;
+  final createStarted = Completer<void>();
 
   final Completer<void>? joinGate;
   final Completer<void>? disconnectGate;
@@ -955,6 +1072,8 @@ class _FakeCompanionRemotePeerService extends CompanionRemotePeerService {
   final Completer<void> joinStarted = Completer<void>();
   final Completer<void> disconnectStarted = Completer<void>();
   final List<RemoteCommand> sentCommands = [];
+  List<RemoteAuthContext> contexts = [];
+  String? joinAddress;
 
   final StreamController<RemoteCommand> _commands = StreamController<RemoteCommand>.broadcast(sync: true);
   final StreamController<RemoteDevice> _connected = StreamController<RemoteDevice>.broadcast(sync: true);
@@ -1004,6 +1123,9 @@ class _FakeCompanionRemotePeerService extends CompanionRemotePeerService {
     String platform,
     List<RemoteAuthContext> authContexts,
   ) async {
+    contexts = authContexts;
+    if (!createStarted.isCompleted) createStarted.complete();
+    await createGate?.future;
     _serverRunning = true;
     return (addresses: const ['127.0.0.1:48634'], port: 48634);
   }
@@ -1017,6 +1139,8 @@ class _FakeCompanionRemotePeerService extends CompanionRemotePeerService {
     String? authContextId,
     String expectedHostClientId = '',
   }) async {
+    contexts = authContexts;
+    joinAddress = hostAddress;
     if (!joinStarted.isCompleted) joinStarted.complete();
     final gate = joinGate;
     if (gate != null) await gate.future;
@@ -1128,6 +1252,7 @@ class _FakeLanDiscoveryService extends LanDiscoveryService {
     required String platform,
     required int wsPort,
     required List<String> ips,
+    void Function()? checkCurrent,
   }) async {
     _broadcasting = true;
   }
@@ -1194,3 +1319,6 @@ class _RemoteHarness {
     await stack.dispose();
   }
 }
+
+// Use dart:io for the loopback WebSocket in this widget-bound test suite.
+class _LoopbackHttpOverrides extends HttpOverrides {}

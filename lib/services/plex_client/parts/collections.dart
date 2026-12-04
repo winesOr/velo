@@ -37,8 +37,10 @@ mixin _PlexCollectionMethods on _PlexClientInternals {
     AbortController? abort,
     String? librarySectionID,
     String? librarySectionTitle,
+    required _PlexRequestContext context,
   }) => _fetchPaginatedList(
     '/library/collections/$collectionId/children',
+    context: context,
     start: start,
     size: size,
     abort: abort,
@@ -79,7 +81,9 @@ mixin _PlexCollectionMethods on _PlexClientInternals {
     AbortController? abort,
     String? libraryId,
     String? libraryTitle,
+    _PlexRequestContext? requestContext,
   }) async {
+    final context = requestContext ?? _captureRequestContext();
     final offset = start ?? 0;
     final items = <PlexMetadataDto>[];
     int totalSize;
@@ -87,6 +91,7 @@ mixin _PlexCollectionMethods on _PlexClientInternals {
       final remaining = size == null ? _collectionChildrenMaxPageSize : size - items.length;
       final result = await _getCollectionItems(
         collectionId,
+        context: context,
         start: offset + items.length,
         size: remaining.clamp(0, _collectionChildrenMaxPageSize),
         abort: abort,
@@ -98,6 +103,7 @@ mixin _PlexCollectionMethods on _PlexClientInternals {
       if (result.items.isEmpty || offset + items.length >= totalSize) break;
       if (size != null && items.length >= size) break;
     }
+    ensureAuthenticationSession(context.session);
     return LibraryPage<MediaItem>(
       items: items.map(PlexMappers.mediaItem).toList(),
       totalCount: totalSize,
@@ -127,6 +133,7 @@ mixin _PlexCollectionMethods on _PlexClientInternals {
   /// release and alphabetical order follow from the members' own fields.
   @override
   Future<List<CollectionMembership>> fetchCollectionMemberships(Set<String> itemIds, {AbortController? abort}) async {
+    final context = _captureRequestContext();
     final ids = itemIds.toList()..sort();
     final membersByTag = <int, List<Map<String, dynamic>>>{};
     final tagsByLibrary = <String, Set<int>>{};
@@ -135,6 +142,7 @@ mixin _PlexCollectionMethods on _PlexClientInternals {
       final chunk = ids.sublist(start, end);
       final response = await _getWithFailover(
         '/library/metadata/${chunk.join(',')}',
+        context: context,
         queryParameters: _buildPaginationParams(0, chunk.length),
         abort: abort,
       );
@@ -156,7 +164,7 @@ mixin _PlexCollectionMethods on _PlexClientInternals {
 
     final memberships = <CollectionMembership>[];
     for (final MapEntry(key: libraryId, value: tagIds) in tagsByLibrary.entries) {
-      for (final json in await _libraryCollectionsJson(libraryId, abort: abort)) {
+      for (final json in await _libraryCollectionsJson(libraryId, context: context, abort: abort)) {
         final tagId = flexibleInt(json['index']);
         if (tagId == null || !tagIds.contains(tagId)) continue;
         if (flexibleBool(json['smart']) || json['collectionMode']?.toString() == _collectionModeHidden) continue;
@@ -167,20 +175,27 @@ mixin _PlexCollectionMethods on _PlexClientInternals {
           collection.id,
           json['collectionSort']?.toString(),
           membersByTag[tagId]!,
+          context: context,
           abort: abort,
         );
         memberships.add((collection: collection, memberIds: memberIds));
       }
     }
+    ensureAuthenticationSession(context.session);
     return memberships;
   }
 
   /// Every raw collection row of [libraryId], smart and hidden ones included.
-  Future<List<Map<String, dynamic>>> _libraryCollectionsJson(String libraryId, {AbortController? abort}) async {
+  Future<List<Map<String, dynamic>>> _libraryCollectionsJson(
+    String libraryId, {
+    required _PlexRequestContext context,
+    AbortController? abort,
+  }) async {
     final collections = <Map<String, dynamic>>[];
     while (true) {
       final response = await _getWithFailover(
         '/library/sections/$libraryId/collections',
+        context: context,
         queryParameters: _buildPaginationParams(collections.length, _membershipCollectionsPageSize),
         abort: abort,
       );
@@ -198,17 +213,14 @@ mixin _PlexCollectionMethods on _PlexClientInternals {
     String collectionId,
     String? sort,
     List<Map<String, dynamic>> members, {
+    required _PlexRequestContext context,
     AbortController? abort,
   }) async {
     if (sort == _collectionSortCustom) {
       final memberIds = {for (final member in members) member['ratingKey'].toString()};
-      final children = await drainPages(
-        (start, size) => fetchCollectionPage(collectionId, start: start, size: size, abort: abort),
-        pageSize: _collectionChildrenMaxPageSize,
-        abort: abort,
-      );
+      final page = await fetchCollectionPage(collectionId, abort: abort, requestContext: context);
       return [
-        for (final child in children)
+        for (final child in page.items)
           if (memberIds.remove(child.id)) child.id,
       ];
     }

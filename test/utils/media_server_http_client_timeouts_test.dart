@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -107,6 +108,37 @@ void main() {
       expect(answer?.statusCode, 200);
       client.close();
     });
+  });
+
+  test('failed artwork download bounds error-body cancellation and preserves the HTTP status', () async {
+    final cleanup = Completer<void>();
+    final body = StreamController<List<int>>(onCancel: () => cleanup.future);
+    addTearDown(() async {
+      cleanup.complete();
+      await body.close();
+    });
+    final dir = await Directory.systemTemp.createTemp('velo-http-download');
+    addTearDown(() => dir.delete(recursive: true));
+    final target = File('${dir.path}/artwork');
+    await target.writeAsString('previous');
+    final partial = await File('${target.path}.download').writeAsString('partial');
+    final client = MediaServerHttpClient(
+      baseUrl: 'https://example.test',
+      client: MockClient.streaming((_, _) async => http.StreamedResponse(body.stream, 403)),
+      receiveTimeout: const Duration(milliseconds: 20),
+    );
+    addTearDown(client.close);
+    await expectLater(
+      client.downloadFile('/image', target.path).timeout(const Duration(seconds: 3)),
+      throwsA(
+        isA<MediaServerHttpException>()
+            .having((e) => e.statusCode, 'status', 403)
+            .having((e) => e.requestUri?.path, 'resource', '/image'),
+      ),
+    );
+    expect(body.hasListener, isFalse);
+    expect(await target.readAsString(), 'previous');
+    expect(await partial.exists(), isFalse);
   });
 
   test('a per-request timeout still bounds the whole wait for headers', () {

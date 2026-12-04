@@ -576,6 +576,37 @@ void main() {
       await expectLater(task.socket, throwsA(anyOf(isA<TlsException>(), isA<SocketException>())));
     });
 
+    for (final stalls in [false, true]) {
+      test('IPv4 wins when IPv6 TLS ${stalls ? 'stalls' : 'fails'}', () async {
+        final (ipv6, peer6) = await connectedPair();
+        final (ipv4, _) = await connectedPair();
+        final lateHandshake = Completer<Socket>();
+        final peer6Closed = peer6.drain<void>();
+        final order = <Socket>[];
+        final task = startHappyEyeballsConnect(
+          'dual.test',
+          443,
+          secure: true,
+          attemptDelay: stalls ? Duration.zero : const Duration(days: 1),
+          lookup: resolved([v6, v4]),
+          connect: (address, _) async => ConnectionTask.fromSocket(Future.value(address == v6 ? ipv6 : ipv4), () {}),
+          upgrade: (socket, host) async {
+            order.add(socket);
+            expect(host, 'dual.test');
+            if (socket == ipv6) {
+              if (stalls) return lateHandshake.future;
+              throw const HandshakeException('IPv6 TLS unavailable');
+            }
+            return socket;
+          },
+        );
+        expect(await task.socket, same(ipv4));
+        expect(order, [ipv6, ipv4]);
+        if (stalls) lateHandshake.complete(ipv6);
+        await peer6Closed;
+      });
+    }
+
     test('cancel after delivery leaves the delivered socket alone', () async {
       final task = startHappyEyeballsConnect(InternetAddress.loopbackIPv4.address, server.port);
       final delivered = await task.socket;
@@ -618,8 +649,10 @@ void main() {
       await peerClosed;
     });
 
-    test('cancel during the handshake destroys the socket it yields late', () async {
+    test('cancel discards the pending transport and any socket yielded late', () async {
       final handshake = Completer<Socket>();
+      final (lateSocket, latePeer) = await connectedPair();
+      final latePeerClosed = latePeer.drain<void>();
       Socket? raw;
       final task = startHappyEyeballsConnect(
         InternetAddress.loopbackIPv4.address,
@@ -638,12 +671,9 @@ void main() {
       task.cancel();
       task.cancel();
       await result;
-      // The handshake owns the transport until it settles.
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(peerClosed, isFalse);
-
-      handshake.complete(raw);
       await _waitFor(() => peerClosed);
+      handshake.complete(lateSocket);
+      await latePeerClosed;
     });
 
     test('a handshake failure after cancel is consumed', () async {
@@ -665,6 +695,33 @@ void main() {
   });
 
   group('happyEyeballsConnectionFactory', () {
+    test('HttpClient timeout bounds a stalled native TLS handshake', () async {
+      final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final accepted = Completer<Socket>();
+      final hello = Completer<void>();
+      final listener = server.listen((socket) {
+        accepted.complete(socket);
+        socket.listen((_) {
+          if (!hello.isCompleted) hello.complete();
+        });
+      });
+      addTearDown(() async {
+        if (accepted.isCompleted) (await accepted.future).destroy();
+        await listener.cancel();
+        await server.close();
+      });
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(milliseconds: 500)
+        ..connectionFactory = happyEyeballsConnectionFactory;
+      addTearDown(() => client.close(force: true));
+      final request = expectLater(
+        client.getUrl(Uri.parse('https://127.0.0.1:${server.port}/')),
+        throwsA(isA<SocketException>()),
+      );
+      await hello.future.timeout(const Duration(seconds: 3));
+      await request.timeout(const Duration(seconds: 3));
+    });
+
     test('bounds the lookup by HttpClient.connectionTimeout', () async {
       final client = HttpClient()
         ..connectionTimeout = const Duration(milliseconds: 100)

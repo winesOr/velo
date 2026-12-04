@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../../connection/connection.dart';
 import '../../connection/connection_registry.dart';
 import '../../connection/plex_account_setup.dart';
+import '../../database/app_database.dart';
 import '../../focus/focusable_button.dart';
 import '../../i18n/strings.g.dart';
 import '../../profiles/active_profile_binder.dart';
@@ -41,7 +42,10 @@ class AddPlexAccountScreen extends StatefulWidget {
   /// profile access to one of them.
   final Profile? targetProfile;
 
-  const AddPlexAccountScreen({super.key, this.targetProfile});
+  @visibleForTesting
+  final Future<PlexAccountRegistration> Function(String token)? registerAccount;
+
+  const AddPlexAccountScreen({super.key, this.targetProfile, this.registerAccount});
 
   @override
   State<AddPlexAccountScreen> createState() => _AddPlexAccountScreenState();
@@ -59,6 +63,7 @@ class _AddPlexAccountScreenState extends State<AddPlexAccountScreen> with AsyncF
         final plexHome = context.read<PlexHomeService>();
         final storage = context.read<StorageService>();
         final target = widget.targetProfile;
+        final db = target == null ? null : context.read<AppDatabase>();
 
         // Shared token→connection pipeline: identity resolution, dedup of a
         // legacy client-id-keyed row, registry upsert, and the home-user
@@ -67,38 +72,44 @@ class _AddPlexAccountScreenState extends State<AddPlexAccountScreen> with AsyncF
         // deliberately left to ActiveProfileBinder below (global reauth) or
         // the borrow flow (profile-scoped add) so we never put the raw
         // account token into the active runtime session.
-        final registration = await registerPlexAccountFromToken(
-          token: token,
-          connections: connRegistry,
-          profileConnections: pcRegistry,
-          storage: storage,
-          plexHome: plexHome,
-        );
+        final registration =
+            await (widget.registerAccount?.call(token) ??
+                registerPlexAccountFromToken(
+                  token: token,
+                  connections: connRegistry,
+                  profileConnections: pcRegistry,
+                  storage: storage,
+                  plexHome: plexHome,
+                ));
         final connection = registration.connection;
 
-        if (!mounted) return false;
         if (target != null) {
-          final borrowed = await Navigator.of(context).push<bool>(
-            MaterialPageRoute(builder: (_) => BorrowConnectionScreen(targetProfile: target, popOnSuccess: true)),
-          );
-          if (borrowed != true) {
-            // The user backed out of picking a home user — a cancel, not an
-            // error. If this flow created the account solely to attach it
-            // to the profile, remove it again so a cancelled attach doesn't
-            // leave a global account behind.
-            if (!registration.existedBefore) {
-              await ProfileConnectionCleanup(
-                profileConnections: pcRegistry,
-                connections: connRegistry,
-                storage: storage,
-              ).removePlexAccountConnection(connection);
-            }
-            if (mounted) Navigator.of(context).pop(false);
-            return true;
+          final borrowed =
+              mounted &&
+              await Navigator.of(context).push<bool>(
+                    MaterialPageRoute(
+                      builder: (_) => BorrowConnectionScreen(targetProfile: target, popOnSuccess: true),
+                    ),
+                  ) ==
+                  true;
+          if (!borrowed && !registration.existedBefore && db != null) {
+            // Route dismissal before registration finishes is also a cancelled
+            // attach. Check and remove together so a concurrent borrower wins.
+            await db.runIdentityMutation(
+              () => db.transaction(() async {
+                if ((await pcRegistry.listForConnection(connection.id)).isNotEmpty) return;
+                await ProfileConnectionCleanup(
+                  profileConnections: pcRegistry,
+                  connections: connRegistry,
+                  storage: storage,
+                ).removePlexAccountConnection(connection);
+              }),
+            );
           }
-          if (mounted) Navigator.of(context).pop(true);
-          return true;
+          if (mounted) Navigator.of(context).pop(borrowed);
+          return borrowed;
         }
+        if (!mounted) return false;
         await _rebindActiveIfUses(connection.id);
         if (!mounted) return false;
         Navigator.of(context).pop(true);

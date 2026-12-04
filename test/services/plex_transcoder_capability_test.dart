@@ -51,12 +51,37 @@ void main() {
       final result = await PlexClient.testConnectionWithLatency(
         _serverBaseUrl(server),
         'token',
+        expectedMachineId: 'server-id',
         timeout: const Duration(seconds: 2),
         clientIdentifier: 'client-id',
       );
 
       expect(result.success, isTrue);
       expect(result.transcoderVideo, isNull);
+    });
+
+    test('mismatched public identity prevents authenticated latency probes', () async {
+      final requests = <String>[];
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) async {
+        requests.add(request.uri.path);
+        expect(request.headers.value('X-Plex-Token'), isNull);
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(
+          jsonEncode({
+            'MediaContainer': {'machineIdentifier': 'other'},
+          }),
+        );
+        await request.response.close();
+      });
+      final result = await PlexClient.testConnectionWithAverageLatency(
+        _serverBaseUrl(server),
+        'token',
+        expectedMachineId: 'server-id',
+      );
+      expect(result.success, isFalse);
+      expect(requests, ['/identity']);
     });
 
     test('connection probe preserves explicit transcoderVideo false', () async {
@@ -66,6 +91,7 @@ void main() {
       final result = await PlexClient.testConnectionWithLatency(
         _serverBaseUrl(server),
         'token',
+        expectedMachineId: 'server-id',
         timeout: const Duration(seconds: 2),
         clientIdentifier: 'client-id',
       );
@@ -93,6 +119,17 @@ PlexClient _makeClient(Map<String, dynamic> rootContainer) {
 Future<HttpServer> _startRootServer(Map<String, dynamic> rootContainer) async {
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
   server.listen((request) async {
+    if (request.uri.path == '/identity') {
+      expect(request.headers.value('X-Plex-Token'), isNull);
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(
+        jsonEncode({
+          'MediaContainer': {'machineIdentifier': 'server-id'},
+        }),
+      );
+      await request.response.close();
+      return;
+    }
     if (request.uri.path != '/') {
       request.response.statusCode = HttpStatus.notFound;
       await request.response.close();
@@ -100,7 +137,12 @@ Future<HttpServer> _startRootServer(Map<String, dynamic> rootContainer) async {
     }
     request.response.statusCode = HttpStatus.ok;
     request.response.headers.contentType = ContentType.json;
-    request.response.write(jsonEncode({'MediaContainer': rootContainer}));
+    expect(request.headers.value('X-Plex-Token'), 'token');
+    request.response.write(
+      jsonEncode({
+        'MediaContainer': {'machineIdentifier': 'server-id', ...rootContainer},
+      }),
+    );
     await request.response.close();
   });
   return server;

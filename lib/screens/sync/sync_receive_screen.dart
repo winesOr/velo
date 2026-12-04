@@ -31,7 +31,10 @@ import '../../widgets/focused_scroll_scaffold.dart';
 
 /// TV-side screen that advertises a short-lived QR code for one phone handoff.
 class SyncReceiveScreen extends StatefulWidget {
-  const SyncReceiveScreen({super.key});
+  const SyncReceiveScreen({super.key, this.receiverFactory, this.reloadDanmaku});
+
+  final SyncReceiverServer Function(SyncImportService)? receiverFactory;
+  final Future<void> Function()? reloadDanmaku;
 
   @override
   State<SyncReceiveScreen> createState() => _SyncReceiveScreenState();
@@ -39,6 +42,7 @@ class SyncReceiveScreen extends StatefulWidget {
 
 class _SyncReceiveScreenState extends State<SyncReceiveScreen> {
   SyncReceiverServer? _receiver;
+  int _receiverGeneration = 0;
   StreamSubscription<SyncReceiverState>? _stateSubscription;
   SyncReceiverState? _state;
   String? _error;
@@ -54,12 +58,13 @@ class _SyncReceiveScreenState extends State<SyncReceiveScreen> {
   }
 
   Future<void> _startReceiver() async {
+    final generation = ++_receiverGeneration;
     final old = _receiver;
     if (old != null) {
       await _stateSubscription?.cancel();
       await old.dispose();
     }
-    if (!mounted) return;
+    if (!mounted || generation != _receiverGeneration) return;
     setState(() {
       _starting = true;
       _error = null;
@@ -68,31 +73,30 @@ class _SyncReceiveScreenState extends State<SyncReceiveScreen> {
     });
     try {
       final storage = context.read<StorageService>();
-      final receiver = SyncReceiverServer(
-        importer: SyncImportService(
-          connections: context.read<ConnectionRegistry>(),
-          profiles: context.read<ProfileRegistry>(),
-          profileConnections: context.read<ProfileConnectionRegistry>(),
-          plexHome: context.read<PlexHomeService>(),
-          storage: storage,
-          danmaku: DanmakuSettingsRepository(),
-        ),
+      final importer = SyncImportService(
+        connections: context.read<ConnectionRegistry>(),
+        profiles: context.read<ProfileRegistry>(),
+        profileConnections: context.read<ProfileConnectionRegistry>(),
+        plexHome: context.read<PlexHomeService>(),
+        storage: storage,
+        danmaku: DanmakuSettingsRepository(),
       );
+      final receiver = widget.receiverFactory?.call(importer) ?? SyncReceiverServer(importer: importer);
       _receiver = receiver;
       _stateSubscription = receiver.states.listen((next) {
-        if (!mounted) return;
+        if (!mounted || generation != _receiverGeneration) return;
         setState(() => _state = next);
         if (next.imported) unawaited(_prepareImportedSession());
       });
       final state = await receiver.start();
-      if (!mounted) return;
+      if (!mounted || generation != _receiverGeneration) return;
       setState(() {
         _state = state;
         _starting = false;
       });
     } catch (error, stackTrace) {
       appLogger.w('SyncReceive: failed to start receiver', error: error, stackTrace: stackTrace);
-      if (!mounted) return;
+      if (!mounted || generation != _receiverGeneration) return;
       setState(() {
         _starting = false;
         _error = error.toString();
@@ -112,11 +116,11 @@ class _SyncReceiveScreenState extends State<SyncReceiveScreen> {
         setState(() => _error = t.auth.syncNoProfile);
         return;
       }
-      context.read<ActiveProfileBinder>().start();
-      await activeProfiles.awaitBindingSettle();
+      await context.read<ActiveProfileBinder>().bindImportedSession();
       if (!mounted) return;
       // The live session may already hold the pre-sync source list.
-      await DanmakuSession.instance.reload();
+      await (widget.reloadDanmaku ?? DanmakuSession.instance.reload)();
+      if (!mounted) return;
       setState(() => _readyToContinue = true);
       FocusUtils.requestFocusAfterBuild(this, _doneFocusNode);
     } catch (error, stackTrace) {

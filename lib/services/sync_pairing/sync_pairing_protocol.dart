@@ -41,7 +41,7 @@ class SyncPairingUri {
     host: host,
     port: port,
     path: '/$syncPairingVersion',
-    queryParameters: {'key': publicKey, 'token': token, 'alg': syncPairingAlgorithm, 'host': hostId},
+    queryParameters: {'key': publicKey, 'token': token, 'alg': syncPairingAlgorithm, 'host': hostId, 'ack': '1'},
   );
 
   String encode() => toUri().toString();
@@ -66,6 +66,11 @@ class SyncPairingUri {
     }
     if (algorithm != syncPairingAlgorithm) {
       throw const FormatException('Unsupported Velo sync encryption');
+    }
+    // A legacy receiver would apply the import before returning its old,
+    // unverifiable receipt. Detect that before transferring credentials.
+    if (uri.queryParameters['ack'] != '1') {
+      throw const FormatException('TV does not support authenticated import receipts');
     }
     final publicKeyBytes = base64Url.decode(base64Url.normalize(publicKey));
     if (publicKeyBytes.length != 32) {
@@ -232,7 +237,7 @@ class SyncableDanmaku {
       } else {
         mergedSources[index] = source;
       }
-      if (previous != null && previous.baseUrl != source.baseUrl) {
+      if (previous?.baseUrl != source.baseUrl) {
         memories = Map.fromEntries(memories.entries.where((entry) => entry.value.sourceId != source.id));
       }
       final sourceCredentials = importedCredentials[source.id];
@@ -328,6 +333,7 @@ class SyncPayload {
           'userToken': pc.userToken,
           'userIdentifier': pc.userIdentifier,
           'isDefault': pc.isDefault,
+          'isSelectedForServer': pc.isSelectedForServer,
           'tokenAcquiredAt': pc.tokenAcquiredAt?.toUtc().toIso8601String(),
           'lastUsedAt': pc.lastUsedAt?.toUtc().toIso8601String(),
         },
@@ -395,6 +401,7 @@ class SyncPayload {
           userToken: map['userToken'] as String?,
           userIdentifier: map['userIdentifier'] as String? ?? '',
           isDefault: map['isDefault'] as bool? ?? false,
+          isSelectedForServer: map['isSelectedForServer'] as bool? ?? false,
           tokenAcquiredAt: DateTime.tryParse(map['tokenAcquiredAt'] as String? ?? ''),
           lastUsedAt: DateTime.tryParse(map['lastUsedAt'] as String? ?? ''),
         ),
@@ -550,8 +557,28 @@ class SyncPairingCrypto {
     required String hostId,
     required String publicKey,
     required SyncPayload payload,
-  }) async {
-    final box = await _aes.encrypt(utf8.encode(jsonEncode(payload.toJson())), secretKey: key);
+  }) => _sealJson(key, hostId, publicKey, payload.toJson());
+
+  static Future<SyncEnvelope> sealAck({
+    required SecretKey key,
+    required String hostId,
+    required String publicKey,
+    required SyncEnvelope request,
+  }) => _sealJson(key, hostId, publicKey, {
+    'format': 'velo-sync-ack',
+    'success': true,
+    'hostId': hostId,
+    'senderPublicKey': request.publicKey,
+    'requestNonce': request.nonce,
+  });
+
+  static Future<SyncEnvelope> _sealJson(
+    SecretKey key,
+    String hostId,
+    String publicKey,
+    Map<String, Object?> value,
+  ) async {
+    final box = await _aes.encrypt(utf8.encode(jsonEncode(value)), secretKey: key);
     return SyncEnvelope(
       hostId: hostId,
       publicKey: publicKey,
@@ -562,7 +589,29 @@ class SyncPairingCrypto {
     );
   }
 
-  static Future<SyncPayload> open({required SecretKey key, required SyncEnvelope envelope}) async {
+  static Future<SyncPayload> open({required SecretKey key, required SyncEnvelope envelope}) async =>
+      SyncPayload.fromJson(await _openJson(key, envelope));
+
+  static Future<void> verifyAck({
+    required SecretKey key,
+    required SyncPairingUri pairing,
+    required SyncEnvelope request,
+    required SyncEnvelope ack,
+  }) async {
+    if (ack.hostId != pairing.hostId || ack.publicKey != pairing.publicKey) {
+      throw const FormatException('Unexpected Velo sync responder');
+    }
+    final payload = await _openJson(key, ack);
+    if (payload['format'] != 'velo-sync-ack' ||
+        payload['success'] != true ||
+        payload['hostId'] != pairing.hostId ||
+        payload['senderPublicKey'] != request.publicKey ||
+        payload['requestNonce'] != request.nonce) {
+      throw const FormatException('Invalid Velo sync acknowledgement');
+    }
+  }
+
+  static Future<Map<String, dynamic>> _openJson(SecretKey key, SyncEnvelope envelope) async {
     final box = SecretBox(
       base64Url.decode(envelope.ciphertext),
       nonce: base64Url.decode(envelope.nonce),
@@ -571,7 +620,7 @@ class SyncPairingCrypto {
     final clear = await _aes.decrypt(box, secretKey: key);
     final json = jsonDecode(utf8.decode(clear));
     if (json is! Map) throw const FormatException('Invalid Velo sync payload');
-    return SyncPayload.fromJson(Map<String, dynamic>.from(json));
+    return Map<String, dynamic>.from(json);
   }
 }
 
@@ -590,6 +639,9 @@ class SyncPairingHttpClient {
     KeyPair? senderKeyPair,
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (hostId != pairing.hostId || (payload.hostId.isNotEmpty && payload.hostId != pairing.hostId)) {
+      throw const FormatException('Velo sync host mismatch');
+    }
     final keyPair = senderKeyPair ?? await SyncPairingCrypto.newKeyPair();
     final senderPublicKey = await SyncPairingCrypto.publicKeyBase64(keyPair);
     final key = await SyncPairingCrypto.deriveKey(
@@ -620,7 +672,16 @@ class SyncPairingHttpClient {
       }
       final decoded = jsonDecode(body);
       if (decoded is! Map) throw const FormatException('Invalid Velo sync response');
-      return SyncEnvelope.fromJson(Map<String, dynamic>.from(decoded));
+      final ack = SyncEnvelope.fromJson(Map<String, dynamic>.from(decoded));
+      final responseKey = await SyncPairingCrypto.deriveKey(
+        localKeyPair: keyPair,
+        remotePublicKey: pairing.publicKey,
+        token: pairing.token,
+        hostId: pairing.hostId,
+        direction: 'tv-to-phone',
+      );
+      await SyncPairingCrypto.verifyAck(key: responseKey, pairing: pairing, request: envelope, ack: ack);
+      return ack;
     } finally {
       keyPair.destroy();
       client.close(force: true);

@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/connection/connection.dart';
@@ -23,6 +25,10 @@ void main() {
 
       final decoded = SyncPairingUri.parse(original.encode());
 
+      final legacyQr = original.toUri().replace(
+        queryParameters: Map.of(original.toUri().queryParameters)..remove('ack'),
+      );
+      expect(() => SyncPairingUri.parse(legacyQr.toString()), throwsFormatException);
       expect(decoded.host, original.host);
       expect(decoded.port, original.port);
       expect(decoded.publicKey, original.publicKey);
@@ -85,6 +91,14 @@ void main() {
       final connection = decoded.connections.single as JellyfinConnection;
       expect(connection.dialect, MediaBrowserDialect.emby);
       expect(connection.kind.id, 'emby');
+      expect(decoded.profileConnections.single.isSelectedForServer, isTrue);
+    });
+
+    test('pre-selection senders keep the compatible TV protocol', () {
+      final json = _payload().toJson();
+      ((json['profileConnections'] as List).single as Map).remove('isSelectedForServer');
+      final decoded = SyncPayload.fromJson(json);
+      expect(decoded.profileConnections.single.isSelectedForServer, isFalse);
     });
 
     test('round-trips danmaku sources and their official credentials', () {
@@ -189,6 +203,60 @@ void main() {
       expect(opened.profileConnections.single.userToken, 'secret-token');
     });
 
+    for (final result in ['confirmed', 'missing success', 'different host', 'invalid mac', 'different request']) {
+      test('HTTP sender authenticates the TV import receipt: $result', () async {
+        final tv = await SyncPairingCrypto.newKeyPair();
+        addTearDown(tv.destroy);
+        final tvPublic = await SyncPairingCrypto.publicKeyBase64(tv);
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        final pairing = SyncPairingUri(
+          host: server.address.address,
+          port: server.port,
+          publicKey: tvPublic,
+          token: 'token',
+          hostId: 'tv-host',
+        );
+        final handled = Completer<void>();
+        server.listen((request) async {
+          final json = jsonDecode(await utf8.decoder.bind(request).join()) as Map<String, dynamic>;
+          final envelope = SyncEnvelope.fromJson(json);
+          final key = await SyncPairingCrypto.deriveKey(
+            localKeyPair: tv,
+            remotePublicKey: envelope.publicKey,
+            token: pairing.token,
+            hostId: pairing.hostId,
+            direction: 'tv-to-phone',
+          );
+          final receipt = result == 'missing success'
+              ? await SyncPairingCrypto.seal(key: key, hostId: pairing.hostId, publicKey: tvPublic, payload: _payload())
+              : await SyncPairingCrypto.sealAck(
+                  key: key,
+                  hostId: pairing.hostId,
+                  publicKey: tvPublic,
+                  request: result == 'different request'
+                      ? SyncEnvelope.fromJson({...json, 'nonce': 'different'})
+                      : envelope,
+                );
+          final body = receipt.toJson();
+          if (result == 'different host') body['hostId'] = 'some-other-host';
+          if (result == 'invalid mac') body['mac'] = base64UrlEncode(List<int>.filled(16, 0));
+          request.response
+            ..statusCode = 200
+            ..write(jsonEncode(body));
+          await request.response.close();
+          handled.complete();
+        });
+        final send = SyncPairingHttpClient.fetch(pairing: pairing, payload: _payload(), hostId: pairing.hostId);
+        if (result == 'confirmed') {
+          expect((await send).hostId, pairing.hostId);
+        } else {
+          await expectLater(send, throwsA(anything));
+        }
+        await handled.future;
+      });
+    }
+
     test('does not open with the opposite direction or wrong token', () async {
       final tv = await SyncPairingCrypto.newKeyPair();
       final phone = await SyncPairingCrypto.newKeyPair();
@@ -260,6 +328,7 @@ SyncPayload _payload({MediaBrowserDialect dialect = MediaBrowserDialect.jellyfin
         userToken: 'secret-token',
         userIdentifier: 'user-1',
         isDefault: true,
+        isSelectedForServer: true,
       ),
     ],
     plexHomeUsers: const {},

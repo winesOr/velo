@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:cryptography/cryptography.dart';
 
 import '../../utils/app_logger.dart';
+import '../../utils/serial_future_queue.dart';
 import 'sync_import_service.dart';
 import 'sync_pairing_protocol.dart';
 import 'sync_pairing_session.dart';
@@ -16,8 +17,16 @@ class SyncReceiverServer {
     required this.importer,
     this.port = syncPairingDefaultPort,
     this.lifetime = const Duration(minutes: 5),
-  });
+    Future<List<String>> Function()? lanAddresses,
+    Future<HttpServer> Function(int port)? bind,
+    Future<KeyPair> Function()? newKeyPair,
+  }) : _addresses = lanAddresses ?? _lanAddresses,
+       _bind = bind ?? ((port) => HttpServer.bind(InternetAddress.anyIPv4, port)),
+       _newKeyPair = newKeyPair ?? SyncPairingCrypto.newKeyPair;
 
+  final Future<List<String>> Function() _addresses;
+  final Future<HttpServer> Function(int) _bind;
+  final Future<KeyPair> Function() _newKeyPair;
   final SyncImportService importer;
   final int port;
   final Duration lifetime;
@@ -29,12 +38,15 @@ class SyncReceiverServer {
   String? _publicKey;
   String? _localAddress;
   int _actualPort = 0;
-  Future<void>? _startFuture;
-  StreamController<SyncReceiverState>? _stateController;
+  final _lifecycle = SerialFutureQueue();
+  int _generation = 0;
+  bool _disposed = false;
+  Future<SyncReceiverState>? _startFuture;
+  final _stateController = StreamController<SyncReceiverState>.broadcast();
   Timer? _expiryTimer;
   bool _imported = false;
 
-  Stream<SyncReceiverState> get states => (_stateController ??= StreamController<SyncReceiverState>.broadcast()).stream;
+  Stream<SyncReceiverState> get states => _stateController.stream;
 
   SyncReceiverState get state =>
       SyncReceiverState(pairing: pairing, localAddress: _localAddress, publicKey: _publicKey, imported: _imported);
@@ -58,54 +70,60 @@ class SyncReceiverServer {
 
   String? get hostId => _hostId;
 
-  Future<SyncReceiverState> start() async {
-    final pending = _startFuture;
-    if (pending != null) {
-      await pending;
-      return state;
-    }
-    final future = _start();
-    _startFuture = future;
-    try {
-      await future;
-      return state;
-    } catch (_) {
-      _startFuture = null;
-      rethrow;
-    }
+  Future<SyncReceiverState> start() {
+    if (_disposed) return Future.error(StateError('Sync receiver is disposed'));
+    final generation = _generation;
+    return _startFuture ??= _lifecycle.run(() async {
+      try {
+        if (generation == _generation) await _start(generation);
+        return state;
+      } catch (_) {
+        if (generation != _generation) return state;
+        _startFuture = null;
+        rethrow;
+      }
+    });
   }
 
-  Future<void> _start() async {
-    await stop();
-
-    final addresses = await _lanAddresses();
+  Future<void> _start(int generation) async {
+    final addresses = await _addresses();
+    if (generation != _generation) return;
     if (addresses.isEmpty) throw const SocketException('No LAN IPv4 address available');
     final localAddress = addresses.first;
-    final server = await HttpServer.bind(InternetAddress.anyIPv4, port, shared: false);
-    final session = SyncPairingSession(
-      token: SyncPairingSession.generateToken(),
-      expiresAt: DateTime.now().add(lifetime),
-    );
-    final hostId = _newHostId();
-    final keyPair = await SyncPairingCrypto.newKeyPair();
-    final publicKey = await SyncPairingCrypto.publicKeyBase64(keyPair);
-    _server = server;
-    _session = session;
-    _hostId = hostId;
-    _keyPair = keyPair;
-    _publicKey = publicKey;
-    _localAddress = localAddress;
-    _actualPort = server.port;
-    _imported = false;
-    _expiryTimer = Timer(lifetime, _expire);
-    server.listen(
-      _handleRequest,
-      onError: (Object error) {
-        appLogger.w('SyncReceiver: listener error', error: error);
-      },
-    );
-    _emit();
-    appLogger.i('SyncReceiver: listening on http://$localAddress:${server.port}');
+    final server = await _bind(port);
+    KeyPair? keyPair;
+    try {
+      if (generation != _generation) return;
+      keyPair = await _newKeyPair();
+      if (generation != _generation) return;
+      final publicKey = await SyncPairingCrypto.publicKeyBase64(keyPair);
+      if (generation != _generation) return;
+      final session = SyncPairingSession(
+        token: SyncPairingSession.generateToken(),
+        expiresAt: DateTime.now().add(lifetime),
+      );
+      final hostId = _newHostId();
+      server.listen(
+        _handleRequest,
+        onError: (Object error) => appLogger.w('SyncReceiver: listener error', error: error),
+      );
+      _session = session;
+      _hostId = hostId;
+      _keyPair = keyPair;
+      _publicKey = publicKey;
+      _localAddress = localAddress;
+      _actualPort = server.port;
+      _expiryTimer = Timer(lifetime, _expire);
+      _server = server;
+      _emit();
+      appLogger.i('SyncReceiver: listening on http://$localAddress:${server.port}');
+    } finally {
+      // Only a committed start transfers ownership of these resources.
+      if (!identical(server, _server)) {
+        keyPair?.destroy();
+        await server.close(force: true);
+      }
+    }
   }
 
   Future<void> _handleRequest(HttpRequest request) async {
@@ -155,7 +173,9 @@ class SyncReceiverServer {
         if (payload.hostId.isNotEmpty && payload.hostId != hostId) {
           throw const FormatException('Payload host mismatch');
         }
+        if (!identical(session, _session)) throw const FormatException('Sync session ended');
         await importer.apply(payload);
+        if (!identical(session, _session)) throw const FormatException('Sync session ended');
 
         final responseKey = await SyncPairingCrypto.deriveKey(
           localKeyPair: receiverKeyPair,
@@ -164,18 +184,11 @@ class SyncReceiverServer {
           hostId: hostId,
           direction: 'tv-to-phone',
         );
-        final ack = await SyncPairingCrypto.seal(
+        final ack = await SyncPairingCrypto.sealAck(
           key: responseKey,
           hostId: hostId,
           publicKey: _publicKey!,
-          payload: SyncPayload(
-            connections: const [],
-            profiles: const [],
-            profileConnections: const [],
-            plexHomeUsers: const {},
-            activeProfileId: null,
-            hostId: hostId,
-          ),
+          request: envelope,
         );
         response.statusCode = HttpStatus.ok;
         headersCommitted = true;
@@ -185,14 +198,17 @@ class SyncReceiverServer {
         // Notify the UI only after the phone has the authenticated ACK. The
         // receive screen intentionally stays mounted so the claimed token can
         // still answer a replay with 410 instead of closing the listener.
+        if (!identical(session, _session)) return;
         _imported = true;
         _expiryTimer?.cancel();
         _emit();
       } catch (error) {
         // A claimed token gets exactly one authenticated attempt. If the
         // ciphertext or payload is bad, never let the same QR be retried.
-        _imported = false;
-        _emit();
+        if (identical(session, _session)) {
+          _imported = false;
+          _emit();
+        }
         if (!headersCommitted) {
           response.statusCode = HttpStatus.badRequest;
           await response.close();
@@ -215,12 +231,12 @@ class SyncReceiverServer {
   }
 
   void _emit() {
-    final controller = _stateController;
-    if (controller == null || controller.isClosed) return;
-    controller.add(state);
+    if (!_disposed) _stateController.add(state);
   }
 
-  Future<void> stop() async {
+  Future<void> stop() {
+    _generation++;
+    _startFuture = null;
     _expiryTimer?.cancel();
     _expiryTimer = null;
     final server = _server;
@@ -233,15 +249,16 @@ class SyncReceiverServer {
     _localAddress = null;
     _actualPort = 0;
     _imported = false;
-    await server?.close(force: true);
-    _startFuture = null;
     _emit();
+    return _lifecycle.run(() async {
+      await server?.close(force: true);
+    });
   }
 
   Future<void> dispose() async {
+    _disposed = true;
     await stop();
-    await _stateController?.close();
-    _stateController = null;
+    await _stateController.close();
   }
 
   static Future<List<String>> _lanAddresses() async {

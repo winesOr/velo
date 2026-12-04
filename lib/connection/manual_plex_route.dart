@@ -1,9 +1,8 @@
-import 'package:xml/xml.dart';
-
 import '../exceptions/media_server_exceptions.dart';
 import '../services/plex_auth_service.dart';
 import '../utils/media_server_http_client.dart';
 import '../utils/media_server_timeouts.dart';
+import '../utils/plex_server_identity.dart';
 
 /// A manually selected endpoint bypasses Plex discovery/latency ordering.
 /// Fresh server objects still supply the active profile's scoped token.
@@ -32,19 +31,8 @@ class ManualPlexRoute extends PlexServer {
     void Function(bool)? onTranscoderCapability,
   }) async* {
     final http = MediaServerHttpClient(baseUrl: selectedUrl, defaultHeaders: const {'Accept': 'application/json'});
-    String? identity(MediaServerResponse response) {
-      final data = response.data;
-      if (data is Map && data['MediaContainer'] is Map) {
-        return (data['MediaContainer'] as Map)['machineIdentifier']?.toString();
-      }
-      return data is String ? XmlDocument.parse(data).rootElement.getAttribute('machineIdentifier') : null;
-    }
-
     try {
-      // Confirm the destination before forwarding the active profile's token.
-      final public = await http.get('/identity', timeout: MediaServerTimeouts.plexProbe);
-      throwIfHttpError(public);
-      if (identity(public) != this.clientIdentifier) {
+      if (!await verifyPublicPlexIdentity(http, this.clientIdentifier, timeout: MediaServerTimeouts.plexProbe)) {
         throw const MediaServerUrlException('Plex route identity mismatch');
       }
       final authenticated = await http.get(
@@ -53,7 +41,7 @@ class ManualPlexRoute extends PlexServer {
         timeout: MediaServerTimeouts.plexProbe,
       );
       throwIfHttpError(authenticated);
-      if (identity(authenticated) != this.clientIdentifier) {
+      if (!plexResponseMatchesServer(authenticated, this.clientIdentifier)) {
         throw const MediaServerUrlException('Plex route identity mismatch');
       }
     } finally {

@@ -63,6 +63,7 @@ import '../utils/device_identity.dart';
 import '../utils/failover_http_client.dart';
 import '../utils/app_logger.dart';
 import '../utils/media_server_retry.dart';
+import '../utils/plex_server_identity.dart';
 import '../utils/future_extensions.dart';
 import '../utils/media_server_timeouts.dart';
 import '../utils/active_client_scope.dart';
@@ -342,6 +343,7 @@ class _PlexMediaProviderState {
 /// per file. Members used by a single part stay declared in that part.
 mixin _PlexClientInternals on MediaServerCacheMixin {
   FailoverHttpClient get _http;
+  _PlexRequestContext _captureRequestContext();
 
   Future<MediaServerResponse> _getWithFailover(
     String path, {
@@ -352,6 +354,7 @@ mixin _PlexClientInternals on MediaServerCacheMixin {
     Duration? timeout,
     AbortController? abort,
     bool allowEndpointFailover = true,
+    _PlexRequestContext? context,
   });
 
   Future<MediaServerResponse> _postWithFailover(String path, {Map<String, dynamic>? queryParameters});
@@ -373,6 +376,7 @@ mixin _PlexClientInternals on MediaServerCacheMixin {
     AbortController? abort,
     int? librarySectionID,
     String? librarySectionTitle,
+    _PlexRequestContext? context,
   });
 
   Future<bool> _wrapBoolApiCall(Future<MediaServerResponse> Function() apiCall, String errorMessage);
@@ -385,6 +389,8 @@ mixin _PlexClientInternals on MediaServerCacheMixin {
 
   Future<String> buildMetadataUri(String ratingKey);
 }
+
+typedef _PlexRequestContext = ({ServerId cacheScope, Map<String, String> headers, Object session});
 
 class PlexClient
     with
@@ -447,9 +453,14 @@ class PlexClient
   /// cache lookup can yield. [PlexConfig] is immutable, and [headers] returns a
   /// fresh map, so both the token/client headers and cache namespace stay bound
   /// to the same profile even if [applyProfileUpdate] runs on a cache miss.
-  ({ServerId cacheScope, Map<String, String> headers}) _captureCacheFirstRequestContext() {
+  @override
+  _PlexRequestContext _captureRequestContext() {
     final requestConfig = config;
-    return (cacheScope: profileScopeId.cacheServerId, headers: Map<String, String>.unmodifiable(requestConfig.headers));
+    return (
+      cacheScope: profileScopeId.cacheServerId,
+      headers: Map<String, String>.unmodifiable(requestConfig.headers),
+      session: authenticationSessionId,
+    );
   }
 
   /// Whether to operate in offline mode (use cache only)
@@ -564,6 +575,8 @@ class PlexClient
       onEndpointSwitch: (newBaseUrl, {required persist}) => _handleEndpointSwitch(newBaseUrl, persist: persist),
       onAllEndpointsExhausted: _onAllEndpointsExhausted,
       validateCandidate: _validateFailoverCandidate,
+      authenticationSession: () => authenticationSessionId,
+      additionalCredentialTargets: {Uri.parse(_favoriteChannelsUrl)},
     );
   }
 
@@ -628,15 +641,18 @@ class PlexClient
     Duration? timeout,
     AbortController? abort,
     bool allowEndpointFailover = true,
+    _PlexRequestContext? context,
   }) async {
+    if (context != null) ensureAuthenticationSession(context.session);
     final response = await _http.get(
       path,
       queryParameters: queryParameters,
-      headers: headers,
+      headers: context?.headers ?? headers,
       timeout: timeout,
       abort: abort,
       allowEndpointFailover: allowEndpointFailover,
     );
+    if (context != null) ensureAuthenticationSession(context.session);
     throwIfHttpError(response);
     return response;
   }
@@ -790,6 +806,7 @@ class PlexClient
   static Future<ConnectionTestResult> testConnectionWithLatency(
     String baseUrl,
     String token, {
+    required String expectedMachineId,
     Duration timeout = const Duration(seconds: 5),
     String? clientIdentifier,
   }) async {
@@ -799,7 +816,18 @@ class PlexClient
     MediaServerHttpClient? client;
 
     try {
-      client = MediaServerHttpClient(baseUrl: baseUrl, connectTimeout: timeout);
+      client = MediaServerHttpClient(
+        baseUrl: baseUrl,
+        defaultHeaders: const {'Accept': 'application/json'},
+        connectTimeout: timeout,
+      );
+      if (!await verifyPublicPlexIdentity(client, expectedMachineId, timeout: timeout)) {
+        return ConnectionTestResult(
+          success: false,
+          latencyMs: stopwatch.elapsedMilliseconds,
+          error: 'Identity mismatch',
+        );
+      }
 
       final headers = <String, String>{'X-Plex-Token': token};
       if (clientIdentifier != null) {
@@ -811,7 +839,7 @@ class PlexClient
       final response = await client.get('/', headers: headers, timeout: timeout);
 
       stopwatch.stop();
-      final success = response.statusCode == 200;
+      final success = plexResponseMatchesServer(response, expectedMachineId);
 
       bool? transcoderVideo;
       if (success && response.data is Map && response.data['MediaContainer'] is Map) {
@@ -852,6 +880,7 @@ class PlexClient
   static Future<ConnectionTestResult> testConnectionWithAverageLatency(
     String baseUrl,
     String token, {
+    required String expectedMachineId,
     int attempts = 3,
     Duration timeout = const Duration(seconds: 5),
     String? clientIdentifier,
@@ -862,6 +891,7 @@ class PlexClient
       final result = await testConnectionWithLatency(
         baseUrl,
         token,
+        expectedMachineId: expectedMachineId,
         timeout: timeout,
         clientIdentifier: clientIdentifier,
       );
@@ -1166,9 +1196,11 @@ class PlexClient
     int? librarySectionID,
     String? librarySectionTitle,
     Map<String, dynamic>? queryParameters,
+    _PlexRequestContext? context,
   }) async {
     final response = await _getWithFailover(
       path,
+      context: context,
       queryParameters: {...?queryParameters, ..._buildPaginationParams(start, size)},
       abort: abort,
     );
@@ -1368,13 +1400,16 @@ class PlexClient
   /// so it stops as soon as [_LibraryContentResult.totalSize] is reached or a
   /// page returns no items. Errors propagate.
   Future<List<PlexMetadataDto>> _fetchAllPages(
-    Future<_LibraryContentResult> Function(int start, int size, AbortController? abort) fetchPage, {
+    Future<_LibraryContentResult> Function(int start, int size, AbortController? abort, _PlexRequestContext context)
+    fetchPage, {
     // ignore: unused_element_parameter
     AbortController? abort,
     int pageSize = _fetchAllPageSize,
   }) {
+    final context = _captureRequestContext();
     return drainPages<PlexMetadataDto>((start, size) async {
-      final page = await fetchPage(start, size, abort);
+      final page = await fetchPage(start, size, abort, context);
+      ensureAuthenticationSession(context.session);
       return LibraryPage(items: page.items, totalCount: page.totalSize, offset: start);
     }, pageSize: pageSize);
   }
@@ -1388,7 +1423,11 @@ class PlexClient
     String path, {
     Map<String, dynamic>? queryParameters,
     AbortController? abort,
+    bool requireComplete = false,
   }) async {
+    final context = _captureRequestContext();
+    final seen = <String>{};
+    int? expectedTotal;
     MediaServerResponse? firstResponse;
     Map<String, dynamic>? firstContainer;
     final allMetadata = <dynamic>[];
@@ -1396,6 +1435,7 @@ class PlexClient
     while (true) {
       final response = await _getWithFailover(
         path,
+        context: context,
         queryParameters: {...?queryParameters, ..._buildPaginationParams(start, _fetchAllPageSize)},
         abort: abort,
       );
@@ -1411,6 +1451,33 @@ class PlexClient
         start: start,
         requestedSize: _fetchAllPageSize,
       );
+      if (requireComplete) {
+        final count =
+            _responseHeaderInt(response, 'X-Plex-Container-Total-Size') ?? flexibleInt(container?['totalSize']);
+        final offset = flexibleInt(container?['offset']);
+        final declaredSize = flexibleInt(container?['size']);
+        if (container == null ||
+            (declaredSize != null && declaredSize != pageItems.length) ||
+            (offset != null && offset != start) ||
+            (metadata is! List && (metadata != null || flexibleInt(container['size']) != 0)) ||
+            (count != null &&
+                (count < start + pageItems.length || (expectedTotal != null && expectedTotal != count)))) {
+          throw const FormatException('Incomplete Plex children page');
+        }
+        expectedTotal ??= count;
+        for (final row in pageItems) {
+          final id = row is Map ? row['ratingKey']?.toString() : null;
+          if (id == null || id.isEmpty || !seen.add(id)) throw const FormatException('Invalid Plex child');
+        }
+        if (pageItems.isEmpty && expectedTotal != null && start != expectedTotal) {
+          throw const FormatException('Incomplete Plex children list');
+        }
+        // Without an explicit total, ask for the next page even if this
+        // server capped the response below the requested size.
+        start += pageItems.length;
+        if (pageItems.isEmpty || start == expectedTotal) break;
+        continue;
+      }
       start += pageItems.length;
       if (pageItems.isEmpty || start >= total) break;
     }
@@ -1640,11 +1707,13 @@ class PlexClient
       queryParameters['identifier'] = 'home.continue,home.ondeck';
     }
 
+    final context = _captureRequestContext();
     final response = await retryTransientMediaServerCall(
       operation: 'Plex continue watching hubs',
       deadline: MediaServerTimeouts.homeHubDeadline,
       call: (timeout, abort) => _getWithFailover(
         continueWatchingHubKey ?? '/hubs',
+        context: context,
         queryParameters: queryParameters,
         timeout: timeout,
         abort: abort,
@@ -1674,7 +1743,10 @@ class PlexClient
       }
       result.add(item);
     }
-    return _backfillMissingLogos(result);
+    ensureAuthenticationSession(context.session);
+    final itemsWithLogos = await _backfillMissingLogos(result, context);
+    ensureAuthenticationSession(context.session);
+    return itemsWithLogos;
   }
 
   /// Some PMS versions (before the ~1.43 hub refresh) omit the show's
@@ -1686,7 +1758,7 @@ class PlexClient
   /// the rows — the same grandparent lookup Plex Web performs. Best-effort:
   /// a failed lookup never fails the shelf (it is retried on the next
   /// refresh).
-  Future<List<PlexMetadataDto>> _backfillMissingLogos(List<PlexMetadataDto> items) async {
+  Future<List<PlexMetadataDto>> _backfillMissingLogos(List<PlexMetadataDto> items, _PlexRequestContext context) async {
     final missingByOwner = <String, List<int>>{};
     for (var i = 0; i < items.length; i++) {
       final item = items[i];
@@ -1704,6 +1776,7 @@ class PlexClient
     try {
       final response = await _getWithFailover(
         '/library/metadata/${missingByOwner.keys.join(',')}',
+        context: context,
         allowEndpointFailover: false,
       );
       final metadata = _getMediaContainer(response)?['Metadata'] as List? ?? const [];
@@ -1765,8 +1838,10 @@ class PlexClient
     int? start,
     int? size,
     AbortController? abort,
+    _PlexRequestContext? context,
   }) => _fetchPaginatedList(
     '/library/metadata/$ratingKey/grandchildren',
+    context: context,
     start: start,
     size: size,
     abort: abort,
@@ -1832,7 +1907,7 @@ class PlexClient
     bool forceRefresh = false,
   }) async {
     try {
-      final requestContext = _captureCacheFirstRequestContext();
+      final requestContext = _captureRequestContext();
       final cacheKey = '/library/metadata/$ratingKey';
       Future<MediaServerResponse> networkCall() => _http.get(
         cacheKey,
@@ -1850,6 +1925,7 @@ class PlexClient
             )
           : await fetchWithCacheFirst<Map<String, dynamic>>(
               cacheScope: requestContext.cacheScope,
+              requestSession: requestContext.session,
               cacheKey: cacheKey,
               networkCall: networkCall,
               parseCache: parseCache,
@@ -1883,11 +1959,12 @@ class PlexClient
   /// screen would cache.
   Future<Map<String, dynamic>?> _fetchSharedMetadataRow(
     String ratingKey, {
-    required ({ServerId cacheScope, Map<String, String> headers}) requestContext,
+    required _PlexRequestContext requestContext,
   }) async {
     final cacheKey = '/library/metadata/$ratingKey';
     final data = await fetchWithCacheFirst<Map<String, dynamic>>(
       cacheScope: requestContext.cacheScope,
+      requestSession: requestContext.session,
       cacheKey: cacheKey,
       networkCall: () => _http.get(
         cacheKey,
@@ -2050,7 +2127,7 @@ class PlexClient
       // One snapshot for both reads: the cache lookup yields before the
       // refetch decision, and `applyProfileUpdate` may land in between.
       // Sampling the live profile for the second read would cross identities.
-      final requestContext = _captureCacheFirstRequestContext();
+      final requestContext = _captureRequestContext();
       var metadataJson = await _fetchRawMetadataJsonCacheFirst(ratingKey, requestContext);
       // The `/library/metadata/{id}` cache row is shared, and lighter writers
       // (getPlaybackExtras) fill it from a request without `includeStreams` /
@@ -2090,12 +2167,10 @@ class PlexClient
   /// cache row so the next reader gets the complete payload too. Runs under
   /// the caller's [requestContext] so the token that goes out and the cache
   /// namespace that comes back belong to the same profile.
-  Future<Map<String, dynamic>?> _refetchRawMetadataJson(
-    String ratingKey,
-    ({ServerId cacheScope, Map<String, String> headers}) requestContext,
-  ) async {
+  Future<Map<String, dynamic>?> _refetchRawMetadataJson(String ratingKey, _PlexRequestContext requestContext) async {
     final data = await fetchWithCacheFallback<Map<String, dynamic>>(
       cacheScope: requestContext.cacheScope,
+      requestSession: requestContext.session,
       cacheKey: '/library/metadata/$ratingKey',
       networkCall: () => _http.get(
         '/library/metadata/$ratingKey',
@@ -2116,11 +2191,12 @@ class PlexClient
   /// [fetchCachedMediaSourceInfo]).
   Future<Map<String, dynamic>?> _fetchRawMetadataJsonCacheFirst(
     String ratingKey, [
-    ({ServerId cacheScope, Map<String, String> headers})? context,
+    _PlexRequestContext? context,
   ]) async {
-    final requestContext = context ?? _captureCacheFirstRequestContext();
+    final requestContext = context ?? _captureRequestContext();
     final data = await fetchWithCacheFirst<Map<String, dynamic>>(
       cacheScope: requestContext.cacheScope,
+      requestSession: requestContext.session,
       cacheKey: '/library/metadata/$ratingKey',
       networkCall: () => _http.get(
         '/library/metadata/$ratingKey',
@@ -2457,11 +2533,13 @@ class PlexClient
     HubFetchDiagnostics? diagnostics,
   }) async {
     try {
+      final context = _captureRequestContext();
       final response = await retryTransientMediaServerCall(
         operation: operation,
         deadline: deadline,
         call: (timeout, abort) => _getWithFailover(
           path,
+          context: context,
           queryParameters: queryParameters,
           timeout: timeout,
           abort: abort,
@@ -2471,7 +2549,7 @@ class PlexClient
       final sid = serverId;
       final sname = serverName;
       final data = response.data as Map<String, dynamic>;
-      return await tryIsolateRun(
+      final hubs = await tryIsolateRun(
         () => _processHubResponse(
           data,
           sid,
@@ -2481,6 +2559,8 @@ class PlexClient
           filter: filter,
         ),
       );
+      ensureAuthenticationSession(context.session);
+      return hubs;
     } catch (e) {
       diagnostics?.recordFailure(e);
       appLogger.e('Failed to get $failureLabel: $e');
@@ -2548,8 +2628,14 @@ class PlexClient
     try {
       final hubSectionID = _librarySectionIdFromString(hubKey);
       final items = await _fetchAllPages(
-        (start, size, abort) =>
-            _fetchPaginatedList(hubKey, start: start, size: size, abort: abort, librarySectionID: hubSectionID),
+        (start, size, abort, context) => _fetchPaginatedList(
+          hubKey,
+          context: context,
+          start: start,
+          size: size,
+          abort: abort,
+          librarySectionID: hubSectionID,
+        ),
         pageSize: _hubRequestPageSize(hubKey),
       );
       return items.where(_videoOrMusicHubItem).toList();
@@ -2579,10 +2665,12 @@ class PlexClient
     var filteredSeen = 0;
     var rawTotal = 0;
     var rawFinished = false;
+    final context = _captureRequestContext();
 
     while (pageItems.length < pageSize && !rawFinished) {
       final result = await _fetchPaginatedList(
         hubKey,
+        context: context,
         start: rawOffset,
         size: rawPageSize,
         abort: abort,
@@ -3323,9 +3411,7 @@ class PlexClient
       connectTimeout: MediaServerTimeouts.connectionRace,
     );
     try {
-      final response = await probe.get('/identity', timeout: MediaServerTimeouts.connectionRace, abort: abort);
-      if (response.statusCode != 200) return false;
-      return _getMediaContainer(response)?['machineIdentifier']?.toString() == serverId;
+      return await verifyPublicPlexIdentity(probe, serverId, timeout: MediaServerTimeouts.connectionRace, abort: abort);
     } finally {
       probe.close();
     }
@@ -3459,6 +3545,19 @@ class PlexClient
   }
 
   @override
+  Future<MediaItem?> fetchLiveItem(String id) => fetchEditableItem(id);
+
+  @override
+  Future<List<MediaItem>> fetchLiveChildren(String parentId) async {
+    final response = await _getAllPagesResponse(
+      '/library/metadata/$parentId/children',
+      queryParameters: {'includeStreams': 1},
+      requireComplete: true,
+    );
+    return _extractMetadataList(response).map(PlexMappers.mediaItem).toList();
+  }
+
+  @override
   Future<List<MediaItem>> fetchChildren(String parentId) async {
     final children = await _getChildren(parentId);
     return children.map((m) => PlexMappers.mediaItem(m)).toList();
@@ -3487,11 +3586,15 @@ class PlexClient
     // every episode). The kind lookup rides the cached metadata row
     // (cache-first — detail screens pre-warm it), so the common path adds
     // no extra round-trip.
-    if (await _fetchItemKind(parentId) == MediaKind.album) {
+    final session = authenticationSessionId;
+    final kind = await _fetchItemKind(parentId);
+    ensureAuthenticationSession(session);
+    if (kind == MediaKind.album) {
       return fetchChildren(parentId);
     }
     final leaves = await _fetchAllPages(
-      (start, size, abort) => _getGrandchildrenPage(parentId, start: start, size: size, abort: abort),
+      (start, size, abort, context) =>
+          _getGrandchildrenPage(parentId, start: start, size: size, abort: abort, context: context),
     );
     return leaves.map((m) => PlexMappers.mediaItem(m)).toList();
   }
@@ -3546,10 +3649,12 @@ class PlexClient
   /// release format Plex associates with the artist.
   @override
   Future<List<MediaItem>> fetchArtistAlbums(MediaItem artist) async {
+    final session = authenticationSessionId;
     final embeddedSectionId = artist.libraryId;
     final sectionId = embeddedSectionId != null && embeddedSectionId.isNotEmpty
         ? embeddedSectionId
         : (await _getMetadataWithImages(artist.id)).metadata?.librarySectionID?.toString();
+    ensureAuthenticationSession(session);
     if (sectionId == null || sectionId.isEmpty) {
       throw StateError('Plex artist ${artist.id} is missing a library section ID');
     }
@@ -4744,6 +4849,7 @@ class PlexClient
     Iterable<Map<String, dynamic>> candidates, {
     required MediaKind kind,
     required ExternalSeasonRef? season,
+    required _PlexRequestContext context,
   }) async {
     final entries = [
       for (final metadata in candidates)
@@ -4762,11 +4868,12 @@ class PlexClient
         if (entry.ratingKey case final key? when key.isNotEmpty) key,
     ];
     if (ratingKeys.isEmpty) return [for (final entry in entries) entry.item];
-    final response = await _lookupRequest('/library/all', {
-      'type': 3,
-      'show.id': ratingKeys.join(','),
-      'season.index': seasonIndex,
-    }, operation: 'Plex season lookup');
+    final response = await _lookupRequest(
+      '/library/all',
+      {'type': 3, 'show.id': ratingKeys.join(','), 'season.index': seasonIndex},
+      context: context,
+      operation: 'Plex season lookup',
+    );
     final withSeason = {
       for (final row in _getMetadataJsonList(response))
         if (row['parentRatingKey']?.toString() case final parent? when parent.isNotEmpty) parent,
@@ -4832,10 +4939,13 @@ class PlexClient
     final searchTitles = ids.hasAny ? titles : const <String>[];
     if (guids.isEmpty && searchTitles.isEmpty) return null;
 
+    final context = _captureRequestContext();
     final pages = await Future.wait([
-      if (guids.isNotEmpty) _lookupByGuids(guids, plexType: plexType),
-      for (final title in searchTitles) _searchTitleForLookup(title, plexType: plexType),
+      if (guids.isNotEmpty) _lookupByGuids(guids, plexType: plexType, context: context),
+      for (final title in searchTitles) _searchTitleForLookup(title, plexType: plexType, context: context),
     ]);
+
+    ensureAuthenticationSession(context.session);
 
     // Rating-key keyed so the guid filter and the title searches contribute a
     // copy they agree on once. Kept in three buckets because the result order
@@ -4870,7 +4980,9 @@ class PlexClient
       }
     }
     if (ordered.isEmpty) return const [];
-    return _gateExternalIdMatches(ordered.values, kind: kind, season: season);
+    final matches = await _gateExternalIdMatches(ordered.values, kind: kind, season: season, context: context);
+    ensureAuthenticationSession(context.session);
+    return matches;
   }
 
   /// One reverse-lookup request under the lookup deadline; see
@@ -4879,38 +4991,51 @@ class PlexClient
     String path,
     Map<String, dynamic> queryParameters, {
     required String operation,
-  }) => retryTransientMediaServerCall(
-    operation: operation,
-    deadline: MediaServerTimeouts.libraryLookup,
-    call: (timeout, abort) => _getWithFailover(
-      path,
-      queryParameters: queryParameters,
-      timeout: timeout,
-      abort: abort,
-      allowEndpointFailover: false,
-    ),
-  );
+    required _PlexRequestContext context,
+  }) {
+    return retryTransientMediaServerCall(
+      operation: operation,
+      deadline: MediaServerTimeouts.libraryLookup,
+      call: (timeout, abort) => _getWithFailover(
+        path,
+        context: context,
+        queryParameters: queryParameters,
+        timeout: timeout,
+        abort: abort,
+        allowEndpointFailover: false,
+      ),
+    );
+  }
 
-  Future<List<Map<String, dynamic>>> _lookupByGuids(List<String> guids, {required int plexType}) async {
-    final response = await _lookupRequest('/library/all', {
-      'guid': guids.join(','),
-      'type': plexType,
-      'includeGuids': 1,
-    }, operation: 'Plex guid lookup');
+  Future<List<Map<String, dynamic>>> _lookupByGuids(
+    List<String> guids, {
+    required int plexType,
+    required _PlexRequestContext context,
+  }) async {
+    final response = await _lookupRequest(
+      '/library/all',
+      {'guid': guids.join(','), 'type': plexType, 'includeGuids': 1},
+      context: context,
+      operation: 'Plex guid lookup',
+    );
     return _getMetadataJsonList(response);
   }
 
   /// Movie or show rows for [title] from the search index. `searchTypes=tv`
   /// also answers an episode hub, so rows are taken from the hub of the
   /// requested type only.
-  Future<List<Map<String, dynamic>>> _searchTitleForLookup(String title, {required int plexType}) async {
+  Future<List<Map<String, dynamic>>> _searchTitleForLookup(
+    String title, {
+    required int plexType,
+    required _PlexRequestContext context,
+  }) async {
     final isMovie = plexType == 1;
-    final response = await _lookupRequest('/hubs/search', {
-      'query': title,
-      'searchTypes': isMovie ? 'movies' : 'tv',
-      'includeGuids': 1,
-      'limit': 50,
-    }, operation: 'Plex title lookup');
+    final response = await _lookupRequest(
+      '/hubs/search',
+      {'query': title, 'searchTypes': isMovie ? 'movies' : 'tv', 'includeGuids': 1, 'limit': 50},
+      context: context,
+      operation: 'Plex title lookup',
+    );
     final hubs = _getMediaContainer(response)?['Hub'];
     if (hubs is! List) return const [];
     final hubType = isMovie ? 'movie' : 'show';

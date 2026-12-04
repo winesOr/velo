@@ -16,7 +16,7 @@ import '../services/trackers/future_coalescer.dart';
 
 /// Resolve the active profile's Plex token for Seerr sign-in/re-auth:
 /// the profile's per-user token when a bind exists (a Home user's Seerr
-/// account maps to their own plex.tv user), else the account token.
+/// account maps to their own plex.tv user), or a verified owner credential.
 SeerrPlexTokenSupplier buildSeerrPlexTokenSupplier({
   required ActiveProfileProvider activeProfile,
   required ConnectionRegistry connections,
@@ -27,7 +27,6 @@ SeerrPlexTokenSupplier buildSeerrPlexTokenSupplier({
       activeProfile: activeProfile,
       connections: connections,
       profileConnections: profileConnections,
-      allowAccountTokenForHomeUser: true,
     );
     return resolved?.token;
   };

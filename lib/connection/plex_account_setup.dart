@@ -1,3 +1,5 @@
+import 'package:uuid/uuid.dart';
+
 import '../profiles/plex_home_service.dart';
 import '../profiles/profile_connection_registry.dart';
 import '../services/plex_auth_service.dart';
@@ -59,7 +61,7 @@ Future<PlexAccountBuild> buildPlexAccountConnection(
     // work (the clientIdentifier is per-device and identical for every Plex
     // account on this install). Falls back to the client identifier only
     // when the user-info call fails outright; a later successful sign-in
-    // migrates that legacy row via [_migrateLegacyClientIdRow].
+    // can migrate that row after confirming its owner.
     String username = '';
     String email = '';
     String accountUuid = '';
@@ -101,26 +103,60 @@ Future<PlexAccountRegistration> registerPlexAccountFromToken({
   required ProfileConnectionRegistry profileConnections,
   required StorageService storage,
   required PlexHomeService plexHome,
+  String? clientIdentifier,
+  Future<Map<String, dynamic>> Function(String token)? fetchUserInfo,
+  Future<List<PlexServer>> Function(String token)? fetchServers,
 }) async {
-  final build = await buildPlexAccountConnection(token);
-  final connection = build.connection;
+  final build = await buildPlexAccountConnection(
+    token,
+    clientIdentifier: clientIdentifier,
+    fetchUserInfo: fetchUserInfo,
+    fetchServers: fetchServers,
+  );
+  var connection = build.connection;
   final legacyId = 'plex.${connection.clientIdentifier}';
-  final existedBefore =
-      await connections.get(connection.id) != null ||
-      (build.accountUuid.isNotEmpty &&
-          legacyId != connection.id &&
-          await connections.get(legacyId) is PlexAccountConnection);
-  await connections.upsert(connection);
-
-  if (build.accountUuid.isNotEmpty) {
-    await _migrateLegacyClientIdRow(
-      replacement: connection,
-      clientIdentifier: connection.clientIdentifier,
-      connections: connections,
-      profileConnections: profileConnections,
-      storage: storage,
-    );
+  final legacy = await connections.getPlexAccount(legacyId);
+  var verifiedLegacy = false;
+  if (build.accountUuid.isNotEmpty && legacy != null) {
+    // An identical token was verified by the fresh user-info request above.
+    verifiedLegacy =
+        legacy.accountToken == token ||
+        await _tokenBelongsToAccount(legacy.accountToken, build.accountUuid, fetchUserInfo);
   }
+  String? migratedId;
+  final existedBefore = await connections.identityTransaction(() async {
+    final pending = (await connections.listPlexAccounts())
+        .where((row) => row.id.startsWith('plex.pending.') && row.accountToken == token)
+        .firstOrNull;
+    final currentLegacy = await connections.getPlexAccount(legacyId);
+    final sameLegacy = legacy != null && verifiedLegacy && currentLegacy?.accountToken == legacy.accountToken;
+    if (build.accountUuid.isEmpty || (connection.id == legacyId && currentLegacy != null && !sameLegacy)) {
+      // Device ids are shared by every sign-in. Never overwrite an
+      // unidentified account just because its identity lookup also failed.
+      if (pending != null) {
+        connection = connection.copyWith(id: pending.id);
+      } else if (currentLegacy != null && currentLegacy.accountToken != token) {
+        connection = connection.copyWith(id: 'plex.pending.${const Uuid().v4()}');
+      }
+    }
+    final existed = await connections.get(connection.id) != null;
+    await connections.upsert(connection);
+    if (build.accountUuid.isNotEmpty) {
+      final source = sameLegacy ? legacy : pending;
+      if (source != null && source.id != connection.id) {
+        final rows = await profileConnections.listForConnection(source.id);
+        for (final row in rows) {
+          if (await profileConnections.get(row.profileId, connection.id) == null) {
+            await profileConnections.upsert(row.copyWith(connectionId: connection.id));
+          }
+        }
+        await connections.remove(source.id);
+        migratedId = source.id;
+      }
+    }
+    return existed || migratedId != null;
+  });
+  if (migratedId != null) await storage.clearPlexHomeUsersCache(migratedId!);
 
   // Fetch home users now so pickers surface the account's virtual
   // profiles immediately.
@@ -134,32 +170,19 @@ Future<PlexAccountRegistration> registerPlexAccountFromToken({
   );
 }
 
-/// A row keyed by the per-device client identifier (created when an earlier
-/// sign-in couldn't resolve the account uuid) would duplicate the account —
-/// and collides with every other account on this device. Fold it into the
-/// uuid-keyed [replacement]: re-point its join rows, then remove it.
-///
-/// Virtual profile ids that embedded the legacy account id are not
-/// rewritten; their (rare) borrowed rows become orphans that the startup
-/// prune and post-removal settle already clean up.
-Future<void> _migrateLegacyClientIdRow({
-  required PlexAccountConnection replacement,
-  required String clientIdentifier,
-  required ConnectionRegistry connections,
-  required ProfileConnectionRegistry profileConnections,
-  required StorageService storage,
-}) async {
-  final legacyId = 'plex.$clientIdentifier';
-  if (legacyId == replacement.id) return;
-  final legacy = await connections.get(legacyId);
-  if (legacy is! PlexAccountConnection) return;
-
-  final rows = await profileConnections.listForConnection(legacyId);
-  for (final row in rows) {
-    await profileConnections.upsert(row.copyWith(connectionId: replacement.id));
+Future<bool> _tokenBelongsToAccount(
+  String token,
+  String accountUuid,
+  Future<Map<String, dynamic>> Function(String token)? fetchUserInfo,
+) async {
+  PlexAuthService? auth;
+  try {
+    if (fetchUserInfo == null) auth = await PlexAuthService.create();
+    final info = await (fetchUserInfo ?? auth!.getUserInfo)(token);
+    return (info['uuid'] as String?)?.trim() == accountUuid;
+  } catch (_) {
+    return false;
+  } finally {
+    auth?.dispose();
   }
-  await storage.clearPlexHomeUsersCache(legacyId);
-  // The FK cascade drops the legacy rows we just re-pointed copies of.
-  await connections.remove(legacyId);
-  appLogger.i('Migrated legacy Plex account row $legacyId → ${replacement.id}');
 }

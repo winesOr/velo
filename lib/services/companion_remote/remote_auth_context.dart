@@ -8,6 +8,7 @@ class RemoteAuthContext {
     required this.clientIdentifier,
     required this.userUuid,
     required this.allowedUserUuids,
+    this.mediaBrowserMachineId,
   });
 
   final String id;
@@ -18,4 +19,5 @@ class RemoteAuthContext {
   final String clientIdentifier;
   final String userUuid;
   final List<String> allowedUserUuids;
+  final String? mediaBrowserMachineId;
 }

@@ -2,6 +2,12 @@ import 'app_logger.dart';
 import 'media_server_http_client.dart';
 import '../exceptions/media_server_exceptions.dart';
 
+/// The current URL failed a public identity check. It cannot be retried in
+/// place with credentials, but an independently verified alternate can serve.
+class EndpointIdentityRejected extends MediaServerHttpException {
+  EndpointIdentityRejected() : super(type: MediaServerHttpErrorType.unknown, message: 'Server identity mismatch');
+}
+
 /// [MediaServerHttpClient] with endpoint failover, shared by both backends
 /// (the single implementation of what used to be `PlexClient._getWithFailover`
 /// and `_JellyfinFailoverHttpClient`).
@@ -50,6 +56,9 @@ class FailoverHttpClient extends MediaServerHttpClient {
   /// that to flip server status and reconnect.
   FailoverHttpClient({
     super.client,
+    super.admitEndpoint,
+    super.additionalCredentialTargets,
+    this.authenticationSession,
     required super.baseUrl,
     required super.defaultHeaders,
     super.connectTimeout,
@@ -65,6 +74,7 @@ class FailoverHttpClient extends MediaServerHttpClient {
   /// Backend name for log lines ('Plex' / 'Jellyfin') — keeps failover logs
   /// greppable per backend now that the implementation is shared.
   final String logLabel;
+  final Object Function()? authenticationSession;
   final EndpointFailoverManager? _endpointManager;
 
   /// Applies a base-URL change on the owning client. The callback must update
@@ -103,12 +113,33 @@ class FailoverHttpClient extends MediaServerHttpClient {
     Duration? timeout,
     AbortController? abort,
     bool allowEndpointFailover = true,
-  }) => _sendWithFailover(
-    verb: 'GET',
-    allowEndpointFailover: allowEndpointFailover,
-    abort: abort,
-    send: () => super.get(path, queryParameters: queryParameters, headers: headers, timeout: timeout, abort: abort),
-  );
+  }) async {
+    final session = authenticationSession?.call();
+    final requestHeaders = {...defaultHeaders, ...?headers};
+    void checkSession() {
+      if (!identical(session, authenticationSession?.call())) {
+        throw MediaServerHttpException(type: MediaServerHttpErrorType.cancelled, message: 'Authentication changed');
+      }
+    }
+
+    final response = await _sendWithFailover(
+      verb: 'GET',
+      allowEndpointFailover: allowEndpointFailover,
+      abort: abort,
+      send: () {
+        checkSession();
+        return super.get(
+          path,
+          queryParameters: queryParameters,
+          headers: requestHeaders,
+          timeout: timeout,
+          abort: abort,
+        );
+      },
+    );
+    checkSession();
+    return response;
+  }
 
   /// POSTs fail fast by default (see the class doc); only replay-safe POSTs
   /// pass `allowEndpointFailover: true`.
@@ -168,6 +199,7 @@ class FailoverHttpClient extends MediaServerHttpClient {
 
   bool _shouldAttemptFailover({MediaServerHttpException? exception, int? statusCode}) {
     if (exception != null) {
+      if (exception is EndpointIdentityRejected) return true;
       if (exception.isTransient) return true;
       statusCode = exception.statusCode;
     }
@@ -275,15 +307,14 @@ class FailoverHttpClient extends MediaServerHttpClient {
     AbortController? abort,
   }) async {
     if (!manager.hasFallback) {
-      await _resetToPreferred(manager);
-      onAllEndpointsExhausted?.call();
+      await _resetToPreferred(manager, exhausted: true);
       return null;
     }
 
     final endpoints = manager.endpoints;
     final currentIndex = endpoints.indexOf(manager.current);
     if (currentIndex < 0 || currentIndex >= endpoints.length - 1) return null;
-    final candidateGeneration = manager.generation;
+    var generation = manager.generation;
 
     try {
       final validator = validateCandidate;
@@ -298,6 +329,7 @@ class FailoverHttpClient extends MediaServerHttpClient {
             if (error is MediaServerHttpException && error.isCancellation) rethrow;
             accepted = false;
           }
+          if (manager.generation != generation) return null;
         }
         if (accepted) {
           selectedBaseUrl = candidateBaseUrl;
@@ -312,39 +344,40 @@ class FailoverHttpClient extends MediaServerHttpClient {
       }
       abort?.throwIfAborted();
 
-      if (manager.generation != candidateGeneration || manager.current != endpoints[currentIndex]) {
-        return null;
-      }
       String? movedBaseUrl;
       do {
         movedBaseUrl = manager.moveToNext();
       } while (movedBaseUrl != null && movedBaseUrl != selectedBaseUrl);
       if (movedBaseUrl != selectedBaseUrl) return null;
+      generation = manager.generation;
       appLogger.i('Switching $logLabel endpoint after $verb failure');
       await onEndpointSwitch(selectedBaseUrl, persist: false);
+      if (manager.generation != generation) return null;
       final response = await send();
+      if (manager.generation != generation) return response;
       if (response.statusCode < 400) {
         appLogger.i('$logLabel endpoint failover retry succeeded');
         await onEndpointSwitch(selectedBaseUrl, persist: true);
         return response;
       }
-      await _resetToPreferred(manager);
-      onAllEndpointsExhausted?.call();
+      await _resetToPreferred(manager, exhausted: true);
       return response;
     } catch (error) {
-      await _resetToPreferred(manager);
-      if (error is! MediaServerHttpException || !error.isCancellation) {
-        onAllEndpointsExhausted?.call();
+      if (manager.generation == generation) {
+        await _resetToPreferred(manager, exhausted: error is! MediaServerHttpException || !error.isCancellation);
       }
       rethrow;
     }
   }
 
-  Future<void> _resetToPreferred(EndpointFailoverManager manager) async {
+  Future<void> _resetToPreferred(EndpointFailoverManager manager, {required bool exhausted}) async {
     final resetBaseUrl = manager.resetToFirst();
     if (resetBaseUrl != null) {
+      final generation = manager.generation;
       await onEndpointSwitch(resetBaseUrl, persist: false);
+      if (manager.generation != generation) return;
     }
+    if (exhausted) onAllEndpointsExhausted?.call();
   }
 }
 

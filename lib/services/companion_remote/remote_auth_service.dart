@@ -13,10 +13,8 @@ import '../../utils/app_logger.dart';
 /// Proves same-account membership via a backend-derived shared secret.
 ///
 /// Plex uses the Plex Home metadata available to signed-in devices. The
-/// MediaBrowser backends (Jellyfin and Emby) use the stable server/user
-/// identity available after sign-in, matching the same local-LAN trust model:
-/// peers that know the same backend identity can discover and authenticate
-/// each other without a central pairing round-trip.
+/// MediaBrowser uses the authenticated session credential for automatic
+/// discovery, or an explicit host pairing secret for separate logins.
 class RemoteAuthService {
   RemoteAuthService._();
   static final instance = RemoteAuthService._();
@@ -77,37 +75,27 @@ class RemoteAuthService {
     return deriveHomeSecret(home.id, admin.uuid);
   }
 
-  /// Derive a companion remote secret from a MediaBrowser server/user identity
-  /// — Jellyfin or Emby.
-  ///
-  /// Both peers of a pair are signed into the same server and user, so both
-  /// derive the same secret regardless of dialect. The `jellyfin-secret` HKDF
-  /// `info` label and the `jellyfin:` cache prefix are therefore fixed domain
-  /// separators, not dialect discriminators: changing either would invalidate
-  /// every existing pairing for zero benefit.
-  Future<List<int>> deriveJellyfinSecret({required String serverMachineId, required String userId}) async {
-    final normalizedServerId = serverMachineId.toLowerCase();
-    final normalizedUserId = userId.toLowerCase();
-    final cacheKey = 'jellyfin:$normalizedServerId:$normalizedUserId';
-    if (_cachedSecret != null && _cachedSecretKey == cacheKey) {
-      return _cachedSecret!;
+  /// Bind a secret credential or a locally displayed invitation to one
+  /// server/user. Neither identifier serves as secret key material.
+  Future<List<int>> deriveJellyfinSecret({
+    required String serverMachineId,
+    required String userId,
+    required String secret,
+    bool manual = false,
+  }) async {
+    if (secret.isEmpty || serverMachineId.isEmpty || userId.isEmpty) {
+      throw ArgumentError('Missing MediaBrowser remote identity or pairing secret');
     }
-
-    final buf = BytesWriter();
-    _writeLengthPrefixed(buf, utf8.encode(normalizedServerId));
-    _writeLengthPrefixed(buf, utf8.encode(normalizedUserId));
-
-    final secretKey = await _hkdf.deriveKey(
-      secretKey: SecretKey(buf.toBytes()),
-      nonce: utf8.encode('plezy-remote-v1'),
-      info: utf8.encode('jellyfin-secret'),
+    final context = BytesWriter();
+    _writeLengthPrefixed(context, utf8.encode(serverMachineId.toLowerCase()));
+    _writeLengthPrefixed(context, utf8.encode(userId.toLowerCase()));
+    _writeLengthPrefixed(context, utf8.encode(manual ? 'invitation' : 'session'));
+    final key = await _hkdf.deriveKey(
+      secretKey: SecretKey(utf8.encode(secret)),
+      nonce: utf8.encode('velo-mediabrowser-remote-v2'),
+      info: context.toBytes(),
     );
-
-    _cachedSecret = await secretKey.extractBytes();
-    _cachedSecretKey = cacheKey;
-
-    appLogger.d('RemoteAuth: Derived MediaBrowser secret');
-    return _cachedSecret!;
+    return key.extractBytes();
   }
 
   /// Derive per-session encryption key from homeSecret + both nonces.

@@ -86,7 +86,8 @@ class LibraryEventService {
         // A commit can precede the manager's batched status emission. Reject
         // old frames and trailing coalesced events immediately, including an
         // A -> B -> A switch that ends with the same token/scope values.
-        if (!identical(authenticationSessionId, client.authenticationSessionId)) {
+        if (!identical(_serverManager.getClient(client.serverId), client) ||
+            !identical(authenticationSessionId, client.authenticationSessionId)) {
           _stopChannel(serverId);
           return;
         }

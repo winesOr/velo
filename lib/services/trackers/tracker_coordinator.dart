@@ -137,6 +137,9 @@ class TrackerCoordinator {
   /// that replaced it.
   _WriteScope get _currentScope => _WriteScope(_activeUserUuid, _profileGeneration);
 
+  /// Identifies the tracker session that may receive this profile's offline replay.
+  int? generationForProfile(String? profileId) => profileId == _activeUserUuid ? _profileGeneration : null;
+
   bool _isCurrent(_WriteScope scope) => scope.generation == _profileGeneration;
 
   /// Replay watched writes that failed earlier. Safe to call repeatedly —

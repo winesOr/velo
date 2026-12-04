@@ -44,7 +44,14 @@ class LanDiscoveryService {
   /// UDP port used for both beacon targets and listener binding.
   final int discoveryPort;
 
-  LanDiscoveryService({this.discoveryPort = defaultDiscoveryPort});
+  LanDiscoveryService({
+    this.discoveryPort = defaultDiscoveryPort,
+    Future<UdpBroadcastSocketSet> Function()? bindBroadcast,
+  }) : _bindBroadcast = bindBroadcast ?? UdpBroadcastSockets.bind;
+
+  final Future<UdpBroadcastSocketSet> Function() _bindBroadcast;
+  int _broadcastGeneration = 0;
+  bool _disposed = false;
   // Broadcaster state (host)
   UdpBroadcastSocketSet? _broadcastSockets;
   Timer? _broadcastTimer;
@@ -70,28 +77,37 @@ class LanDiscoveryService {
     required String platform,
     required int wsPort,
     required List<String> ips,
+    void Function()? checkCurrent,
   }) async {
-    await stopBroadcasting();
-    if (contexts.isEmpty) return;
+    if (_disposed) return;
+    final generation = ++_broadcastGeneration;
+    await _closeBroadcast();
+    if (generation != _broadcastGeneration || contexts.isEmpty) return;
+    checkCurrent?.call();
 
+    late final UdpBroadcastSocketSet sockets;
     try {
-      _broadcastSockets = await UdpBroadcastSockets.bind();
-      if (_broadcastSockets!.isEmpty) return;
-
+      sockets = await _bindBroadcast();
+    } catch (error) {
+      if (generation == _broadcastGeneration) appLogger.e('LanDiscovery: Failed to bind broadcaster', error: error);
+      return;
+    }
+    try {
+      if (generation != _broadcastGeneration || sockets.isEmpty) return;
+      checkCurrent?.call();
+      _broadcastSockets = sockets;
       appLogger.d('LanDiscovery: Broadcasting started on port $discoveryPort');
 
-      // Send immediately, then periodically
-      for (final context in contexts) {
-        _sendBeacon(context, deviceName, platform, wsPort, ips);
-      }
-      _broadcastTimer = Timer.periodic(const Duration(seconds: _broadcastIntervalSeconds), (_) {
+      void broadcast() {
         for (final context in contexts) {
           _sendBeacon(context, deviceName, platform, wsPort, ips);
         }
-      });
-    } catch (e) {
-      appLogger.e('LanDiscovery: Failed to start broadcasting', error: e);
-      await stopBroadcasting();
+      }
+
+      broadcast();
+      _broadcastTimer = Timer.periodic(const Duration(seconds: _broadcastIntervalSeconds), (_) => broadcast());
+    } finally {
+      if (!identical(_broadcastSockets, sockets)) await sockets.close();
     }
   }
 
@@ -135,17 +151,24 @@ class LanDiscoveryService {
     }
   }
 
-  Future<void> stopBroadcasting() async {
+  Future<void> stopBroadcasting() {
+    _broadcastGeneration++;
+    return _closeBroadcast();
+  }
+
+  Future<void> _closeBroadcast() async {
     _broadcastTimer?.cancel();
     _broadcastTimer = null;
-    await _broadcastSockets?.close();
+    final sockets = _broadcastSockets;
     _broadcastSockets = null;
+    await sockets?.close();
     appLogger.d('LanDiscovery: Broadcasting stopped');
   }
 
   // ── Client: Listening ──
 
   Stream<List<DiscoveredHost>> startListeningForContexts(List<RemoteAuthContext> contexts) {
+    if (_disposed) return _hostsController.stream;
     _stopListeningInternal();
     _discoveredHosts.clear();
     final generation = _listenGeneration;
@@ -312,7 +335,9 @@ class LanDiscoveryService {
   }
 
   void dispose() {
-    stopBroadcasting();
+    if (_disposed) return;
+    _disposed = true;
+    unawaited(stopBroadcasting());
     stopListening();
     _hostsController.close();
   }

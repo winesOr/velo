@@ -191,7 +191,7 @@ class _DiscoveryViewState extends State<DiscoveryView> with ControllerDisposerMi
     unawaited(
       _connect(() async {
         await _provider.connectToManualHost(hostAddress);
-        await _saveManualHostAddress(hostAddress);
+        await _saveManualHostAddress(hostAddress.split('#').first);
       }),
     );
   }

@@ -84,7 +84,9 @@ List<String> expandBaseUrlCandidates(String input, {required List<BaseUrlGuess> 
   if (trimmed.isEmpty) return const [];
   if (hasUrlScheme(trimmed)) return List.unmodifiable([trimmed]);
 
-  final parsed = Uri.tryParse('http://$trimmed');
+  // A scheme-relative authority preserves explicit :80 and :443 until
+  // each guess has been constructed with the user's port.
+  final parsed = Uri.tryParse('//$trimmed');
   if (parsed == null || parsed.host.isEmpty) return const [];
 
   final candidates = <String>[];

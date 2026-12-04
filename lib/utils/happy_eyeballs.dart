@@ -66,7 +66,7 @@ class _Race {
   final String _host;
   final int _port;
 
-  /// Non-null for TLS: the winner is handed over here before delivery.
+  /// Non-null for TLS: each candidate must finish its handshake to win.
   final TlsUpgrade? _upgrade;
   final Duration _delay;
   final Duration _resolutionDelay;
@@ -75,6 +75,7 @@ class _Race {
 
   final _result = Completer<Socket>();
   final _inFlight = <ConnectionTask<Socket>>{};
+  final _handshaking = <Socket>{};
   List<InternetAddress> _ipv6 = const [];
   List<InternetAddress> _ipv4 = const [];
   int _nextIPv6 = 0;
@@ -90,13 +91,9 @@ class _Race {
   StackTrace? _stackTrace;
   bool _cancelled = false;
 
-  /// A raw connect won. With [_upgrade] the result is still pending on the
-  /// handshake, but the race itself is over.
-  bool _won = false;
-
   Future<Socket> get socket => _result.future;
 
-  bool get _done => _cancelled || _won || _result.isCompleted;
+  bool get _done => _cancelled || _result.isCompleted;
 
   void start() {
     // Uri.host keeps a link-local zone percent-encoded (`fe80::1%25en0`).
@@ -193,15 +190,26 @@ class _Race {
         socket.destroy();
         return;
       }
+      Socket ready = socket;
+      if (_upgrade != null) {
+        _handshaking.add(socket);
+        try {
+          ready = await _upgrade(socket, _host);
+        } catch (_) {
+          socket.destroy();
+          rethrow;
+        } finally {
+          _handshaking.remove(socket);
+        }
+        if (_done) {
+          ready.destroy();
+          return;
+        }
+      }
       _timer?.cancel();
       _resolutionTimer?.cancel();
-      _won = true;
+      _result.complete(ready);
       _cancelInFlight();
-      if (_upgrade != null) {
-        unawaited(_handshake(socket));
-      } else {
-        _result.complete(socket);
-      }
       return;
     } catch (error, stackTrace) {
       _error ??= error;
@@ -211,24 +219,6 @@ class _Race {
       _pending--;
     }
     _startNext();
-  }
-
-  /// Owns [raw] through the handshake. A cancel that lands meanwhile has
-  /// already settled [_result], so the outcome is destroyed on arrival.
-  Future<void> _handshake(Socket raw) async {
-    final Socket secured;
-    try {
-      secured = await _upgrade!(raw, _host);
-    } catch (error, stackTrace) {
-      raw.destroy();
-      if (!_result.isCompleted) _result.completeError(error, stackTrace);
-      return;
-    }
-    if (_result.isCompleted) {
-      secured.destroy();
-      return;
-    }
-    _result.complete(secured);
   }
 
   void cancel() {
@@ -247,5 +237,12 @@ class _Race {
       task.cancel();
     }
     _inFlight.clear();
+    // Closes transports that have not been detached yet. Native TLS owns
+    // detached transports until its future settles; _attempt then destroys
+    // the late result.
+    for (final socket in _handshaking) {
+      socket.destroy();
+    }
+    _handshaking.clear();
   }
 }

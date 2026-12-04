@@ -6,9 +6,53 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/services/companion_remote/lan_discovery_service.dart';
 import 'package:plezy/services/companion_remote/remote_auth_context.dart';
 import 'package:plezy/services/companion_remote/remote_auth_service.dart';
+import 'package:plezy/utils/udp_broadcast_sockets.dart';
 
 void main() {
   group('LanDiscoveryService', () {
+    for (final action in ['stop', 'dispose', 'replace']) {
+      test('$action during a broadcast bind retires only the superseded UDP sockets', () async {
+        final oldSockets = _BroadcastSockets();
+        final replacementSockets = _BroadcastSockets();
+        final binding = Completer<void>();
+        final oldResult = Completer<UdpBroadcastSocketSet>();
+        var calls = 0;
+        final service = LanDiscoveryService(
+          bindBroadcast: () {
+            if (++calls > 1) return Future.value(replacementSockets);
+            binding.complete();
+            return oldResult.future;
+          },
+        );
+        addTearDown(service.dispose);
+        final context = _authContext(id: 'a', discoveryKey: List.filled(32, 5));
+        Future<void> start() => service.startBroadcastingForContexts(
+          contexts: [context],
+          deviceName: 'TV',
+          platform: 'test',
+          wsPort: 1234,
+          ips: ['127.0.0.1'],
+        );
+        final obsolete = start();
+        await binding.future;
+        if (action == 'replace') {
+          await start();
+        } else if (action == 'dispose') {
+          service.dispose();
+        } else {
+          await service.stopBroadcasting();
+        }
+        oldResult.complete(oldSockets);
+        await obsolete;
+        expect(oldSockets.closed, isTrue);
+        expect(oldSockets.sends, 0);
+        expect(service.isBroadcasting, action == 'replace');
+        if (action == 'replace') {
+          expect(replacementSockets.closed, isFalse);
+          expect(replacementSockets.sends, 1);
+        }
+      });
+    }
     test('publishes a changed normalized IP set for an existing host', () async {
       final context = _authContext(id: 'context-a', discoveryKey: List<int>.generate(32, (index) => index));
       final listener = await _DiscoveryListener.start([context]);
@@ -271,4 +315,20 @@ Future<void> _waitFor(bool Function() condition) async {
     await Future<void>.delayed(_pollInterval);
   }
   fail('Timed out waiting for LAN discovery behavior');
+}
+
+class _BroadcastSockets extends Fake implements UdpBroadcastSocketSet {
+  bool closed = false;
+  int sends = 0;
+  @override
+  bool get isEmpty => false;
+  @override
+  void send(List<int> data, InternetAddress address, int port) {
+    sends++;
+  }
+
+  @override
+  Future<void> close() async {
+    closed = true;
+  }
 }

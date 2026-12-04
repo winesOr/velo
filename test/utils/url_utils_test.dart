@@ -71,6 +71,14 @@ void main() {
       ]);
     });
 
+    test('explicit default ports survive scheme guessing', () {
+      expect(expandBaseUrlCandidates('example.com:80/a', guesses: guesses), [
+        'https://example.com:80/a',
+        'http://example.com/a',
+      ]);
+      expect(expandBaseUrlCandidates('[::1]:443/a', guesses: guesses), ['https://[::1]/a', 'http://[::1]:443/a']);
+    });
+
     test('input with nothing to reach expands to nothing', () {
       expect(expandBaseUrlCandidates('   ', guesses: guesses), isEmpty);
       // Hostless: no guess could build a URL that resolves anywhere.
