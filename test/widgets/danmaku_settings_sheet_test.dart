@@ -19,6 +19,7 @@ import 'package:plezy/i18n/strings.g.dart';
 import 'package:plezy/media/media_item.dart';
 import 'package:plezy/media/media_kind.dart';
 import 'package:plezy/services/file_picker_service.dart';
+import 'package:plezy/utils/platform_detector.dart';
 import 'package:plezy/widgets/focusable_list_tile.dart';
 import 'package:plezy/widgets/app_dialog.dart';
 import 'package:plezy/widgets/overlay_sheet.dart';
@@ -197,6 +198,8 @@ void main() {
     expect(query, findsOneWidget);
     expect(tester.getRect(query).bottom, lessThanOrEqualTo(370));
     final text = tester.widget<TextField>(find.descendant(of: query, matching: find.byType(TextField)));
+    expect(text.focusNode!.hasFocus, isFalse);
+    await _tap(tester, query);
     expect(text.focusNode!.hasFocus, isTrue);
     await _tap(tester, find.text(t.danmaku.searchTitles));
     expect(requested.first.queryParameters['keyword'], 'Example show 第2季');
@@ -204,6 +207,77 @@ void main() {
     expect(session.comments.single.text, 'loaded');
     expect(find.byKey(const ValueKey('danmaku-open-search')), findsOneWidget);
     expect(find.byKey(const ValueKey('danmaku-search-query')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('TV keyboard mode focuses search input without auto-opening IME and restores focus on back', (
+    tester,
+  ) async {
+    TvDetectionService.setForceTVSync(true);
+    TvDetectionService.debugSetAppleTVOverride(true);
+    addTearDown(() {
+      TvDetectionService.debugSetAppleTVOverride(null);
+      TvDetectionService.setForceTVSync(false);
+    });
+
+    final session = DanmakuSession.forTesting(repository: _MemoryStore().repository);
+    addTearDown(session.dispose);
+    await session.saveSource(_one);
+    session.setMediaContext(_context);
+    await _pump(
+      tester,
+      EmbeddedVideoControlSheet(
+        child: DanmakuSettingsSheet(metadata: _item, session: session),
+      ),
+      size: const Size(318, 370),
+    );
+    InputModeTracker.reportNonPointerInput();
+    await tester.pumpAndSettle();
+
+    final openSearch = find.byKey(const ValueKey('danmaku-open-search'));
+    final openSearchFocus = tester.widget<Focus>(
+      find.descendant(
+        of: openSearch,
+        matching: find.byWidgetPredicate((w) => w is Focus && w.focusNode?.debugLabel == 'danmaku_open_search'),
+      ),
+    );
+    openSearchFocus.focusNode!.requestFocus();
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+
+    final query = find.byKey(const ValueKey('danmaku-search-query'));
+    expect(query, findsOneWidget);
+    TextField textField() => tester.widget<TextField>(find.descendant(of: query, matching: find.byType(TextField)));
+    expect(textField().focusNode!.hasFocus, isTrue);
+    expect(textField().readOnly, isTrue);
+    expect(find.byKey(const Key('tv_virtual_keyboard_panel')), findsNothing);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(textField().focusNode!.hasFocus, isFalse);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    expect(textField().focusNode!.hasFocus, isTrue);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(textField().focusNode!.hasFocus, isFalse);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(openSearch, findsOneWidget);
+    expect(openSearchFocus.focusNode!.hasFocus, isTrue);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+    expect(textField().focusNode!.hasFocus, isTrue);
+    expect(textField().readOnly, isTrue);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+    expect(textField().readOnly, isFalse);
     expect(tester.takeException(), isNull);
   });
 

@@ -30,6 +30,9 @@ Future<void> _pump(
   KeyEventResult Function(FocusNode, KeyEvent)? onKeyEvent,
   double width = 400,
   double scale = 1,
+  double minTapTargetHeight = 48.0,
+  double trackVerticalAlignment = 0.0,
+  bool shrinkWrapHeight = false,
   ScrubFrame? Function(Duration)? thumbnailDataBuilder,
 }) => tester.pumpWidget(
   MaterialApp(
@@ -39,21 +42,46 @@ Future<void> _pump(
           data: MediaQueryData(textScaler: TextScaler.linear(scale)),
           child: SizedBox(
             width: width,
-            child: TimelineSlider(
-              position: const Duration(seconds: 20),
-              duration: const Duration(seconds: 30),
-              chapters: const [],
-              chaptersLoaded: true,
-              heatmap: heatmap,
-              heatmapEnabled: heatmapEnabled,
-              heatmapCountLabel: (count) => '$count comments here',
-              noHeatmapPeakLabel: 'No peaks',
-              onSeek: previews?.add ?? (_) {},
-              onSeekEnd: ends.add,
-              focusNode: focusNode,
-              onKeyEvent: onKeyEvent,
-              thumbnailDataBuilder: thumbnailDataBuilder,
-            ),
+            child: shrinkWrapHeight
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TimelineSlider(
+                        position: const Duration(seconds: 20),
+                        duration: const Duration(seconds: 30),
+                        chapters: const [],
+                        chaptersLoaded: true,
+                        heatmap: heatmap,
+                        heatmapEnabled: heatmapEnabled,
+                        heatmapCountLabel: (count) => '$count comments here',
+                        noHeatmapPeakLabel: 'No peaks',
+                        onSeek: previews?.add ?? (_) {},
+                        onSeekEnd: ends.add,
+                        focusNode: focusNode,
+                        onKeyEvent: onKeyEvent,
+                        thumbnailDataBuilder: thumbnailDataBuilder,
+                        minTapTargetHeight: minTapTargetHeight,
+                        trackVerticalAlignment: trackVerticalAlignment,
+                      ),
+                    ],
+                  )
+                : TimelineSlider(
+                    position: const Duration(seconds: 20),
+                    duration: const Duration(seconds: 30),
+                    chapters: const [],
+                    chaptersLoaded: true,
+                    heatmap: heatmap,
+                    heatmapEnabled: heatmapEnabled,
+                    heatmapCountLabel: (count) => '$count comments here',
+                    noHeatmapPeakLabel: 'No peaks',
+                    onSeek: previews?.add ?? (_) {},
+                    onSeekEnd: ends.add,
+                    focusNode: focusNode,
+                    onKeyEvent: onKeyEvent,
+                    thumbnailDataBuilder: thumbnailDataBuilder,
+                    minTapTargetHeight: minTapTargetHeight,
+                    trackVerticalAlignment: trackVerticalAlignment,
+                  ),
           ),
         ),
       ),
@@ -252,25 +280,100 @@ void main() {
       duration: const Duration(seconds: 30),
       chapters: [MediaChapter(id: 1, startTimeOffset: 15000)],
       heatmap: _heat(),
-      heatmapHeight: 24,
+      heatmapHeight: 12,
       trackHeight: 8,
       skipRanges: [const BufferRange(start: Duration(seconds: 14), end: Duration(seconds: 16))],
     );
-    painter.paint(Canvas(recorder), const Size(300, 72));
+    painter.paint(Canvas(recorder), const Size(300, 60));
     final picture = recorder.endRecording();
-    final image = await picture.toImage(300, 72);
+    final image = await picture.toImage(300, 60);
     final data = (await image.toByteData())!;
     int alpha(int x, int y) => data.getUint8((y * 300 + x) * 4 + 3);
     int red(int x, int y) => data.getUint8((y * 300 + x) * 4);
     for (final x in [146, 148, 152, 154]) {
-      expect(alpha(x, 48), greaterThan(0), reason: 'track is continuous at x=$x');
+      expect(alpha(x, 36), greaterThan(0), reason: 'track is continuous at x=$x');
     }
-    expect(red(150, 48), lessThan(red(146, 48)), reason: 'chapter tick is darker than the track');
-    expect(alpha(150, 30), greaterThan(0), reason: 'heat curve is not cut at the chapter');
-    expect(alpha(145, 48), greaterThan(0), reason: 'buffer survives');
-    expect(alpha(145, 52), greaterThan(0), reason: 'skip marker survives');
+    expect(red(150, 36), lessThan(red(146, 36)), reason: 'chapter tick is darker than the track');
+    expect(alpha(150, 24), greaterThan(0), reason: 'heat curve is not cut at the chapter');
+    expect(alpha(145, 36), greaterThan(0), reason: 'buffer survives');
+    expect(alpha(145, 40), greaterThan(0), reason: 'skip marker survives');
     expect(alpha(250, 20), greaterThan(65), reason: 'heat curve retains contrast instead of disappearing over video');
+    expect(alpha(285, 16), greaterThan(0), reason: 'peak reaches near 14dp curve top (y=15)');
+    expect(alpha(285, 14), 0, reason: 'heat curve height is capped at 14dp');
     image.dispose();
     picture.dispose();
+  });
+
+  test('heat curve height stays capped at 14dp under mobile trackVerticalAlignment', () async {
+    final recorder = ui.PictureRecorder();
+    final painter = BufferRangePainter(
+      ranges: [],
+      duration: const Duration(seconds: 30),
+      heatmap: _heat(),
+      heatmapHeight: 12,
+      trackHeight: 3,
+      trackVerticalAlignment: 0.45,
+    );
+    painter.paint(Canvas(recorder), const Size(300, 56));
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(300, 56);
+    final data = (await image.toByteData())!;
+    int alpha(int x, int y) => data.getUint8((y * 300 + x) * 4 + 3);
+    // y=42.4, baseline=39.4, curveTop=25.4
+    expect(alpha(285, 27), greaterThan(0));
+    expect(alpha(285, 38), greaterThan(0));
+    expect(alpha(285, 24), 0);
+    expect(alpha(285, 10), 0);
+    image.dispose();
+    picture.dispose();
+  });
+
+  testWidgets('lower half of curve snaps to peak without stealing track taps on desktop and mobile', (tester) async {
+    final ends = <Duration>[];
+    final heat = _heat();
+    // Desktop / TV layout (48dp + 12dp = 60dp)
+    await _pump(
+      tester,
+      ends: ends,
+      heatmap: heat,
+      minTapTargetHeight: 48.0,
+      trackVerticalAlignment: 0.0,
+      shrinkWrapHeight: true,
+    );
+    expect(tester.getSize(find.byType(TimelineSlider)).height, 60);
+    var regionRect = tester.getRect(find.byKey(const ValueKey('timeline-heatmap-region')));
+    expect(regionRect.height, 14);
+    await tester.tapAt(Offset(regionRect.left + regionRect.width * 20.5 / 30, regionRect.bottom - 2));
+    await tester.pump();
+    expect(ends, [const Duration(milliseconds: 26500)]);
+
+    ends.clear();
+    var sliderRect = tester.getRect(find.byType(Slider));
+    await tester.tapAt(Offset(sliderRect.left + sliderRect.width * 20.5 / 30, sliderRect.center.dy));
+    await tester.pump();
+    expect(ends, [const Duration(milliseconds: 20500)]);
+
+    // Mobile compact layout (44dp + 12dp = 56dp, trackVerticalAlignment = 0.45)
+    ends.clear();
+    await _pump(
+      tester,
+      ends: ends,
+      heatmap: heat,
+      minTapTargetHeight: 44.0,
+      trackVerticalAlignment: 0.45,
+      shrinkWrapHeight: true,
+    );
+    expect(tester.getSize(find.byType(TimelineSlider)).height, 56);
+    regionRect = tester.getRect(find.byKey(const ValueKey('timeline-heatmap-region')));
+    expect(regionRect.height, 14);
+    await tester.tapAt(Offset(regionRect.left + regionRect.width * 20.5 / 30, regionRect.bottom - 2));
+    await tester.pump();
+    expect(ends, [const Duration(milliseconds: 26500)]);
+
+    ends.clear();
+    sliderRect = tester.getRect(find.byType(Slider));
+    await tester.tapAt(Offset(sliderRect.left + sliderRect.width * 20.5 / 30, sliderRect.center.dy));
+    await tester.pump();
+    expect(ends, [const Duration(milliseconds: 20500)]);
   });
 }

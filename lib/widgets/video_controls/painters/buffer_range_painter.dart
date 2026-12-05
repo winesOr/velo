@@ -21,6 +21,19 @@ class BufferRangePainter extends CustomPainter {
   final List<BufferRange> skipRanges;
   final double trackVerticalAlignment;
 
+  /// Maximum visual height of the danmaku heat curve above its baseline.
+  static const double maxHeatmapHeight = 14.0;
+
+  /// Vertical `[top, bottom]` bounds of the danmaku heat curve for a track
+  /// whose top edge is at [trackTop], or `null` when there is insufficient
+  /// room above the track.
+  static ({double top, double bottom})? heatmapVerticalBounds(double trackTop) {
+    if (trackTop <= 5) return null;
+    final baseline = trackTop - 3;
+    final height = math.min(baseline - 2, maxHeatmapHeight);
+    return (top: baseline - height, bottom: baseline);
+  }
+
   BufferRangePainter({
     required this.ranges,
     required this.duration,
@@ -51,9 +64,13 @@ class BufferRangePainter extends CustomPainter {
     final durationMs = duration.inMilliseconds.toDouble();
 
     final values = heatmap?.displayValues;
-    if (durationMs > 0 && heatmapEnabled && heatmap?.hasData == true && values != null && y > 5) {
-      final baseline = y - 3;
-      final height = baseline - 2;
+    final heatmapBounds = durationMs > 0 && heatmapEnabled && heatmap?.hasData == true
+        ? heatmapVerticalBounds(y)
+        : null;
+    if (heatmapBounds != null && values != null) {
+      final baseline = heatmapBounds.bottom;
+      final curveTop = heatmapBounds.top;
+      final height = baseline - curveTop;
       final path = Path()..moveTo(0, baseline);
       Offset point(int i) =>
           Offset((heatmap!.bucketCenterMs(i) / durationMs) * size.width, baseline - values[i] * height);
@@ -80,7 +97,7 @@ class BufferRangePainter extends CustomPainter {
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
             colors: const [VeloBrand.heatmapPeak, VeloBrand.heatmapBase],
-          ).createShader(Rect.fromLTRB(0, 2, size.width, baseline)),
+          ).createShader(Rect.fromLTRB(0, curveTop, size.width, baseline)),
       );
     }
 
