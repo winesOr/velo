@@ -114,7 +114,7 @@ class _TimelineSliderState extends State<TimelineSlider> {
   String? _heatmapFeedback;
   Timer? _feedbackTimer;
   KeyEvent? _selectDown;
-  static const _heatmapHeight = 24.0;
+  static const _heatmapHeight = 12.0;
 
   bool get _showHeatmap => widget.heatmapEnabled && widget.heatmap?.hasData == true;
 
@@ -408,6 +408,9 @@ class _TimelineSliderState extends State<TimelineSlider> {
             maxCenter,
           );
           final trackTopLocal = centerOffset - trackHeight / 2;
+          final heatmapBounds = _showHeatmap && durationMs > 0
+              ? BufferRangePainter.heatmapVerticalBounds(heatHeight + trackTopLocal)
+              : null;
           final idleThumbRadius = widget.enabled && durationMs > 0 ? 4.5 : 0.0;
           final activeThumbRadius = expanded ? 7.0 : idleThumbRadius;
           return Builder(
@@ -541,8 +544,8 @@ class _TimelineSliderState extends State<TimelineSlider> {
                 Positioned(
                   left: 0,
                   right: 0,
-                  top: 0,
-                  height: heatHeight,
+                  top: heatmapBounds?.top ?? 0,
+                  height: heatmapBounds == null ? 0 : heatmapBounds.bottom - heatmapBounds.top,
                   child: GestureDetector(
                     key: const ValueKey('timeline-heatmap-region'),
                     behavior: HitTestBehavior.opaque,

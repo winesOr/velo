@@ -10,6 +10,7 @@ import '../../../danmaku/danmaku_parser.dart';
 import '../../../danmaku/danmaku_session.dart';
 import '../../../focus/focusable_slider.dart';
 import '../../../focus/focusable_text_field.dart';
+import '../../../focus/input_mode_tracker.dart';
 import '../../../utils/episode_titles.dart';
 import '../../../utils/snackbar_helper.dart';
 import '../../../i18n/strings.g.dart';
@@ -68,6 +69,10 @@ class _DanmakuSettingsSheetState extends State<DanmakuSettingsSheet> {
   _DanmakuPanel _panel = _DanmakuPanel.main;
   final _scroll = ScrollController();
   final _queryFocus = FocusNode(debugLabel: 'danmaku_search');
+  final _openSearchFocus = FocusNode(debugLabel: 'danmaku_open_search');
+  final _openAreaFocus = FocusNode(debugLabel: 'danmaku_open_area');
+  final _openStyleFocus = FocusNode(debugLabel: 'danmaku_open_style');
+  final _tvTextInputController = TvTextInputController();
   int _requestGeneration = 0;
   String? _error;
   DanmakuAnime? _selectedAnime;
@@ -137,6 +142,9 @@ class _DanmakuSettingsSheetState extends State<DanmakuSettingsSheet> {
     _requestGeneration++;
     _session.removeListener(_rebuild);
     _queryFocus.dispose();
+    _openSearchFocus.dispose();
+    _openAreaFocus.dispose();
+    _openStyleFocus.dispose();
     _scroll.dispose();
     _query.dispose();
     _keywords.dispose();
@@ -178,6 +186,7 @@ class _DanmakuSettingsSheetState extends State<DanmakuSettingsSheet> {
   }
 
   void _showPanel(_DanmakuPanel panel) {
+    final previous = _panel;
     _requestGeneration++;
     _queryFocus.unfocus();
     setState(() {
@@ -189,7 +198,24 @@ class _DanmakuSettingsSheetState extends State<DanmakuSettingsSheet> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (_scroll.hasClients) _scroll.jumpTo(0);
-      if (panel == _DanmakuPanel.search) _queryFocus.requestFocus();
+      if (!InputModeTracker.isKeyboardMode(context, listen: false)) return;
+      switch (panel) {
+        case _DanmakuPanel.search:
+          _tvTextInputController.focusInputWithoutOpening();
+        case _DanmakuPanel.main:
+          final returnTarget = switch (previous) {
+            _DanmakuPanel.search => _openSearchFocus,
+            _DanmakuPanel.area => _openAreaFocus,
+            _DanmakuPanel.style => _openStyleFocus,
+            _DanmakuPanel.main => null,
+          };
+          if (returnTarget != null && returnTarget.context != null) {
+            returnTarget.requestFocus();
+          }
+        case _DanmakuPanel.area:
+        case _DanmakuPanel.style:
+          break;
+      }
     });
   }
 
@@ -537,6 +563,8 @@ class _DanmakuSettingsSheetState extends State<DanmakuSettingsSheet> {
         key: const ValueKey('danmaku-search-query'),
         controller: _query,
         focusNode: _queryFocus,
+        tvTextInputController: _tvTextInputController,
+        tvTextInputAutoOpenBehavior: TvTextInputAutoOpenBehavior.afterFirstFocus,
         textInputAction: TextInputAction.search,
         decoration: InputDecoration(hintText: t.danmaku.queryHint, border: const OutlineInputBorder(), isDense: true),
         onSubmitted: (_) => _search(),
@@ -726,6 +754,7 @@ class _DanmakuSettingsSheetState extends State<DanmakuSettingsSheet> {
             children: [
               PlayerDrawerChoice(
                 key: const ValueKey('danmaku-open-search'),
+                focusNode: _openSearchFocus,
                 feedbackOnChange: false,
                 label: t.danmaku.onlineSearch,
                 selected: false,
@@ -744,6 +773,7 @@ class _DanmakuSettingsSheetState extends State<DanmakuSettingsSheet> {
           heatmap,
           FocusableListTile(
             key: const ValueKey('danmaku-open-area'),
+            focusNode: _openAreaFocus,
             contentPadding: EdgeInsets.zero,
             leading: const AppIcon(Symbols.vertical_align_top_rounded, size: 18),
             title: Text(t.danmaku.displayArea),
@@ -755,6 +785,7 @@ class _DanmakuSettingsSheetState extends State<DanmakuSettingsSheet> {
           offset,
           FocusableListTile(
             key: const ValueKey('danmaku-open-style'),
+            focusNode: _openStyleFocus,
             contentPadding: EdgeInsets.zero,
             leading: const AppIcon(Symbols.tune_rounded, size: 18),
             title: Text(t.danmaku.styleAndFilters),
