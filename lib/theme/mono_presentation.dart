@@ -9,6 +9,8 @@ abstract final class MonoPresentation {
   static const artworkDuration = Duration(milliseconds: 560);
   static const navigationHeight = 58.0;
   static const navigationMaxWidth = 336.0;
+  static const tabletLandscapePlayWidth = 224.0;
+  static const tabletPortraitPlayWidth = 288.0;
 
   /// Use the available touch viewport, so a tablet in split view can fall
   /// back to the phone layout without inheriting desktop presentation.
@@ -23,11 +25,23 @@ abstract final class MonoPresentation {
 
   static double pageInset(BuildContext context) => isTablet(context) ? 32 : 16;
 
+  static double tabletDetailBottomInset(BuildContext context) => isLandscapeTablet(context) ? 24 : 12;
+
+  static double tabletDetailVersionWidth(BuildContext context) => isLandscapeTablet(context) ? 344 : 384;
+
   static double touchHeroHeight(BuildContext context, {bool detail = false, bool hasArtwork = true}) {
     final size = MediaQuery.sizeOf(context);
     final top = MediaQuery.paddingOf(context).top;
     final extra = (MediaQuery.textScalerOf(context).scale(16) - 16).clamp(0, 32) * 2;
     if (isTablet(context)) {
+      if (detail) {
+        final landscape = isLandscapeTablet(context);
+        if (!hasArtwork) return (landscape ? 270 : 310) + top + extra;
+        final height = landscape
+            ? (size.height * .70).clamp(420.0 + top, 880.0)
+            : (size.height * .73).clamp(440.0 + top, 1100.0);
+        return height + extra;
+      }
       return (size.height * (size.width > size.height ? .64 : .60)).clamp(440.0 + top, 720.0) + extra;
     }
     if (detail) {

@@ -22,6 +22,8 @@ extension _MediaDetailActionButtons on _MediaDetailScreenState {
 
   Widget _buildAvailableActionButtons(BuildContext context, MediaItem metadata) {
     final isTv = PlatformDetector.isTV();
+    final tablet = MonoPresentation.isTablet(context);
+    final landscapeTablet = MonoPresentation.isLandscapeTablet(context);
     final compactPresentation = !isTv;
     final tvScale = TvLayoutConstants.scaleOf(context);
     final actionSize = isTv ? _tvDetailActionSize * tvScale : 48.0;
@@ -131,8 +133,12 @@ extension _MediaDetailActionButtons on _MediaDetailScreenState {
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           visualDensity: VisualDensity.standard,
           foregroundColor: colorScheme.onSurface,
-          backgroundColor: showFocus ? Colors.white.withValues(alpha: .12) : Colors.transparent,
-          side: showFocus ? const BorderSide(color: Colors.white) : BorderSide.none,
+          backgroundColor: tablet
+              ? colorScheme.onSurface.withValues(alpha: showFocus ? .18 : .07)
+              : (showFocus ? Colors.white.withValues(alpha: .12) : Colors.transparent),
+          side: tablet
+              ? BorderSide(color: colorScheme.onSurface.withValues(alpha: showFocus ? 1 : .18))
+              : (showFocus ? const BorderSide(color: Colors.white) : BorderSide.none),
         );
       }
       if (!isKeyboardMode && !isTv) {
@@ -524,20 +530,34 @@ extension _MediaDetailActionButtons on _MediaDetailScreenState {
               onNavigateDown: _focusBelowActionRow,
             );
           }
+          final primaryAction = FocusableAction(
+            debugLabel: 'detail_play',
+            focusNode: _playButtonFocusNode,
+            autofocus: isKeyboardMode,
+            onPressed: _playLaunchPending ? null : onPlayPressed,
+            builder: (context, state) => SizedBox(
+              key: const ValueKey('detail_primary_play'),
+              width: landscapeTablet
+                  ? math.min(MonoPresentation.tabletLandscapePlayWidth, maxWidth - 2 * (actionSize + 8))
+                  : tablet
+                  ? math.min(MonoPresentation.tabletPortraitPlayWidth, maxWidth)
+                  : maxWidth,
+              child: playButton(state),
+            ),
+          );
+          if (landscapeTablet) {
+            return FocusableActionBar(
+              actions: [primaryAction, favoriteAction, watchedAction],
+              spacing: 8,
+              onNavigateDown: _focusBelowActionRow,
+              onNavigateUp: _focusAboveActionRow,
+            );
+          }
           return Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               FocusableActionBar(
-                actions: [
-                  FocusableAction(
-                    debugLabel: 'detail_play',
-                    focusNode: _playButtonFocusNode,
-                    autofocus: isKeyboardMode,
-                    onPressed: _playLaunchPending ? null : onPlayPressed,
-                    builder: (context, state) =>
-                        SizedBox(key: const ValueKey('detail_primary_play'), width: maxWidth, child: playButton(state)),
-                  ),
-                ],
+                actions: [primaryAction],
                 onNavigateDown: _focusBelowActionRow,
                 onNavigateUp: _focusAboveActionRow,
               ),
@@ -549,7 +569,7 @@ extension _MediaDetailActionButtons on _MediaDetailScreenState {
                 child: Center(
                   child: FocusableActionBar(
                     actions: [favoriteAction, watchedAction],
-                    spacing: _isPortraitPhone(context) ? 28 : 12,
+                    spacing: tablet ? 16 : (_isPortraitPhone(context) ? 28 : 12),
                     onNavigateDown: _focusBelowActionRow,
                     onNavigateUp: () => _playButtonFocusNode.requestFocus(),
                   ),

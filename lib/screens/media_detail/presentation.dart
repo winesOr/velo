@@ -265,6 +265,8 @@ extension _MediaDetailPresentation on _MediaDetailScreenState {
     final phone = PlatformDetector.isMobile(context) && !MonoPresentation.isTablet(context);
     final fontSize = tv
         ? 34 * scale
+        : MonoPresentation.isTablet(context)
+        ? (centered ? 36.0 : 40.0)
         : narrow || phone
         ? 28.0
         : 32.0;
@@ -304,10 +306,9 @@ extension _MediaDetailPresentation on _MediaDetailScreenState {
     final ratingMetadata = _withPublicRatings(metadata);
     final tv = PlatformDetector.isTV();
     final portraitPhone = _isPortraitPhone(context);
+    final tablet = MonoPresentation.isTablet(context);
     final centered =
-        !tv &&
-        (MediaQuery.sizeOf(context).width < 720 ||
-            (MonoPresentation.isTablet(context) && !MonoPresentation.isLandscapeTablet(context)));
+        !tv && (tablet ? !MonoPresentation.isLandscapeTablet(context) : MediaQuery.sizeOf(context).width < 720);
     final firstLine = <String>[
       if (metadata.isShow || metadata.isSeason) ...[
         if (metadata.studio?.isNotEmpty == true) metadata.studio!,
@@ -328,6 +329,28 @@ extension _MediaDetailPresentation on _MediaDetailScreenState {
       context,
       metadata,
       hideSpoilers: SettingsService.instance.read(SettingsService.hideSpoilers),
+    );
+    final ratings = Column(
+      key: tv ? _tvDetailRatingsGroupKey : null,
+      children: [
+        if (!PlatformDetector.isPhone(context) && _hasReceivedDetailMetadata && lacksPublicTitleRating(ratingMetadata))
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Text(t.ratingDetails.noPublicRating, style: Theme.of(context).textTheme.bodySmall),
+          ),
+        MediaRatingsStrip(
+          item: ratingMetadata,
+          compact: portraitPhone || tablet,
+          showSourceLabels: !centered && !tablet,
+          alignment: centered ? WrapAlignment.center : WrapAlignment.start,
+          firstFocusNode: _detailRatingSourceFocusNode,
+          onNavigateUp: tv
+              ? _focusTvDetailActionRow
+              : (tablet ? _backButtonFocusNode.requestFocus : _playButtonFocusNode.requestFocus),
+          onNavigateDown: tablet ? _playButtonFocusNode.requestFocus : _focusBelowRatings,
+          padding: EdgeInsets.only(top: tablet ? 4 : (portraitPhone || !centered ? 14 : 12)),
+        ),
+      ],
     );
     return Column(
       crossAxisAlignment: centered ? CrossAxisAlignment.center : CrossAxisAlignment.start,
@@ -436,32 +459,10 @@ extension _MediaDetailPresentation on _MediaDetailScreenState {
             );
           },
         ),
-        // The ratings no longer sit between the information and the actions.
-        SizedBox(height: portraitPhone ? 20 : 16),
+        if (tablet) ratings,
+        SizedBox(height: tablet ? 8 : (portraitPhone ? 20 : 16)),
         KeyedSubtree(key: tv ? _tvDetailActionGroupKey : null, child: _buildActionButtons(metadata)),
-        Column(
-          key: tv ? _tvDetailRatingsGroupKey : null,
-          children: [
-            if (!PlatformDetector.isPhone(context) &&
-                _hasReceivedDetailMetadata &&
-                lacksPublicTitleRating(ratingMetadata))
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: Text(t.ratingDetails.noPublicRating, style: Theme.of(context).textTheme.bodySmall),
-              ),
-            MediaRatingsStrip(
-              item: ratingMetadata,
-              // Phone portrait uses the compact inline scores; wider layouts keep source captions.
-              compact: portraitPhone,
-              showSourceLabels: !centered,
-              alignment: centered ? WrapAlignment.center : WrapAlignment.start,
-              firstFocusNode: _detailRatingSourceFocusNode,
-              onNavigateUp: tv ? _focusTvDetailActionRow : _playButtonFocusNode.requestFocus,
-              onNavigateDown: _focusBelowRatings,
-              padding: EdgeInsets.only(top: portraitPhone || !centered ? 14 : 12),
-            ),
-          ],
-        ),
+        if (!tablet) ratings,
       ],
     );
   }
