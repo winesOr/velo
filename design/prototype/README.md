@@ -12,6 +12,7 @@ python3 -m http.server 8765 --bind 127.0.0.1
 - `home.html`: four artwork themes, dot / swipe navigation without arrow buttons, pixel-derived palette, continuous transitions, account / server entry.
 - `detail.html`: TV series reference; seasons, episode groups, all episodes, version choice, favorite / watched, overview, actors, related, stream information.
 - `detail.html?media=dune`: film detail without episode controls. Other sample IDs: `interstellar`, `spirited`, `blade`, `spring`.
+- `detail.html` 展示平板横屏和竖屏详情。可单独打开[横屏 1024×640](detail.html?board=tablet-landscape)与[竖屏 768×1024](detail.html?board=tablet-portrait)，两者均支持 `media` 样例参数。
 - `library.html`: three-column phone / seven-column TV, search, media type, server / genre / year / region / watch-state filters, sort, empty state, reset.
 - `together.html`: create, join, lobby, readiness and invite. Demo invite code: `246810`.
 - `settings.html`: category hierarchy, TV split view, empty-source onboarding, gateway URL validation, source order / removal, style ranges. Values persist only under `plezy-visual-study-settings-v2` in this prototype origin's localStorage.

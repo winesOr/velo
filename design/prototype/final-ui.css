@@ -74,3 +74,147 @@
 /* 跳过片头：对齐实机 SkipMarkerButton —— 白底 90%、黑字 16/600、快进图标、圆角 8、投影；右 24，控件显示时离底 80、隐藏时离底 24 */
 .player-device .skip,.skip{right:24px;bottom:80px;height:auto;padding:12px 16px;border:0;border-radius:8px;background:rgba(255,255,255,.9);color:#000;font-size:16px;font-weight:600;gap:8px;box-shadow:0 2px 8px rgba(0,0,0,.3);cursor:pointer;transition:bottom .2s ease-in-out}
 .skip .icon{width:20px;height:20px;fill:#000;stroke:none}
+
+/* Tablet detail uses the same media and controls at two fixed review sizes. */
+.detail-device.detail-tablet{
+  container-type:size;
+  --tablet-gutter:clamp(24px,4.6875%,56px);
+  --tablet-copy-shadow:0 1px 5px #101420cc,0 3px 14px #1014205c;
+  --tablet-episode-width:204px;
+  --tablet-row-gap:12px;
+}
+.detail-device.detail-tablet .detail-hero{
+  display:flex;
+  flex-direction:column;
+  justify-content:flex-end;
+  height:auto;
+  min-height:70cqh;
+  padding:100px var(--tablet-gutter) 24px;
+}
+.detail-device.detail-tablet .detail-hero > .status{position:absolute;inset:0 0 auto;color:white;text-shadow:0 1px 4px #000}
+.detail-device.detail-tablet .detail-toolbar{inset:38px var(--tablet-gutter) auto}
+.detail-device.detail-tablet .detail-toolbar .icon-button{width:44px;height:44px;color:white;background:#17192366}
+.detail-device.detail-tablet .detail-art{
+  container-type:inline-size;
+  inset:0;
+  height:auto;
+  background:none;
+  mask-image:none;
+  -webkit-mask-image:none;
+}
+.detail-device.detail-tablet .detail-art::before{
+  content:"";
+  position:absolute;
+  inset:0;
+  background:var(--detail-art-image) 50% 8% / cover no-repeat;
+}
+/* The tall reference includes its original status bar, title and controls. */
+.detail-device.detail-tablet.reference-series .detail-art::before{
+  inset-block-start:-8cqw;
+  block-size:116cqw;
+  background-position:center top;
+  background-size:100% auto;
+}
+/* Align the live controls over the toolbar baked into this reference image. */
+.detail-device.detail-tablet.reference-series .detail-toolbar{
+  --reference-control-size:clamp(44px,5.4cqw,62px);
+  top:calc(10cqw - var(--reference-control-size) / 2);
+  left:calc(6.9cqw - var(--reference-control-size) / 2);
+  right:calc(7.8cqw - var(--reference-control-size) / 2);
+}
+.detail-device.detail-tablet.reference-series .detail-toolbar .icon-button{
+  width:var(--reference-control-size);
+  height:var(--reference-control-size);
+}
+.detail-device.detail-tablet .detail-fade{
+  pointer-events:none;
+  background:linear-gradient(180deg,transparent 28%,color-mix(in srgb,var(--home-bg) 76%,transparent) 69%,var(--home-bg) 100%);
+}
+.detail-device.detail-tablet .detail-copy{
+  position:relative;
+  inset:auto;
+  display:grid;
+  grid-template-columns:224px 96px;
+  align-items:center;
+  gap:6px 12px;
+  width:min(100%,348px);
+  padding:0;
+  text-align:left;
+}
+.detail-device.detail-tablet .detail-title,
+.detail-device.detail-tablet .detail-metadata,
+.detail-device.detail-tablet .hero-ratings{grid-column:1 / -1;text-shadow:var(--tablet-copy-shadow)}
+.detail-device.detail-tablet .detail-title{margin:0;font-size:40px}
+.detail-device.detail-tablet .detail-meta{margin:0;font-size:13px}
+.detail-device.detail-tablet .detail-metadata{display:flex;flex-wrap:wrap;gap:0 12px}
+.detail-device.detail-tablet .hero-ratings{justify-content:flex-start;margin:0}
+.detail-device.detail-tablet .play-main{width:100%;height:48px;margin:4px 0 0;font-size:15px}
+.detail-device.detail-tablet .detail-actions{gap:8px;margin:4px 0 0}
+.detail-device.detail-tablet .detail-actions button{
+  width:44px;height:44px;
+  border:1px solid var(--edge);
+  border-radius:50%;
+  background:var(--surface-soft);
+}
+.detail-device.detail-tablet .detail-actions button[aria-pressed=true]{color:var(--velo-focus);background:var(--velo-selected)}
+.detail-device.detail-tablet .detail-versions{
+  inline-size:min(344px,calc(100% - 2 * var(--tablet-gutter)));
+  min-block-size:52px;
+  margin:12px var(--tablet-gutter) 0;
+  padding:8px 14px;
+  gap:10px;
+  font-size:13px;
+  color:var(--fg);
+  border:1px solid var(--edge);
+  border-radius:14px;
+  background:var(--surface-soft);
+}
+.detail-device.detail-tablet .detail-versions b{font-size:14px;text-align:left;min-width:0;overflow-wrap:anywhere}
+.detail-device.detail-tablet .detail-versions > span{flex:none}
+.detail-device.detail-tablet .detail-versions > .icon{flex:none;width:18px;height:18px}
+.detail-device.detail-tablet .section{margin:20px var(--tablet-gutter) 0;padding:0}
+.detail-device.detail-tablet .section h3 button{font-size:13px;min-block-size:32px}
+.detail-device.detail-tablet .section h3 .season-select{font-size:16px;font-weight:550;color:var(--fg)}
+.detail-device.detail-tablet .detail-summary{font-size:14px;line-height:1.7}
+.detail-device.detail-tablet .detail-summary button{font-size:12px}
+.detail-device.detail-tablet .h-scroll{margin:0;padding:5px 0 7px}
+.detail-device.detail-tablet .episode-continuous{gap:var(--tablet-row-gap)}
+.detail-device.detail-tablet .episode-card{width:var(--tablet-episode-width)}
+.detail-device.detail-tablet .episode-card:focus-visible{outline-offset:-3px}
+.detail-device.detail-tablet .episode-continuous::after{
+  /* A short last group still needs enough scroll range to reach the leading edge. */
+  content:"";
+  flex:0 0 max(0px,calc(100% - var(--last-group-count,1) * (var(--tablet-episode-width) + var(--tablet-row-gap))));
+}
+.detail-device.detail-tablet[data-media="spring"] .episode-thumb{background:url('assets/hero-reference.jpg') center 30% / cover}
+.detail-device.detail-tablet .genre-chips{flex-wrap:wrap}
+.detail-device.detail-tablet .home-indicator{display:none}
+.detail-device.detail-tablet[data-orientation="landscape"] .vt-toast{max-width:min(460px,100%)}
+
+.detail-device.detail-tablet[data-orientation="portrait"] .detail-hero{min-height:73.5cqh;padding-block-end:4px}
+.detail-device.detail-tablet[data-orientation="portrait"] .detail-art::before{background-position:center 16%}
+.detail-device.detail-tablet[data-orientation="portrait"].reference-series .detail-art::before{background-position:center top}
+.detail-device.detail-tablet[data-orientation="portrait"] .detail-fade{
+  background:linear-gradient(180deg,transparent 40%,color-mix(in srgb,var(--home-bg) 83%,transparent) 72%,var(--home-bg) 93%);
+}
+.detail-device.detail-tablet[data-orientation="portrait"] .detail-copy{
+  align-self:center;
+  grid-template-columns:minmax(0,1fr);
+  justify-items:center;
+  width:min(100%,560px);
+  text-align:center;
+}
+.detail-device.detail-tablet[data-orientation="portrait"] :is(.detail-metadata,.hero-ratings){justify-content:center}
+.detail-device.detail-tablet[data-orientation="portrait"] .detail-title{font-size:36px}
+.detail-device.detail-tablet[data-orientation="portrait"] .play-main{width:min(100%,288px);height:50px;margin:0}
+.detail-device.detail-tablet[data-orientation="portrait"] .detail-actions{gap:12px;margin:0}
+.detail-device.detail-tablet[data-orientation="portrait"] .detail-versions{inline-size:min(384px,calc(100% - 2 * var(--tablet-gutter)));margin-inline:auto}
+.detail-device.detail-tablet[data-orientation="portrait"] .section{width:min(640px,calc(100% - 2 * var(--tablet-gutter)));margin-inline:auto}
+
+:root[data-appearance="light"] .detail-device.detail-tablet{
+  --tablet-copy-shadow:0 1px 5px #fffd;
+}
+:root[data-appearance="light"] .detail-device.detail-tablet .detail-meta{color:#48505c}
+:root[data-appearance="light"] .detail-device.detail-tablet .rating-star{color:#856009}
+:root[data-appearance="light"] .detail-device.detail-tablet .detail-toolbar .icon-button{background:#1719237a}
+.detail-device.detail-tablet.reference-series .detail-hero .detail-toolbar .icon-button{background:#303544}
