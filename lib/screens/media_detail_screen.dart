@@ -2256,14 +2256,16 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
   void _focusAboveActionRow() {
     if (PlatformDetector.isTV()) {
       _tvDetailInfoFocusNode.requestFocus();
+    } else if (MonoPresentation.isTablet(context) && _detailRatingSourceFocusNode.context?.mounted == true) {
+      _detailRatingSourceFocusNode.requestFocus();
     } else {
       _backButtonFocusNode.requestFocus();
     }
   }
 
-  /// Focus the ratings strip that sits under the action row, else the content below it.
+  /// Focus the first available section below the primary action row.
   void _focusBelowActionRow() {
-    if (_detailRatingSourceFocusNode.context?.mounted == true) {
+    if (!MonoPresentation.isTablet(context) && _detailRatingSourceFocusNode.context?.mounted == true) {
       _detailRatingSourceFocusNode.requestFocus();
       return;
     }
@@ -3061,7 +3063,9 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
                       child: ConstrainedBox(
                         key: const ValueKey('detail_hero'),
                         constraints: BoxConstraints(minHeight: _isPortraitPhone(context) ? 0 : headerHeight),
-                        child: isTv ? _buildTvScrollableHero(context, metadata) : _buildHeroHeader(context, metadata),
+                        child: isTv
+                            ? _buildTvScrollableHero(context, metadata)
+                            : _buildHeroHeader(context, metadata, headerHeight, artwork: hasHeroArtwork),
                       ),
                     ),
 
@@ -3620,9 +3624,12 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
   Widget _buildHeroBackdropLayer(BuildContext context, MediaItem metadata, Size size, double headerHeight) {
     final pixelRatio = MediaQuery.devicePixelRatioOf(context);
     final phone = _isPortraitPhone(context);
+    final tablet = MonoPresentation.isTablet(context);
     final portraitSeries = phone && (metadata.isShow || metadata.isSeason || metadata.isEpisode);
     final imageHeight = phone
         ? size.width * ((portraitSeries ? _seriesHeroArtHeight : _movieHeroArtHeight) / 390)
+        : tablet
+        ? headerHeight
         : _heroArtHeight(size, headerHeight);
     final artHeight = (imageHeight * pixelRatio).ceilToDouble() / pixelRatio;
     final lightSurface = Theme.of(context).brightness == Brightness.light;
@@ -3652,6 +3659,7 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
                 final heroArtPaths = [
                   if (portrait?.isNotEmpty == true) portrait!,
                   ...metadata.heroArtCandidates(containerAspectRatio: containerAspect),
+                  if (tablet && portrait == null && metadata.thumbPath?.isNotEmpty == true) metadata.thumbPath!,
                 ];
                 final surface = HomeThemeScope.colorOf(context);
                 if (heroArtPaths.isEmpty) {

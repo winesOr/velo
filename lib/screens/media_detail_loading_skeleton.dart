@@ -38,9 +38,8 @@ class MediaDetailLoadingSkeleton extends StatelessWidget {
   Widget _buildPhone(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     final viewPadding = MediaQuery.paddingOf(context);
-    final compact =
-        MonoPresentation.isTablet(context) ||
-        size.width - viewPadding.horizontal - _heroSideInset * 2 < ScreenBreakpoints.mobile;
+    final tablet = MonoPresentation.isTablet(context);
+    final compact = tablet || size.width - viewPadding.horizontal - _heroSideInset * 2 < ScreenBreakpoints.mobile;
     final hasArtwork =
         metadata.thumbPath?.isNotEmpty == true ||
         metadata.heroArtCandidates(containerAspectRatio: size.aspectRatio).isNotEmpty;
@@ -56,7 +55,7 @@ class MediaDetailLoadingSkeleton extends StatelessWidget {
         _heroActionHeight +
         _heroBottomInset;
     final headerHeight = compact ? compactHeroHeight : math.max(size.height * .6, heroFloor);
-    final artHeight = _heroArtHeight(size, headerHeight);
+    final artHeight = tablet ? headerHeight : _heroArtHeight(size, headerHeight);
 
     return Scaffold(
       body: AmbientSkeletonScope(
@@ -100,11 +99,9 @@ class MediaDetailLoadingSkeleton extends StatelessWidget {
                           MonoPresentation.pageInset(context),
                           viewPadding.top + _heroChromeHeight,
                           MonoPresentation.pageInset(context),
-                          _heroBottomInset,
+                          tablet ? MonoPresentation.tabletDetailBottomInset(context) : _heroBottomInset,
                         ),
-                        child: MonoPresentation.isTablet(context)
-                            ? _tabletHeader(context)
-                            : (compact ? _compactHeader() : _wideHeader()),
+                        child: tablet ? _tabletHeader(context) : (compact ? _compactHeader() : _wideHeader()),
                       ),
                     ),
                   ),
@@ -114,8 +111,10 @@ class MediaDetailLoadingSkeleton extends StatelessWidget {
                   bottom: false,
                   sliver: SliverToBoxAdapter(
                     child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                      child: compact ? _compactBody() : _wideBody(),
+                      padding: tablet
+                          ? const EdgeInsets.fromLTRB(32, 14, 32, 24)
+                          : const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                      child: compact ? _compactBody(context) : _wideBody(),
                     ),
                   ),
                 ),
@@ -240,11 +239,19 @@ class MediaDetailLoadingSkeleton extends StatelessWidget {
     );
   }
 
-  Widget _compactBody() {
+  Widget _compactBody(BuildContext context) {
+    final tablet = MonoPresentation.isTablet(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const AmbientSkeletonBox(height: 54, borderRadius: BorderRadius.all(Radius.circular(14))),
+        Align(
+          alignment: tablet && !MonoPresentation.isLandscapeTablet(context) ? Alignment.topCenter : Alignment.topLeft,
+          child: AmbientSkeletonBox(
+            width: tablet ? MonoPresentation.tabletDetailVersionWidth(context) : null,
+            height: tablet ? 52 : 54,
+            borderRadius: const BorderRadius.all(Radius.circular(14)),
+          ),
+        ),
         const SizedBox(height: 24),
         const AmbientSkeletonBox(width: 76, height: 18, borderRadius: BorderRadius.all(Radius.circular(4))),
         const SizedBox(height: 14),
@@ -297,24 +304,36 @@ class MediaDetailLoadingSkeleton extends StatelessWidget {
   }
 
   Widget _tabletHeader(BuildContext context) {
-    final left = MonoPresentation.isLandscapeTablet(context);
+    final landscape = MonoPresentation.isLandscapeTablet(context);
+    final play = AmbientSkeletonBox(
+      width: landscape ? MonoPresentation.tabletLandscapePlayWidth : MonoPresentation.tabletPortraitPlayWidth,
+      height: _heroActionHeight,
+      borderRadius: const BorderRadius.all(Radius.circular(24)),
+    );
+    const action = AmbientSkeletonBox(width: 48, height: 48, shape: BoxShape.circle);
     return Align(
-      alignment: left ? Alignment.bottomLeft : Alignment.bottomCenter,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: left ? CrossAxisAlignment.start : CrossAxisAlignment.center,
-          children: [
-            const AmbientSkeletonBox(width: 320, height: 86, borderRadius: BorderRadius.all(Radius.circular(8))),
-            const SizedBox(height: 12),
-            const AmbientSkeletonBox(width: 210, height: 13, borderRadius: BorderRadius.all(Radius.circular(5))),
-            const SizedBox(height: 14),
-            const AmbientSkeletonBox(height: 47, borderRadius: BorderRadius.all(Radius.circular(24))),
-            const SizedBox(height: 6),
-            const SizedBox(height: 48),
-          ],
-        ),
+      alignment: landscape ? Alignment.bottomLeft : Alignment.bottomCenter,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: landscape ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+        children: [
+          const AmbientSkeletonBox(width: 280, height: 44, borderRadius: BorderRadius.all(Radius.circular(8))),
+          const SizedBox(height: 12),
+          const AmbientSkeletonBox(width: 210, height: 16, borderRadius: BorderRadius.all(Radius.circular(5))),
+          const SizedBox(height: 10),
+          const AmbientSkeletonBox(width: 112, height: 24, borderRadius: BorderRadius.all(Radius.circular(5))),
+          const SizedBox(height: 10),
+          if (!landscape) ...[play, const SizedBox(height: 6)],
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (landscape) ...[play, const SizedBox(width: 8)],
+              action,
+              SizedBox(width: landscape ? 8 : 16),
+              action,
+            ],
+          ),
+        ],
       ),
     );
   }

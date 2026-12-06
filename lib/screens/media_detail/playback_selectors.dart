@@ -39,9 +39,13 @@ extension _MediaDetailPlaybackSelectors on _MediaDetailScreenState {
           MediaBackend.emby => 'Emby',
         };
         final base = _DetailControlsTheme.of(context);
+        final tablet = MonoPresentation.isTablet(context);
+        final portraitTablet = tablet && !MonoPresentation.isLandscapeTablet(context);
         final phone = !PlatformDetector.isTV() && ScreenBreakpoints.isMobile(MediaQuery.sizeOf(context).shortestSide);
-        final controlsTheme = phone ? _phoneVersionTheme(base, Theme.of(context).colorScheme.surface) : base;
-        final badgeColor = phone ? BackendBadge.brandColor(item.backend) : null;
+        final touch = phone || tablet;
+        final controlsTheme = touch ? _touchVersionTheme(base, Theme.of(context).colorScheme.surface) : base;
+        final badgeColor = touch ? BackendBadge.brandColor(item.backend) : null;
+        final versionWidth = MonoPresentation.tabletDetailVersionWidth(context);
         final fieldsContent = Theme(
           data: controlsTheme,
           child: Focus(
@@ -60,10 +64,12 @@ extension _MediaDetailPlaybackSelectors on _MediaDetailScreenState {
             },
             child: Column(
               key: const ValueKey('detail_playback_selectors'),
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: portraitTablet ? CrossAxisAlignment.center : CrossAxisAlignment.start,
               children: [
                 ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 340),
+                  constraints: tablet
+                      ? BoxConstraints(minWidth: versionWidth, maxWidth: versionWidth, minHeight: 52)
+                      : const BoxConstraints(maxWidth: 340),
                   child: IntrinsicWidth(
                     child: AppSelectField<String>(
                       key: const ValueKey('detail_source_version'),
@@ -73,7 +79,7 @@ extension _MediaDetailPlaybackSelectors on _MediaDetailScreenState {
                       selectedLabel: selected == null
                           ? placeholder
                           : _detailVersionSummary(selected, versions.length, movie: item.isMovie),
-                      leading: BackendBadge(backend: item.backend, size: phone ? 18 : 17, color: badgeColor),
+                      leading: BackendBadge(backend: item.backend, size: touch ? 18 : 17, color: badgeColor),
                       inlineContent: Text.rich(
                         TextSpan(
                           children: [
@@ -131,20 +137,23 @@ extension _MediaDetailPlaybackSelectors on _MediaDetailScreenState {
             ),
           ),
         );
+        final alignedFields = portraitTablet
+            ? Align(alignment: Alignment.topCenter, child: fieldsContent)
+            : fieldsContent;
         final label = _playbackSummaryLabel(metadata);
         return label == null
-            ? fieldsContent
+            ? alignedFields
             : Semantics(
                 key: const ValueKey('detail_playback_tracks'),
                 label: label,
                 container: true,
-                child: fieldsContent,
+                child: alignedFields,
               );
       },
     );
   }
 
-  ThemeData _phoneVersionTheme(ThemeData base, Color artwork) {
+  ThemeData _touchVersionTheme(ThemeData base, Color artwork) {
     final darkArtwork = ThemeData.estimateBrightnessForColor(artwork) == Brightness.dark;
     // Match the prototype's light wash while measuring ink contrast against
     // the actual, composited artwork. The popup keeps the app's own theme.

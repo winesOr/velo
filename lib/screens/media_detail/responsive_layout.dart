@@ -48,16 +48,13 @@ extension _MediaDetailResponsiveLayout on _MediaDetailScreenState {
   bool _isPortraitPhone(BuildContext context) =>
       PlatformDetector.isPhone(context) && MediaQuery.orientationOf(context) == Orientation.portrait;
 
-  Widget _buildHeroHeader(BuildContext context, MediaItem metadata) {
-    final centered =
-        MediaQuery.sizeOf(context).width < 720 ||
-        (MonoPresentation.isTablet(context) && !MonoPresentation.isLandscapeTablet(context));
+  Widget _buildHeroHeader(BuildContext context, MediaItem metadata, double headerHeight, {required bool artwork}) {
     final size = MediaQuery.sizeOf(context);
+    final tablet = MonoPresentation.isTablet(context);
+    final landscapeTablet = MonoPresentation.isLandscapeTablet(context);
+    final centered = tablet ? !landscapeTablet : size.width < 720;
     final phone = _isPortraitPhone(context);
     final inset = phone ? 24.0 : MonoPresentation.pageInset(context);
-    final artwork =
-        metadata.thumbPath?.isNotEmpty == true ||
-        metadata.heroArtCandidates(containerAspectRatio: size.aspectRatio).isNotEmpty;
     final toolbarBottom = MediaQuery.paddingOf(context).top + _heroChromeHeight;
     // In portrait the title begins at the lower edge of the poster. Everything
     // after it flows naturally as sources, title length and text scale change.
@@ -71,16 +68,25 @@ extension _MediaDetailResponsiveLayout on _MediaDetailScreenState {
                       : math.min(size.width * (357 / 390), size.height * .44))
                 : 0.0,
           )
-        : toolbarBottom + (artwork ? (centered ? 120 : 64) : 24);
+        : !artwork
+        ? toolbarBottom + 24
+        : tablet
+        ? math.max(toolbarBottom + (landscapeTablet ? 96 : 160), headerHeight * (landscapeTablet ? .34 : .44))
+        : toolbarBottom + (centered ? 120 : 64);
     return SafeArea(
       top: false,
       bottom: false,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(inset, top, inset, 16),
+        padding: EdgeInsets.fromLTRB(
+          inset,
+          top,
+          inset,
+          tablet ? MonoPresentation.tabletDetailBottomInset(context) : 16,
+        ),
         child: Align(
           alignment: centered ? Alignment.bottomCenter : Alignment.bottomLeft,
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
+            constraints: BoxConstraints(maxWidth: landscapeTablet ? 440 : 560),
             child: _buildCompactDetailHeader(context, metadata),
           ),
         ),

@@ -82,6 +82,7 @@ import 'package:plezy/utils/episode_titles.dart';
 import 'package:plezy/widgets/backend_badge.dart';
 import 'package:plezy/widgets/app_select_field.dart';
 import 'package:plezy/widgets/app_glass_surface.dart';
+import 'package:plezy/widgets/ambient_skeleton.dart';
 import 'package:plezy/screens/video_player_screen.dart';
 import 'package:plezy/screens/media_detail/episode_rail.dart';
 import 'package:plezy/focus/focusable_wrapper.dart';
@@ -3019,6 +3020,23 @@ void main() {
           }
 
           await capture('hero');
+          if (fixture.name.startsWith('tablet-')) {
+            final landscape = fixture.size.width > fixture.size.height;
+            final play = tester.getRect(find.byKey(const ValueKey('detail_primary_play')));
+            final version = tester.getRect(find.byKey(const ValueKey('detail_source_version')));
+            expect(play.width, landscape ? inInclusiveRange(180, 240) : inInclusiveRange(240, 296));
+            expect(play.center.dy, greaterThan(fixture.size.height * .50));
+            if (landscape) {
+              final favorite = find.byWidgetPredicate(
+                (w) => w is DetailActionIcon && w.glyph == DetailActionGlyph.favorite,
+              );
+              expect(tester.getCenter(favorite).dy, closeTo(play.center.dy, 1));
+              expect(version.left, closeTo(play.left, 1));
+            } else {
+              expect(version.center.dx, closeTo(play.center.dx, 1));
+            }
+            await captureTablet(tester, find.byKey(boundary), '${fixture.name}-movie');
+          }
           final selectors = find.byKey(const ValueKey('detail_playback_selectors'));
           if (fixture.tv) {
             await tester.ensureVisible(selectors);
@@ -3102,21 +3120,68 @@ void main() {
     }
 
     for (final size in [const Size(820, 1180), const Size(1180, 820), const Size(600, 960)]) {
-      testWidgets('tablet detail retains the fusion header and episode selection at $size', (tester) async {
-        final show = buildShow();
+      testWidgets('tablet detail aligns the artwork, controls and episode selection at $size', (tester) async {
+        final landscape = size.width > size.height;
+        final show = buildShow(summary: 'An overview of the series.').copyWith(
+          thumbPath: artworkUrl,
+          artPath: artworkUrl,
+          ratings: const [MediaRatingSource(source: 'imdb', value: 8.2)],
+        );
         final boundary = GlobalKey();
         await pumpPhoneDetail(
           tester,
-          singleSeasonClient(show, episodeCount: 3),
+          singleSeasonClient(
+            show,
+            episodeCount: 3,
+            mediaVersions: phoneMediaVersions,
+            fileInfo: phoneFileInfo,
+            artworkUrl: artworkUrl,
+          ),
           show,
           viewport: size,
           screenshotKey: boundary,
-          theme: tabletFixtureTheme(monoTheme(dark: true)),
+          theme: tabletFixtureTheme(monoTheme(dark: landscape)),
         );
-        expect(find.byKey(const ValueKey('detail_primary_play')), findsOneWidget);
+        await tester.pumpAndSettle();
+        final play = tester.getRect(find.byKey(const ValueKey('detail_primary_play')));
         final hero = tester.getRect(find.byKey(const ValueKey('detail_hero')));
-        expect(hero.height, greaterThan(0)); // Natural content may exceed the art height.
+        final title = tester.getRect(find.byKey(const ValueKey('detail_natural_title')));
+        final back = tester.getRect(find.byTooltip(t.common.back));
+        final version = tester.getRect(find.byKey(const ValueKey('detail_source_version')));
+        final favorite = tester.getRect(
+          find.byWidgetPredicate((w) => w is DetailActionIcon && w.glyph == DetailActionGlyph.favorite),
+        );
+        final watched = tester.getRect(
+          find.byWidgetPredicate((w) => w is DetailActionIcon && w.glyph == DetailActionGlyph.watched),
+        );
+        final scores = tester.getRect(find.byType(MediaRatingsStrip));
+        final backdrop = tester.widget<CyclingMediaBackdrop>(find.byType(CyclingMediaBackdrop));
+        expect(hero.height, closeTo(size.height * (landscape ? .70 : .73), 1));
+        expect(backdrop.width, size.width);
+        expect(backdrop.height, closeTo(hero.height, 1));
+        expect(backdrop.fit, BoxFit.cover);
+        expect(title.top, greaterThan(back.bottom));
+        expect(title.center.dy, greaterThan(landscape ? hero.center.dy : hero.height * .60));
+        expect(play.center.dy, greaterThan(hero.height * .75));
+        expect(scores.bottom, lessThan(play.top));
+        expect(version.top, greaterThan(hero.bottom));
+        if (landscape) {
+          expect(play.width, inInclusiveRange(180, 240));
+          expect(favorite.center.dy, closeTo(play.center.dy, 1));
+          expect(watched.center.dy, closeTo(play.center.dy, 1));
+          expect(version.left, closeTo(play.left, 1));
+          expect(tester.getRect(find.byType(CollapsibleText).first).left, closeTo(version.left, 1));
+        } else {
+          expect(play.width, inInclusiveRange(240, 296));
+          expect(favorite.top, greaterThan(play.bottom));
+          expect(watched.center.dy, closeTo(favorite.center.dy, 1));
+          expect((favorite.center.dx + watched.center.dx) / 2, closeTo(play.center.dx, 1));
+          expect(version.width, 384);
+          expect(version.center.dx, closeTo(play.center.dx, 1));
+          expect(title.center.dx, closeTo(play.center.dx, 1));
+        }
         expect(tester.takeException(), isNull);
+        if (const bool.fromEnvironment('CAPTURE_TABLET')) await waitForFixtureArtwork(tester);
         await captureTablet(tester, find.byKey(boundary), 'detail-${size.width.toInt()}');
         await tester.drag(find.byType(CustomScrollView).first, const Offset(0, -350));
         await tester.pump(const Duration(milliseconds: 300));
@@ -3125,8 +3190,77 @@ void main() {
           findsOneWidget,
         );
         expect(tester.takeException(), isNull);
+        if (landscape) {
+          final actions = tester.widget<FocusableActionBar>(find.byType(FocusableActionBar).first).actions;
+          actions.first.focusNode!.requestFocus();
+          await tester.pump();
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+          await tester.pump();
+          expect(FocusManager.instance.primaryFocus?.debugLabel, 'detail_favorite');
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+          await tester.pump();
+          expect(FocusManager.instance.primaryFocus?.debugLabel, 'detail_watched');
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+          await tester.pump();
+          expect(FocusManager.instance.primaryFocus?.debugLabel, 'detail_rating_source');
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+          await tester.pump();
+          expect(FocusManager.instance.primaryFocus?.debugLabel, 'play_button');
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+          await tester.pump();
+          expect(FocusManager.instance.primaryFocus?.debugLabel, 'detail_version');
+        }
       });
     }
+
+    for (final (size, scale) in [
+      (const Size(1024, 768), 2.0),
+      (const Size(768, 1024), 1.5),
+      (const Size(599, 960), 2.0),
+    ]) {
+      testWidgets('tablet detail keeps large text and split-view controls reachable at $size, scale $scale', (
+        tester,
+      ) async {
+        final show = buildShow().copyWith(
+          title: 'A Long Series Title That Wraps With Larger Text',
+          thumbPath: artworkUrl,
+          artPath: artworkUrl,
+        );
+        await pumpPhoneDetail(
+          tester,
+          singleSeasonClient(show, artworkUrl: artworkUrl),
+          show,
+          viewport: size,
+          textScale: scale,
+          theme: tabletFixtureTheme(monoTheme(dark: false)),
+        );
+        final play = find.byKey(const ValueKey('detail_primary_play'));
+        await tester.ensureVisible(play);
+        await tester.pumpAndSettle();
+        expect(play.hitTestable(), findsOneWidget);
+        final version = find.byKey(const ValueKey('detail_source_version'));
+        await tester.ensureVisible(version);
+        await tester.pumpAndSettle();
+        expect(version.hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('tablet detail without artwork keeps the header compact through loading', (tester) async {
+      final show = buildShow();
+      final client = singleSeasonClient(show)..metadataGate = Completer<void>();
+      const size = Size(820, 1180);
+      await pumpPhoneDetail(tester, client, show, viewport: size, theme: tabletFixtureTheme(monoTheme(dark: true)));
+      final hero = find.byKey(const ValueKey('detail_hero'));
+      expect(find.byType(MediaDetailLoadingSkeleton), findsOneWidget);
+      expect(tester.getSize(hero).height, lessThan(size.height * .40));
+      client.metadataGate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(MediaDetailLoadingSkeleton), findsNothing);
+      expect(find.byType(CyclingMediaBackdrop), findsNothing);
+      expect(tester.getSize(hero).height, lessThan(size.height * .40));
+      expect(tester.takeException(), isNull);
+    });
 
     for (final size in [const Size(960, 540), const Size(1280, 720)]) {
       testWidgets('TV detail lays out the hero and episode rail at $size', (tester) async {
@@ -3930,6 +4064,8 @@ void main() {
       (name: 'phone-dark', dark: true, size: const Size(390, 844), scale: 1.0, tv: false),
       (name: 'narrow-large', dark: false, size: const Size(320, 844), scale: 2.0, tv: false),
       (name: 'tv', dark: true, size: const Size(1280, 720), scale: 1.0, tv: true),
+      (name: 'tablet-landscape', dark: true, size: const Size(1024, 768), scale: 1.0, tv: false),
+      (name: 'tablet-portrait', dark: false, size: const Size(768, 1024), scale: 1.0, tv: false),
     ]) {
       testWidgets('detail first-load skeleton ${fixture.name} keeps the hero rhythm', (tester) async {
         TvDetectionService.debugSetAppleTVOverride(fixture.tv);
@@ -3941,7 +4077,8 @@ void main() {
           )..addFont(rootBundle.load('packages/material_symbols_icons/lib/fonts/MaterialSymbolsRounded.ttf'))).load();
         });
         await tester.pump();
-        final show = buildShow();
+        final tablet = fixture.name.startsWith('tablet-');
+        final show = buildShow().copyWith(artPath: tablet ? artworkUrl : null);
         final client = singleSeasonClient(show)..metadataGate = Completer<void>();
         final boundary = GlobalKey();
         final theme = monoTheme(dark: fixture.dark);
@@ -3952,12 +4089,33 @@ void main() {
           viewport: fixture.size,
           textScale: fixture.scale,
           screenshotKey: boundary,
-          theme: theme.copyWith(textTheme: theme.textTheme.apply(fontFamily: 'DetailFixture')),
+          theme: tablet
+              ? tabletFixtureTheme(theme)
+              : theme.copyWith(textTheme: theme.textTheme.apply(fontFamily: 'DetailFixture')),
         );
 
         expect(find.byType(MediaDetailLoadingSkeleton), findsOneWidget);
         expect(find.byType(CircularProgressIndicator), findsNothing);
         expect(tester.takeException(), isNull);
+        if (tablet) {
+          final landscape = fixture.size.width > fixture.size.height;
+          final hero = tester.getRect(find.byKey(const ValueKey('detail_hero')));
+          final play = tester.getRect(
+            find.byWidgetPredicate((w) => w is AmbientSkeletonBox && w.width == (landscape ? 224 : 288)),
+          );
+          expect(hero.height, closeTo(fixture.size.height * (landscape ? .70 : .73), 1));
+          expect(play.center.dy, greaterThan(hero.height * .75));
+          final icon = find.byWidgetPredicate(
+            (w) => w is AmbientSkeletonBox && w.shape == BoxShape.circle && w.width == 48,
+          );
+          if (landscape) {
+            expect(tester.getCenter(icon.first).dy, closeTo(play.center.dy, 1));
+          } else {
+            expect(play.center.dx, closeTo(hero.center.dx, 1));
+            expect(tester.getRect(icon.first).top, greaterThan(play.bottom));
+          }
+          await captureTablet(tester, find.byKey(boundary), '${fixture.name}-loading');
+        }
 
         if (const bool.fromEnvironment('UPDATE_FUSION_SCREENSHOTS')) {
           await tester.runAsync(() async {
